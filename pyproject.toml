@@ -29,7 +29,9 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "N", "S", "PTH", "RET", "SIM"]
-ignore = []
+# N818: Projektkonvention ist deutsche Domaenensprache; Exceptions enden
+# auf "-Fehler" (Aequivalent zum geforderten "-Error"-Suffix).
+ignore = ["N818"]
 
 [tool.ruff.lint.per-file-ignores]
 # S101: pytest lebt von assert; in Tests erlaubt und erwuenscht.
