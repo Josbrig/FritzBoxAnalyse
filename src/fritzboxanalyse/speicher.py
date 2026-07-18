@@ -9,6 +9,7 @@ Context-Manager; alle Queries sind parametrisiert.
 import json
 import logging
 import sqlite3
+import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -25,6 +26,8 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+_INIT_LOCK = threading.Lock()
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS messung (
@@ -117,11 +120,18 @@ class Speicher:
     def __enter__(self) -> "Speicher":
         try:
             self._pfad.parent.mkdir(parents=True, exist_ok=True)
-            self._verbindung = sqlite3.connect(self._pfad)
-            self._verbindung.execute("PRAGMA journal_mode=WAL")
-            self._verbindung.execute("PRAGMA foreign_keys=ON")
-            self._verbindung.executescript(_SCHEMA)
-            self._verbindung.commit()
+            # Initialisierung prozessweit serialisieren: der Wechsel auf
+            # journal_mode=WAL respektiert den Busy-Handler nicht zuverlaessig
+            # und lieferte beim parallelen Thread-Start "database is locked"
+            # (Reallauf-Absturz 2026-07-18, Ticket #21). timeout=30 deckt
+            # zusaetzlich Sperren im laufenden Betrieb ab.
+            with _INIT_LOCK:
+                self._verbindung = sqlite3.connect(self._pfad, timeout=30.0)
+                self._verbindung.execute("PRAGMA busy_timeout=30000")
+                self._verbindung.execute("PRAGMA journal_mode=WAL")
+                self._verbindung.execute("PRAGMA foreign_keys=ON")
+                self._verbindung.executescript(_SCHEMA)
+                self._verbindung.commit()
         except (OSError, sqlite3.Error) as fehler:
             raise SpeicherFehler(
                 f"Datenbank {self._pfad} kann nicht geoeffnet werden: {fehler}"

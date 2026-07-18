@@ -35,6 +35,7 @@ from fritzboxanalyse.speicher import EreignisTyp, Speicher
 
 __all__ = [
     "FRITZBOX_POLL_INTERVALL_S",
+    "dekodiere_konsolenausgabe",
     "PING_INTERVALL_S",
     "SPIEL_POLL_INTERVALL_S",
     "Monitor",
@@ -58,6 +59,23 @@ def _system32(programm: str) -> str:
     return str(Path(wurzel) / "System32" / programm)
 
 
+def dekodiere_konsolenausgabe(roh: bytes | None) -> str:
+    """Dekodiert Konsolenprogramm-Ausgabe OEM-tolerant.
+
+    Windows-Konsolenprogramme (ping.exe, tasklist.exe) liefern die
+    OEM-Codepage (z. B. cp850: ``ue`` = 0x81), nicht ANSI cp1252 —
+    ``text=True`` stuerzte deshalb im Reallauf ab (Ticket #21). Die
+    Auswertung braucht nur ASCII-Anteile (``TTL=``, Ziffern, ``ms``),
+    daher ist ``errors="replace"`` verlustfrei fuer unseren Zweck.
+    """
+    if not roh:
+        return ""
+    try:
+        return roh.decode("oem", errors="replace")
+    except LookupError:  # Nicht-Windows (Tests/CI): oem-Codec fehlt
+        return roh.decode("utf-8", errors="replace")
+
+
 def parse_ping_ausgabe(ausgabe: str) -> float | None:
     """Extrahiert die RTT (ms) aus einer ``ping.exe``-Ausgabe.
 
@@ -79,13 +97,12 @@ def _ping_einmal(ziel: str) -> float | None:
         ergebnis = subprocess.run(  # noqa: S603 - feste Argumentliste, shell=False
             [_system32("ping.exe"), "-n", "1", "-w", str(_PING_TIMEOUT_MS), ziel],
             capture_output=True,
-            text=True,
             timeout=_PING_TIMEOUT_MS / 1000 + 3,
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
-    return parse_ping_ausgabe(ergebnis.stdout)
+    return parse_ping_ausgabe(dekodiere_konsolenausgabe(ergebnis.stdout))
 
 
 def prozess_laeuft_in_tasklist(csv_ausgabe: str, prozessname: str) -> bool:
@@ -109,14 +126,15 @@ def _spiel_laeuft(prozessname: str) -> bool:
                 "/NH",
             ],
             capture_output=True,
-            text=True,
             timeout=15,
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         logger.warning("tasklist nicht ausfuehrbar - Spiel-Erkennung blind")
         return False
-    return prozess_laeuft_in_tasklist(ergebnis.stdout, prozessname)
+    return prozess_laeuft_in_tasklist(
+        dekodiere_konsolenausgabe(ergebnis.stdout), prozessname
+    )
 
 
 @dataclass(slots=True)
@@ -156,6 +174,10 @@ class Monitor:
 
     def starten(self) -> None:
         """Startet alle Poll-Threads (nicht blockierend)."""
+        # Schema einmalig im Hauptthread anlegen, damit die parallel
+        # startenden Threads keine Erststart-Sperrkollision erleben (#21).
+        with Speicher(self._konfiguration.db_pfad):
+            pass
         self._threads = [
             threading.Thread(
                 target=self._fritzbox_schleife, name="fritzbox", daemon=True

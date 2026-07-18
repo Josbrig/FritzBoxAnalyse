@@ -118,3 +118,57 @@ def test_passwort_roundtrip_mit_fake_keyring(
 def test_leeres_passwort_wird_abgelehnt() -> None:
     with pytest.raises(KonfigFehler, match="Leeres Passwort"):
         konfig.passwort_speichern("messuser", "")
+
+
+# -- Regressionstests Reallauf-Abstuerze (Ticket #21) ------------------------
+
+
+def test_dekodiere_oem_cp850_bytes_ohne_absturz() -> None:
+    from fritzboxanalyse.monitor import dekodiere_konsolenausgabe
+
+    # cp850: 0x81 = ue ("Zeit\x81berschreitung") - stuerzte mit cp1252 ab.
+    roh = b"Zeit\x81berschreitung der Anforderung.\r\n"
+    text = dekodiere_konsolenausgabe(roh)
+    assert "berschreitung" in text
+
+
+def test_dekodiere_none_und_leer() -> None:
+    from fritzboxanalyse.monitor import dekodiere_konsolenausgabe, parse_ping_ausgabe
+
+    assert dekodiere_konsolenausgabe(None) == ""
+    assert dekodiere_konsolenausgabe(b"") == ""
+    assert parse_ping_ausgabe(dekodiere_konsolenausgabe(None)) is None
+
+
+def test_dekodierte_antwortzeile_bleibt_parsebar() -> None:
+    from fritzboxanalyse.monitor import dekodiere_konsolenausgabe, parse_ping_ausgabe
+
+    roh = "Antwort von 1.1.1.1: Bytes=32 Zeit=14ms TTL=57\r\n".encode("cp850")
+    assert parse_ping_ausgabe(dekodiere_konsolenausgabe(roh)) == 14.0
+
+
+def test_paralleles_oeffnen_derselben_db(tmp_path: Path) -> None:
+    import threading
+
+    from fritzboxanalyse.speicher import Speicher
+
+    pfad = tmp_path / "daten.sqlite"
+    fehler: list[Exception] = []
+
+    def arbeiter(n: int) -> None:
+        try:
+            with Speicher(pfad) as sp:
+                for i in range(20):
+                    sp.messung_schreiben(f"t{n}", "wert", float(i))
+        except Exception as exc:  # noqa: BLE001 - Testsammlung aller Fehler
+            fehler.append(exc)
+
+    threads = [threading.Thread(target=arbeiter, args=(n,)) for n in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=30)
+    assert fehler == []
+    with Speicher(pfad) as sp:
+        werte = sp.messungen_lesen("wert", "0", "9999")
+    assert len(werte) == 60
