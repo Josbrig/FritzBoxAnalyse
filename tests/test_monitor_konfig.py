@@ -1,0 +1,120 @@
+"""Tests fuer Ping-/Tasklist-Parsing und Konfiguration (ohne Netz/Keyring)."""
+
+from pathlib import Path
+
+import pytest
+
+from fritzboxanalyse import konfig
+from fritzboxanalyse.konfig import KonfigFehler, konfiguration_laden
+from fritzboxanalyse.monitor import (
+    parse_ping_ausgabe,
+    prozess_laeuft_in_tasklist,
+)
+
+PING_DE_OK = """
+Ping wird ausgefuehrt fuer 1.1.1.1 mit 32 Bytes Daten:
+Antwort von 1.1.1.1: Bytes=32 Zeit=14ms TTL=57
+
+Ping-Statistik fuer 1.1.1.1:
+    Pakete: Gesendet = 1, Empfangen = 1, Verloren = 0
+"""
+
+PING_DE_UNTER_1MS = "Antwort von 192.168.178.1: Bytes=32 Zeit<1ms TTL=64\n"
+
+PING_EN_OK = "Reply from 9.9.9.9: bytes=32 time=23ms TTL=58\n"
+
+PING_DE_UNERREICHBAR = """
+Ping wird ausgefuehrt fuer 10.0.0.1 mit 32 Bytes Daten:
+Antwort von 192.168.178.20: Zielhost nicht erreichbar.
+"""
+
+PING_DE_TIMEOUT = "Zeitueberschreitung der Anforderung.\n"
+
+TASKLIST_MIT_SPIEL = '"TheDivision2.exe","4711","Console","1","2.096.128 K"\n'
+TASKLIST_LEER_DE = (
+    "INFO: Es werden keine Aufgaben mit den angegebenen Kriterien ausgefuehrt.\n"
+)
+
+
+def test_ping_deutsch_mit_rtt() -> None:
+    assert parse_ping_ausgabe(PING_DE_OK) == 14.0
+
+
+def test_ping_deutsch_unter_1ms() -> None:
+    assert parse_ping_ausgabe(PING_DE_UNTER_1MS) == 1.0
+
+
+def test_ping_englisch() -> None:
+    assert parse_ping_ausgabe(PING_EN_OK) == 23.0
+
+
+def test_ping_zielhost_nicht_erreichbar_ist_verlust() -> None:
+    # Exit-Code waere 0 - massgeblich ist das fehlende TTL=.
+    assert parse_ping_ausgabe(PING_DE_UNERREICHBAR) is None
+
+
+def test_ping_timeout_ist_verlust() -> None:
+    assert parse_ping_ausgabe(PING_DE_TIMEOUT) is None
+
+
+def test_tasklist_findet_spiel() -> None:
+    assert prozess_laeuft_in_tasklist(TASKLIST_MIT_SPIEL, "TheDivision2.exe")
+
+
+def test_tasklist_gross_klein_egal() -> None:
+    assert prozess_laeuft_in_tasklist(TASKLIST_MIT_SPIEL, "thedivision2.EXE")
+
+
+def test_tasklist_leer_ist_kein_spiel() -> None:
+    assert not prozess_laeuft_in_tasklist(TASKLIST_LEER_DE, "TheDivision2.exe")
+
+
+def test_konfiguration_legt_standard_ini_an(tmp_path: Path) -> None:
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    assert (tmp_path / "konfig.ini").is_file()
+    assert k.fritzbox_adresse == "fritz.box"
+    assert k.fritzbox_fallback_adresse == "192.168.178.1"
+    assert k.spiel_prozessname == "TheDivision2.exe"
+    assert k.db_pfad == tmp_path / "daten.sqlite"
+
+
+def test_konfiguration_liest_vorhandene_ini(tmp_path: Path) -> None:
+    (tmp_path / "konfig.ini").write_text(
+        "[fritzbox]\nadresse = 192.168.10.1\nbenutzer = messuser\n"
+        "[spiel]\nprozessname = Anders.exe\n",
+        encoding="utf-8",
+    )
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    assert k.fritzbox_adresse == "192.168.10.1"
+    assert k.fritzbox_benutzer == "messuser"
+    assert k.spiel_prozessname == "Anders.exe"
+
+
+def test_defekte_ini_meldet_konfigfehler(tmp_path: Path) -> None:
+    (tmp_path / "konfig.ini").write_text("[fritzbox\nkaputt", encoding="utf-8")
+    with pytest.raises(KonfigFehler, match="defekt"):
+        konfiguration_laden(datenverzeichnis=tmp_path)
+
+
+def test_passwort_roundtrip_mit_fake_keyring(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ablage: dict[tuple[str, str], str] = {}
+    monkeypatch.setattr(
+        konfig.keyring,
+        "set_password",
+        lambda dienst, nutzer, pw: ablage.__setitem__((dienst, nutzer), pw),
+    )
+    monkeypatch.setattr(
+        konfig.keyring,
+        "get_password",
+        lambda dienst, nutzer: ablage.get((dienst, nutzer)),
+    )
+    konfig.passwort_speichern("messuser", "geheim")
+    assert konfig.passwort_lesen("messuser") == "geheim"
+    assert ("fritzboxanalyse", "messuser") in ablage
+
+
+def test_leeres_passwort_wird_abgelehnt() -> None:
+    with pytest.raises(KonfigFehler, match="Leeres Passwort"):
+        konfig.passwort_speichern("messuser", "")

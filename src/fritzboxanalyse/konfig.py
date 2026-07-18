@@ -1,0 +1,136 @@
+"""Konfiguration: INI in %LOCALAPPDATA%\\FritzboxAnalyse + keyring-Anbindung.
+
+Das FritzBox-Passwort liegt ausschliesslich im Windows Credential Manager
+(Dienst ``fritzboxanalyse``), niemals in der INI, in Logs oder in der
+Datenbank (Docs/KONZEPT.md §4).
+"""
+
+import configparser
+import logging
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+import keyring
+import keyring.errors
+
+__all__ = [
+    "KEYRING_DIENST",
+    "Konfiguration",
+    "KonfigFehler",
+    "konfiguration_laden",
+    "passwort_lesen",
+    "passwort_speichern",
+]
+
+logger = logging.getLogger(__name__)
+
+KEYRING_DIENST = "fritzboxanalyse"
+
+_STANDARD_ADRESSE = "fritz.box"
+_FALLBACK_ADRESSE = "192.168.178.1"
+_STANDARD_SPIELPROZESS = "TheDivision2.exe"
+_STANDARD_PING_ZIELE = ("1.1.1.1", "9.9.9.9")
+
+
+class KonfigFehler(Exception):
+    """Konfigurationsdatei oder Credential-Store nicht nutzbar."""
+
+
+@dataclass(frozen=True, slots=True)
+class Konfiguration:
+    """Vollstaendige Laufzeitkonfiguration der Konsolenversion."""
+
+    fritzbox_adresse: str
+    fritzbox_fallback_adresse: str
+    fritzbox_benutzer: str
+    spiel_prozessname: str
+    ping_ziele_wan: tuple[str, ...]
+    datenverzeichnis: Path
+
+    @property
+    def db_pfad(self) -> Path:
+        """Pfad der SQLite-Datenbank."""
+        return self.datenverzeichnis / "daten.sqlite"
+
+
+def _standard_datenverzeichnis() -> Path:
+    basis = os.environ.get("LOCALAPPDATA")
+    if not basis:
+        raise KonfigFehler(
+            "Umgebungsvariable LOCALAPPDATA fehlt - kein Windows-Profil?"
+        )
+    return Path(basis) / "FritzboxAnalyse"
+
+
+def konfiguration_laden(datenverzeichnis: Path | None = None) -> Konfiguration:
+    """Laedt die INI (legt sie mit Standardwerten an, falls sie fehlt)."""
+    verzeichnis = datenverzeichnis or _standard_datenverzeichnis()
+    ini_pfad = verzeichnis / "konfig.ini"
+    parser = configparser.ConfigParser()
+    if ini_pfad.is_file():
+        try:
+            parser.read(ini_pfad, encoding="utf-8")
+        except configparser.Error as fehler:
+            raise KonfigFehler(f"INI {ini_pfad} ist defekt: {fehler}") from fehler
+    if "fritzbox" not in parser:
+        parser["fritzbox"] = {}
+    if "spiel" not in parser:
+        parser["spiel"] = {}
+    fritz = parser["fritzbox"]
+    spiel = parser["spiel"]
+    konfiguration = Konfiguration(
+        fritzbox_adresse=fritz.get("adresse", _STANDARD_ADRESSE),
+        fritzbox_fallback_adresse=fritz.get(
+            "fallback_adresse", _FALLBACK_ADRESSE
+        ),
+        fritzbox_benutzer=fritz.get("benutzer", ""),
+        spiel_prozessname=spiel.get("prozessname", _STANDARD_SPIELPROZESS),
+        ping_ziele_wan=_STANDARD_PING_ZIELE,
+        datenverzeichnis=verzeichnis,
+    )
+    if not ini_pfad.is_file():
+        _ini_schreiben(ini_pfad, konfiguration)
+    return konfiguration
+
+
+def _ini_schreiben(ini_pfad: Path, konfiguration: Konfiguration) -> None:
+    parser = configparser.ConfigParser()
+    parser["fritzbox"] = {
+        "adresse": konfiguration.fritzbox_adresse,
+        "fallback_adresse": konfiguration.fritzbox_fallback_adresse,
+        "benutzer": konfiguration.fritzbox_benutzer,
+    }
+    parser["spiel"] = {"prozessname": konfiguration.spiel_prozessname}
+    try:
+        ini_pfad.parent.mkdir(parents=True, exist_ok=True)
+        with ini_pfad.open("w", encoding="utf-8") as datei:
+            parser.write(datei)
+    except OSError as fehler:
+        raise KonfigFehler(
+            f"INI {ini_pfad} kann nicht geschrieben werden: {fehler}"
+        ) from fehler
+    logger.info("Standard-Konfiguration angelegt: %s", ini_pfad)
+
+
+def passwort_lesen(benutzer: str) -> str | None:
+    """Liest das FritzBox-Passwort aus dem Windows Credential Manager."""
+    try:
+        return keyring.get_password(KEYRING_DIENST, benutzer or "standard")
+    except keyring.errors.KeyringError as fehler:
+        raise KonfigFehler(
+            f"Credential Manager nicht verfuegbar: {type(fehler).__name__}"
+        ) from fehler
+
+
+def passwort_speichern(benutzer: str, passwort: str) -> None:
+    """Legt das FritzBox-Passwort im Windows Credential Manager ab."""
+    if not passwort:
+        raise KonfigFehler("Leeres Passwort wird nicht gespeichert.")
+    try:
+        keyring.set_password(KEYRING_DIENST, benutzer or "standard", passwort)
+    except keyring.errors.KeyringError as fehler:
+        raise KonfigFehler(
+            f"Credential Manager nicht beschreibbar: {type(fehler).__name__}"
+        ) from fehler
+    logger.info("Passwort im Credential Manager abgelegt (Dienst %s)", KEYRING_DIENST)
