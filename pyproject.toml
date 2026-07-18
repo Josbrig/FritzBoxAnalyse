@@ -44,6 +44,12 @@ warn_unused_ignores = true
 mypy_path = "src"
 packages = ["fritzboxanalyse"]
 
+# fritzconnection liefert keine Typ-Stubs (kein py.typed); die Kapselung in
+# fritzbox.py haelt die untypisierte Flaeche bewusst klein.
+[[tool.mypy.overrides]]
+module = "fritzconnection.*"
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
