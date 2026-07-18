@@ -153,6 +153,16 @@ Der Agent zerlegt Meilensteine (aus dem Projektkonzept, hier
   exakt dagegen)
 - **Tracker** passend (Fehler/Feature/Unterstützung), **Version**
   (Meilenstein) sofern vorhanden, Priorität.
+- **Abhängigkeiten als Redmine-Beziehungen** (Vorgabe Jörg 2026-07-18):
+  Jedes Ticket erhält seine Abhängigkeiten explizit als Beziehung —
+  `folgt auf`/`geht voraus` (precedes) für Reihenfolgen, `blockiert`
+  (blocks) für harte Voraussetzungen (z. B. `[MENSCH]`-Zuarbeit). Dadurch
+  zeigt das **Gantt-Diagramm** den Abhängigkeitsgraphen, und es ist auf
+  einen Blick erkennbar, welche Tickets **parallel oder alternativ**
+  bearbeitet werden können. Der Agent plant Meilensteine als Graph, nicht
+  als Liste. *(Solange das Rollenrecht fehlt — siehe Abschnitt 6 — werden
+  Abhängigkeiten ersatzweise als „Abhaengig von: #nr"-Zeile im Tickettext
+  gepflegt und nachgetragen, sobald das Recht existiert.)*
 - Bei physischen Arbeitsschritten: Zuweisung an Jörg + Kennzeichnung
   `[MENSCH]` im Titel; benötigte Vorleistungen des Agenten (z. B. „Tool als
   EXE bereitstellen") als eigene Agent-Tickets davor.
@@ -200,8 +210,10 @@ neue Info) — solche Tickets haben in der nächsten Session Vorrang.
   Systemkontakt (hier: TR-064 gegen echte FritzBox) zählt nur der Test gegen
   das reale System als Endverifikation; reine Unit-Tests genügen für
   Zwischenschritte.
-- **G7 — Hierarchie-Ersatz:** Zusammenhänge über `#<nr>`-Verweise im Text
-  (Rolle kann keine Subtasks/Relations setzen).
+- **G7 — Abhängigkeiten pflegen:** Ticket-Abhängigkeiten sind Pflichtangabe
+  und werden als Redmine-Beziehungen gesetzt (Gantt-sichtbar, siehe 4.1);
+  bis das Rollenrecht existiert ersatzweise als „Abhaengig von:"-Zeile im
+  Tickettext. Zusätzliche fachliche Querverweise über `#<nr>` im Text.
 - **G8 — Wiki-Pflege:** Ticketübergreifende Entscheidungen fasst der Agent
   im Redmine-Wiki zusammen (Textile-Syntax); je Meilenstein ein
   Abschluss-Eintrag („Meilenstein-Log").
@@ -251,6 +263,7 @@ neue Info) — solche Tickets haben in der nächsten Session Vorrang.
 | # | Lücke | Wirkung | Lösungsoption |
 |---|---|---|---|
 | 1 | Rolle „KI-Agent" darf keine Versionen anlegen (403) | Agent kann Meilensteine nicht selbst als Versionen anlegen — Setup-Schritt 4 bleibt menschlich | Rollenrecht „Versionen verwalten" instanzweit für „KI-Agent" ergänzen (Redmine-Verwaltung → Rollen) |
+| 1a | Rolle darf keine Ticket-Beziehungen setzen (403) — **kollidiert seit 2026-07-18 mit der Vorgabe, Abhängigkeiten Gantt-sichtbar zu pflegen** (4.1/G7) | Abhängigkeitsgraph nur als Text-Behelf, Gantt zeigt keine Pfeile, Parallelisierbarkeit nicht auf einen Blick erkennbar | Rollenrecht „Beziehungen verwalten" (und sinnvollerweise „Unteraufgaben verwalten") für „KI-Agent" ergänzen |
 | 2 | Projekt-/Mitglieder-Anlage 403 | Neues Projekt braucht menschliches Setup (Schritte 1–3) | akzeptieren (Struktur-Schritt) oder separater Admin-Agent auf gitserver übernimmt Projektanlage auf Zuruf |
 | 3 | Keine CI-Runner | keine automatische Testpflicht als technisches Netz — Selbstverifikation ist reine Agentendisziplin (G6) | mittelfristig GitLab-Runner (z. B. auf einem Dev-Rechner) — separates Infrastruktur-Thema, nicht Teil dieses Konzepts |
 | 4 | E-Mail-Benachrichtigungen ohne Wirkung (Postfix ohne Relayhost, bekanntes offenes Thema) | Jörg sieht Ticketänderungen nur aktiv im Dashboard, nicht passiv per Mail | Relay-Entscheidung (bestehender offener Punkt aus dem Backup-Projekt) |
