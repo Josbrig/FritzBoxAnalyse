@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# Tooling-Caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+
+# Build-Artefakte
+dist/
+build/nuitka-cache/
+*.build/
+*.dist/
+*.onefile-build/
+
+# Laufzeitdaten (niemals versionieren)
+daten.sqlite
+*.sqlite
+*.log

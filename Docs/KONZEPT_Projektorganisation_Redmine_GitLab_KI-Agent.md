@@ -1,241 +1,291 @@
-# Konzept: Projektorganisation mit Redmine + GitLab durch einen KI-Agenten
+# Konzept: Autonome Projektbearbeitung mit Redmine + GitLab durch einen KI-Agenten
 
-**Status:** ENTWURF — wird am Projekt FritzBoxAnalyse erprobt; nach Bewährung
-Übernahme ins DokuWiki (`claude:` bzw. `admin:gitserver:redmine:`).
-**Datum:** 2026-07-18
+**Status:** ENTWURF v2 — wird am Projekt FritzBoxAnalyse erprobt; nach
+Bewährung Übernahme ins DokuWiki.
+**Datum:** 2026-07-18 (v2: Autonomie-Leitprinzip eingearbeitet, gleicher Tag)
 **Erprobungsumgebung:** Redmine-Projekt `fritzboxanalyse` (ID 2) +
 GitLab-Projekt `tools/fritzboxanalyse` (ID 123) auf gitserver.
 **Zielgruppe:** KI-Agenten ab Claude Sonnet 5 (bzw. jeweilige
-Default-Modellversion von Claude Code) sowie Jörg als menschliche
-Kontrollinstanz.
+Default-Modellversion von Claude Code) sowie Jörg als Auftraggeber und
+Aufsicht.
 
-Dieses Konzept baut auf dem GitServer-Redmine-Konzept
-(`admin:gitserver:redmine:konzept`, Abschnitte 5–6a) auf und konkretisiert
-es aus der **Perspektive des arbeitenden Agenten auf dem Entwicklungsrechner**:
-Was steht real zur Verfügung, was darf der Agent, wie organisiert er damit
-ein Projekt.
+---
+
+## 0. Leitprinzip (Vorgabe Jörg, 2026-07-18)
+
+> Die Regeln und Konzepte zur Projektbearbeitung sind so zu gestalten, dass
+> der Agent das gesamte Projekt letztendlich **auch alleine, ohne
+> menschliches Zutun, erledigen kann.**
+
+Konsequenz: Der Mensch ist **Auftraggeber und Aufsicht, nicht Prozess-Gate.**
+Kontrolle entsteht durch Nachvollziehbarkeit (jede Aktion im Ticket-Journal /
+GitLab-Audit einem Agenten zuordenbar) und Eingriffsrecht (Notausschalter:
+Konto sperren, Token widerrufen, Ticket entziehen) — nicht durch
+Freigabe-Wartepunkte im Arbeitsfluss.
+
+Dabei werden zwei Arten von „menschlichem Zutun" strikt unterschieden:
+
+| Art | Beispiel | Behandlung |
+|---|---|---|
+| **Prozess-Gate** (Freigabe, Review-Pflicht, Merge durch Menschen) | „Jörg merged den MR" | **Wird eliminiert** — der Agent verifiziert selbst und merged selbst (Abschnitt 4) |
+| **Physischer Arbeitsschritt** (reale Welt, Hardware, Standortwechsel) | Feldtest in Eckernförde, Test auf fremder Hardware, Screenshots einer echten FritzBox-Oberfläche | **Bleibt Mensch-Ticket** — wird als eigenes Ticket an Jörg zugewiesen; der Agent arbeitet parallel an allem anderen weiter und blockiert nicht |
+
+Einmalige **Struktur-Schritte beim Projekt-Setup** (Konten, Tokens,
+Projektanlage) sind derzeit ebenfalls menschlich (Rechte der Agentenrolle,
+siehe 1.2); Abschnitt 6 benennt, welche Rechteänderungen ein
+Null-Zutun-Setup ermöglichen würden. Für die *Bearbeitung* eines einmal
+aufgesetzten Projekts gilt: **kein einziger Wartepunkt auf einen Menschen**,
+außer es handelt sich um physische Arbeitsschritte oder um Entscheidungen,
+die per Definition dem Auftraggeber gehören (Ziel-/Scope-Änderungen, Geld,
+externe Systeme Dritter, Sicherheits-Grundsatzfragen).
 
 ---
 
 ## 1. Verifizierte Bestandsaufnahme (Stand 2026-07-18)
 
-Alle Angaben in diesem Abschnitt sind **am realen System getestet** (nicht
-aus Doku übernommen). Testidentität: `nutzer-agent` (Redmine-User 6, Rolle
-„KI-Agent"; GitLab-User 9, Maintainer via Gruppen `tools` und `bare-metal`).
+Alle Angaben getestet am realen System. Testidentität: `nutzer-agent`
+(Redmine-User 6, Rolle „KI-Agent"; GitLab-User 9, Maintainer via Gruppen
+`tools` und `bare-metal`).
 
 ### 1.1 Redmine — verfügbare Bausteine
 
-**Aktivierte Module im Projekt:** issue_tracking, time_tracking, news,
-documents, files, wiki, repository, boards, calendar, gantt.
-
-**Tracker (instanzweit):** Fehler (1), Feature (2), Unterstützung (3).
-
+**Aktivierte Module:** issue_tracking, time_tracking, news, documents,
+files, wiki, repository, boards, calendar, gantt.
+**Tracker:** Fehler (1), Feature (2), Unterstützung (3).
 **Status:** Neu (1), In Bearbeitung (2), Gelöst (3), Feedback (4),
 Erledigt (5, geschlossen), Abgewiesen (6, geschlossen), Rückfrage (7).
-
 **Prioritäten:** Niedrig, Normal (Default), Hoch, Dringend, Sofort.
-
-**Zeiterfassungs-Aktivitäten:** Design, Entwicklung.
 
 ### 1.2 Redmine — Rechtematrix der Rolle „KI-Agent" (getestet)
 
-| Aktion | Ergebnis | Bedeutung für den Workflow |
+| Aktion | Ergebnis | Autonomie-Bewertung |
 |---|---|---|
-| Projekt/Tickets lesen | ✓ 200 | Agent sieht alles Nötige |
-| Ticket anlegen | ✓ 201 | Agent kann Aufgaben/Funde erfassen |
-| Ticket bearbeiten (Status, Notizen, Felder) | ✓ 204 | Agent führt Tickets durch den Workflow |
-| Ticket löschen | ✗ 403 | bewusst gesperrt — Fehler bleiben nachvollziehbar |
-| Unteraufgabe verknüpfen (`parent_issue_id`) | ✗ (wird stillschweigend ignoriert!) | **Achtung:** kein Fehler, Feld wird verworfen — Hierarchie muss Jörg setzen oder per Ticket-Text abgebildet werden |
-| Ticket-Beziehungen (relates etc.) | ✗ 403 | Verweise stattdessen als Text/Links in Notizen |
-| Wiki lesen | ✓ 200 | |
-| Wiki-Seite anlegen/ändern | ✓ 201 | Agent kann Planungs-/Entscheidungsdoku pflegen |
-| Wiki-Seite löschen | ✗ 403 | konsistent: Agent löscht nie |
-| Versionen (Meilensteine) lesen | ✓ 200 | |
-| Version anlegen | ✗ 403 | **Meilensteine legt Jörg an** (Manager-Aktion) |
-| Foren (boards) lesen | ✗ 403 | für Agentenbetrieb nicht verfügbar |
-| Zeitbuchungen lesen/schreiben | ✗ 403 | Zeiterfassung ist menschliches Terrain |
-| Projekt anlegen / Einstellungen / Mitglieder | ✗ 403 | Projekt-Setup ist Jörgs Handlung |
+| Tickets lesen/anlegen/bearbeiten/Status | ✓ | ausreichend für vollautonomen Ticketfluss |
+| Ticket löschen | ✗ 403 | unkritisch — „Abgewiesen" ersetzt Löschen, Historie bleibt |
+| Unteraufgaben (`parent_issue_id`) | ✗ stillschweigend ignoriert | Struktur über `#nr`-Verweise im Text abbilden |
+| Ticket-Beziehungen | ✗ 403 | dito |
+| Wiki lesen/schreiben | ✓ | Entscheidungs-Doku autonom pflegbar |
+| Wiki löschen | ✗ 403 | unkritisch |
+| Versionen (Meilensteine) lesen | ✓ | |
+| **Version anlegen** | **✗ 403** | **Autonomie-Lücke** — siehe Abschnitt 6, Punkt 1 |
+| Foren, Zeitbuchung | ✗ 403 | für Agentenbetrieb nicht vorgesehen, unkritisch |
+| Projekt anlegen/konfigurieren/Mitglieder | ✗ 403 | Setup bleibt strukturell menschlich (oder Admin-Agent) |
 
-**Wichtige Eigenheit:** Ohne explizite Projektmitgliedschaft kann der Agent
-in einem öffentlichen Projekt zwar Tickets *anlegen*, aber nicht *bearbeiten*
-(403). Die Mitgliedschaft mit Rolle „KI-Agent" ist also Pflichtbestandteil
-des Setups, nicht optional.
+**Falle:** Ohne Projektmitgliedschaft kann der Agent in einem öffentlichen
+Projekt Tickets anlegen, aber nicht bearbeiten. Mitgliedschaft „KI-Agent"
+ist Pflichtbestandteil des Setups.
 
 ### 1.3 GitLab — verfügbare Bausteine
 
-| Feature | Zustand `tools/fritzboxanalyse` | Nutzung |
+| Feature | Zustand | Nutzung |
 |---|---|---|
-| Issues | **disabled** (bewusst) | Redmine ist alleinige Ticket-Quelle |
-| Merge Requests | enabled | zentrales Arbeitsartefakt des Agenten |
-| Redmine-Integration | **aktiv**, verlinkt auf Redmine-Projekt | Sidebar-Link, `refs #id` |
-| Wiki | enabled | technisches/Agenten-Handbuch (git-basiert) |
-| CI/Builds | enabled, **aber keine Runner registriert** | Pipelines derzeit nicht nutzbar — Tests laufen lokal beim Agenten |
-| Releases/Packages/Registry | enabled | für spätere Meilensteine (z. B. EXE-Releases) |
-| Snippets | enabled | untergeordnet |
+| Issues | disabled (bewusst) | Redmine ist alleinige Ticket-Quelle |
+| Merge Requests | enabled | Arbeits- und Dokumentationsartefakt |
+| Redmine-Integration | aktiv | `refs #id` in Commits wird verlinkt |
+| Wiki | enabled | Agenten-Handbuch, technische Doku |
+| CI/Builds | enabled, **keine Runner** | Pipelines nicht nutzbar — **Selbstverifikation lokal ist Pflicht** (G6) |
+| Releases/Packages | enabled | für EXE-Releases (Meilenstein 4) |
 
-**Rechte des Agenten:** `nutzer-agent` ist **Maintainer auf Gruppenebene**
-(`tools`, `bare-metal`). Getestet/belegt: Projekt-Einstellungen ändern
-(`issues_access_level`), Integrationen konfigurieren — beides funktionierte.
-
-### 1.4 Abweichung gegenüber dem Pilotprojekt — offener Punkt Branch-Schutz
-
-Beim Pilot `bare-metal/luft-analyse` war der menschliche Kontrollpunkt
-**technisch erzwungen**: `main` ist geschützt (push/merge nur Maintainers),
-und der Agent war dort *kein* Maintainer.
-
-Aktueller Stand bei `tools/fritzboxanalyse`:
-
-- Das Repo ist **leer** (kein Commit), es existiert **noch kein Branch-Schutz**.
-- `nutzer-agent` ist jetzt **Maintainer** — eine „Maintainers only"-Regel würde
-  ihn daher **nicht mehr** vom direkten Push auf `main` oder vom
-  Selbst-Merge abhalten. Der Kontrollpunkt wäre nur noch Konvention.
-
-**Empfehlung (Entscheidung liegt bei Jörg / Admin-Claude):** Nach dem
-Bootstrap-Commit auf `main` einen Branch-Schutz einrichten, der auch
-Maintainer bindet — GitLab EE erlaubt nutzerbezogene Regeln:
-`allowed_to_push: niemand`, `allowed_to_merge: nur User nutzer`. Damit bleibt
-die Maintainer-Rolle des Agenten (nötig für Integrations-Setup) erhalten,
-ohne den Kontrollpunkt aufzuweichen. Bis dahin gilt der Kontrollpunkt als
-**Konvention** (Abschnitt 4, Regel G3) und der Agent hält sich strikt daran.
+**Branch-Schutz `main` (seit Bootstrap-Push automatisch):** push:
+Maintainers, merge: Maintainers. Da `nutzer-agent` Maintainer ist, kann der
+Agent technisch auf `main` pushen und MRs mergen. **Für das Autonomie-Ziel
+ist genau dieser Zustand richtig** — er wird beibehalten (bewusste
+Abkehr von der Pilot-Konfiguration `luft-analyse`, wo der Agent technisch
+vom Merge ausgeschlossen war). Direkte `main`-Pushes bleiben trotzdem per
+Regel verboten (G3) — nicht als menschliches Gate, sondern wegen
+Nachvollziehbarkeit: jede Änderung läuft über einen MR.
 
 ---
 
 ## 2. Arbeitsteilung: Was liegt wo
 
-| Artefakt | System | Begründung |
-|---|---|---|
-| Aufgaben, Planung, Status, Entscheidungen | **Redmine-Tickets** | einzige Ticket-Quelle (GitLab-Issues deaktiviert) |
-| Planungs-/Entscheidungs-Zusammenfassungen | **Redmine-Wiki** | Agent kann schreiben; überlebt Ticket-Flut |
-| Code, Branches, MRs, Reviews, Releases | **GitLab** | führendes Artefakt: Merge Request |
-| Technische Doku, Konzepte, Berichte | **Repo `Docs/`** | *lokale Doku geht vor* (Jörgs Regel 2026-07-18) — versioniert, offline lesbar |
-| Agenten-Handbuch (Endpunkte, Konventionen) | **GitLab-Wiki** | git-basiert, von jedem Agenten clonbar |
-| Systemübergreifendes/Meilenstein-Festschreibung | **DokuWiki wiki.example.invalid** | **nur bei Abschluss großer Meilensteine**, nie laufend |
+| Artefakt | System |
+|---|---|
+| Aufgaben, Planung, Status, Entscheidungen | Redmine-Tickets |
+| Entscheidungs-/Meilenstein-Zusammenfassungen | Redmine-Wiki |
+| Code, Branches, MRs, Releases | GitLab |
+| Technische Doku, Konzepte, Berichte | Repo `Docs/` (lokale Doku geht vor — Jörgs Regel 2026-07-18) |
+| Agenten-Handbuch | GitLab-Wiki |
+| Meilenstein-Festschreibung systemübergreifend | DokuWiki wiki.example.invalid — **nur bei Abschluss großer Meilensteine** |
 
-Rangfolge bei Widersprüchen: Repo-`Docs/` > Redmine > DokuWiki (für
-Projektinhalte; für Infrastruktur-/Verhaltensregeln bleibt das DokuWiki
-autoritativ).
-
----
-
-## 3. Setup-Checkliste für ein neues Projekt
-
-Reihenfolge ist verbindlich; **M** = macht Jörg (Mensch), **A** = macht der
-Agent per API, nachdem M-Schritte bestätigt sind.
-
-1. **M:** GitLab-Projekt anlegen (Gruppe wählen, privat).
-2. **M:** Redmine-Projekt anlegen — Identifier = GitLab-Projektname
-   (Konvention, z. B. `fritzboxanalyse` ↔ `tools/fritzboxanalyse`).
-   Direkt dabei: **öffentlich-Häkchen entfernen** (Default ist öffentlich!).
-3. **M:** Redmine-Mitglieder eintragen: Jörg → Manager (+Entwickler/Reporter),
-   `Nutzer (Agent)` → Rolle „KI-Agent". (Ohne diesen Schritt kann der Agent
-   Tickets anlegen, aber nicht bearbeiten — halbfertiger Zustand, vermeiden.)
-4. **A:** Zugriff verifizieren — beide Systeme, echte API-Antworten prüfen
-   (`GET /users/current.json`, `GET /api/v4/user`, Projektzugriff je 200).
-5. **A:** GitLab-Redmine-Integration aktivieren
-   (`PUT /projects/:id/integrations/redmine` mit `project_url`,
-   `issues_url: …/issues/:id`, `new_issue_url`) und GitLab-Issues
-   deaktivieren (`issues_access_level: disabled`). Beides per GET
-   nachverifizieren.
-6. **M:** Bootstrap-Commit auf `main` pushen (Repo-Grundgerüst; Präzedenzfall
-   Luftanalyse: erster Commit ist Jörgs Handlung bzw. ausdrücklich
-   freigegebene Ausnahme).
-7. **M (empfohlen):** Branch-Schutz auf `main` gemäß Abschnitt 1.4.
-8. **M:** Meilensteine als Redmine-Versionen anlegen (Agent darf das nicht);
-   Vorlage: die Meilenstein-Liste aus dem Projektkonzept (hier:
-   `Docs/KONZEPT.md` §8, M1–M5).
-9. **A:** Startbestand an Tickets anlegen: pro Meilenstein-1-Arbeitspaket ein
-   Ticket (atomar, mit Akzeptanzkriterien), zugeordnet zur Version.
+Rangfolge bei Widersprüchen zu Projektinhalten: Repo-`Docs/` > Redmine >
+DokuWiki. (Für Infrastruktur-/Verhaltensregeln bleibt das DokuWiki
+autoritativ.)
 
 ---
 
-## 4. Arbeits-Workflow des Agenten
+## 3. Betriebsmodell: Der Agent führt sich selbst über Redmine
 
-### Statusmodell (Abbildung auf vorhandene Redmine-Status)
+Redmine ist der **Auftragsspeicher und das Gedächtnis über Sessions hinweg**.
+Der Dauerauftrag an den Agenten lautet sinngemäß „arbeite am Projekt weiter" —
+alles Weitere holt sich der Agent selbst:
 
-```
-Neu ──> In Bearbeitung ──> Gelöst ──> Erledigt
- │            │            (=„Review":         (nur nach Merge
- │            │             MR erstellt,        durch Jörg)
- │            └─> Rückfrage  wartet auf Jörg)
- │                (Blocker/Entscheidung nötig — Agent wartet)
- └─> Abgewiesen (verworfen, mit Begründung)
-```
+1. **Session-Start:** Offene Tickets abfragen
+   (`GET /issues.json?project_id=<id>&status_id=open&sort=priority:desc`).
+2. **Priorisierung:** (a) „Feedback" (Antwort des Auftraggebers liegt vor) →
+   (b) „In Bearbeitung" (eigene angefangene Arbeit) → (c) „Neu" nach
+   Priorität → (d) wenn nichts offen: nächsten Meilenstein in Tickets
+   herunterbrechen (Selbstplanung, siehe 4.1).
+3. **Lokalen Zustand prüfen:** `git status`, aktueller Branch, ggf.
+   liegengebliebene Arbeit aus voriger Session erkennen und im zugehörigen
+   Ticket nachdokumentieren, bevor Neues begonnen wird.
+4. **Arbeiten** nach dem Workflow in Abschnitt 4.
+5. **Session-Ende:** Kein Ticket in undokumentiertem Zwischenzustand
+   hinterlassen — Stand als Notiz ins Ticket (was fertig, was offen, was
+   der nächste Schritt ist). Die nächste Session (auch eine andere
+   Agenteninstanz) muss allein aus Redmine + Repo weiterarbeiten können.
 
-### Regeln (G = verbindliche Grundregel)
-
-- **G1 — Ticket zuerst:** Keine Implementierungsarbeit ohne Ticket. Plan als
-  erste Notiz ins Ticket, dann Status „In Bearbeitung".
-- **G2 — Branch pro Ticket:** `feature/<ticket-nr>-<kurzname>` bzw.
-  `fix/<ticket-nr>-<kurzname>`. Commits atomar, Messages enthalten
-  `refs #<ticket-nr>` (die Redmine-Integration macht daraus Links).
-  Branch-Wechsel im lokalen Repo nur nach Jörgs Zustimmung (bestehende Regel).
-- **G3 — Kein Merge, kein `main`-Push durch den Agenten.** MR erstellen,
-  MR-URL als Ticket-Notiz eintragen, Status „Gelöst" setzen, warten.
-  Merge ist Jörgs Handlung. (Solange der Branch-Schutz aus 1.4 fehlt, ist
-  das Konvention — umso strikter einhalten.)
-- **G4 — Erledigt nur nach Merge:** Erst wenn der MR gemerged ist, setzt der
-  Agent „Erledigt" und dokumentiert das Ergebnis (was, wie verifiziert) als
-  Abschlussnotiz im Ticket.
-- **G5 — Rückfrage statt Raten:** Unklare Anforderung, Konflikt, Blocker →
-  Status „Rückfrage" + präzise Frage als Notiz. Keine vorauseilende Aktion.
-- **G6 — Verifikation vor Meldung:** Jede Statusmeldung im Ticket beruht auf
-  geprüfter Systemrealität (Tests lokal ausgeführt, API-Antworten gelesen),
-  nie auf Annahmen. Keine CI vorhanden — Testnachweis ist Agentenpflicht und
-  gehört in die MR-Beschreibung.
-- **G7 — Hierarchie-Ersatz:** Da der Agent weder Unteraufgaben noch
-  Ticket-Beziehungen setzen kann (1.2), werden Zusammenhänge so abgebildet:
-  Verweis `#<nr>` im Beschreibungstext/Notizen; größere Struktur (Epics,
-  Abhängigkeiten) legt Jörg an oder sie entfällt bewusst.
-- **G8 — Wiki-Pflege:** Getroffene Entscheidungen, die über ein Einzelticket
-  hinausreichen, fasst der Agent auf einer Redmine-Wiki-Seite zusammen
-  (z. B. „Entscheidungen", „Meilenstein-Log") — Textile-Syntax, nicht
-  Markdown.
-
-### Sitzungsbeginn (jede neue Agent-Session)
-
-1. Offene Tickets abfragen: `GET /issues.json?project_id=<id>&status_id=open&sort=priority:desc`
-2. Tickets mit Status „Feedback" zuerst (Jörg hat geantwortet),
-   dann „In Bearbeitung" (eigene angefangene Arbeit), dann „Neu" nach Priorität.
-3. Vor Arbeitsbeginn lokalen Repo-Zustand prüfen (`git status`, Branch).
+„Rückfrage"-Tickets blockieren nur sich selbst, nie das Projekt: der Agent
+stellt die Frage präzise ins Ticket, weist es Jörg zu und arbeitet am
+nächsten Ticket weiter.
 
 ---
 
-## 5. Technische Referenz (Kurzform für Agenten)
+## 4. Arbeits-Workflow
+
+### 4.1 Selbstplanung
+
+Der Agent zerlegt Meilensteine (aus dem Projektkonzept, hier
+`Docs/KONZEPT.md` §8) eigenständig in atomare Tickets. Jedes Ticket enthält:
+
+- **Ziel** (ein Satz, Prüfformel wie bei Commits: „Wenn erledigt, dann ___")
+- **Akzeptanzkriterien** (prüfbar formuliert — der Agent testet später
+  exakt dagegen)
+- **Tracker** passend (Fehler/Feature/Unterstützung), **Version**
+  (Meilenstein) sofern vorhanden, Priorität.
+- Bei physischen Arbeitsschritten: Zuweisung an Jörg + Kennzeichnung
+  `[MENSCH]` im Titel; benötigte Vorleistungen des Agenten (z. B. „Tool als
+  EXE bereitstellen") als eigene Agent-Tickets davor.
+
+### 4.2 Statusmodell
 
 ```
-Redmine:  https://gitserver.example.invalid:3443   Auth: Header X-Redmine-API-Key
-          Key: Windows-User-Envvar REDMINE_TOKEN (gehört nutzer-agent)
-GitLab:   https://gitserver.example.invalid        Auth: Header PRIVATE-TOKEN
-          Token: Windows-User-Envvar GITLAB_TOKEN (gehört nutzer-agent, Scope api)
+Neu ─> In Bearbeitung ─> Gelöst ─────────> Erledigt
+ │           │           (MR erstellt,      (nach Merge + bestandener
+ │           │            Selbstprüfung      Endverifikation — durch
+ │           │            läuft)             den Agenten selbst)
+ │           └─> Rückfrage (nur echte Auftraggeber-Entscheidungen;
+ │                blockiert nur dieses Ticket)
+ └─> Abgewiesen (verworfen, mit Begründung — ersetzt Löschen)
 ```
 
-- Envvars von Windows frisch lesen (laufende Shells erben Änderungen nicht):
+„Feedback" ist der Rückkanal des Auftraggebers: Jörg kann jederzeit ein
+Ticket auf „Feedback" setzen und kommentieren (Kurskorrektur, Einspruch,
+neue Info) — solche Tickets haben in der nächsten Session Vorrang.
+
+### 4.3 Verbindliche Grundregeln (G)
+
+- **G1 — Ticket zuerst:** Keine Implementierung ohne Ticket. Plan als erste
+  Notiz ins Ticket, Status „In Bearbeitung".
+- **G2 — Branch pro Ticket:** `feature/<nr>-<kurzname>` bzw.
+  `fix/<nr>-<kurzname>`. Atomare Commits, Message mit `refs #<nr>`.
+- **G3 — Kein direkter `main`-Push.** Jede Änderung läuft über einen MR —
+  wegen Nachvollziehbarkeit und Audit, nicht als Freigabe-Gate. (Einzige
+  historische Ausnahme: der Bootstrap-Commit, explizit von Jörg angewiesen.)
+- **G4 — Selbst-Merge nur nach bestandener Selbstverifikation:** Der Agent
+  merged seinen MR selbst, **nachdem** (a) alle Akzeptanzkriterien des
+  Tickets gegen das reale System geprüft wurden, (b) die Testnachweise in
+  der MR-Beschreibung dokumentiert sind (Befehle + tatsächliche Ausgaben,
+  nicht Behauptungen), (c) der Stand der 5 obersten Gebote genügt
+  (insbesondere: Befund von Hypothese getrennt, nichts geschönt). Nach dem
+  Merge: MR-URL + Ergebnis als Abschlussnotiz ins Ticket, Status „Erledigt".
+- **G5 — Rückfrage nur für Auftraggeber-Entscheidungen:** Scope-/Ziel-
+  Änderungen, Geld, Zugriffe auf externe Systeme Dritter,
+  Sicherheits-Grundsatzfragen, physische Schritte. Alles andere entscheidet
+  der Agent selbst und dokumentiert die Entscheidung (im Ticket; bei
+  Tragweite über das Einzelticket hinaus zusätzlich im Redmine-Wiki).
+- **G6 — Verifikation ist nicht delegierbar:** Es gibt keine CI — jeder
+  Testlauf ist lokal auszuführen und mit echter Ausgabe zu belegen. Ohne
+  ausgeführten Nachweis kein Merge, kein „Erledigt". Bei Software mit
+  Systemkontakt (hier: TR-064 gegen echte FritzBox) zählt nur der Test gegen
+  das reale System als Endverifikation; reine Unit-Tests genügen für
+  Zwischenschritte.
+- **G7 — Hierarchie-Ersatz:** Zusammenhänge über `#<nr>`-Verweise im Text
+  (Rolle kann keine Subtasks/Relations setzen).
+- **G8 — Wiki-Pflege:** Ticketübergreifende Entscheidungen fasst der Agent
+  im Redmine-Wiki zusammen (Textile-Syntax); je Meilenstein ein
+  Abschluss-Eintrag („Meilenstein-Log").
+- **G9 — Ehrliches Scheitern:** Kommt der Agent nicht weiter (Kriterien
+  unerfüllbar, Widerspruch im Konzept), wird das Ticket **nicht** leise
+  umgedeutet — Befund dokumentieren, Ticket auf „Rückfrage" (wenn
+  Auftraggeber-Entscheidung nötig) oder Konzept-Korrektur als eigenes
+  Ticket vorschlagen.
+
+### 4.4 Aufsicht und Eingriff (ersetzt die Freigabe-Gates)
+
+- **Volle Sicht:** Jörg sieht jederzeit unter `https://gitserver.example.invalid:3443`
+  Dashboard/Aktivität/Journale; jeder Merge ist im GitLab-Audit `nutzer-agent`
+  zuordenbar.
+- **Kurskorrektur:** Ticket auf „Feedback" setzen + Kommentar → hat in der
+  nächsten Agent-Session Vorrang. Nachträglicher Einspruch gegen einen
+  Merge → Revert-Ticket, Agent führt den Revert als normalen MR aus.
+- **Notausschalter:** Redmine-Konto deaktivieren und/oder GitLab-Token
+  widerrufen beendet jede Agentenaktivität sofort und vollständig.
+
+---
+
+## 5. Setup-Checkliste für ein neues Projekt
+
+**M** = einmalig menschlich (strukturell), **A** = Agent per API.
+
+1. **M:** GitLab-Projekt anlegen (Gruppe, privat).
+2. **M:** Redmine-Projekt anlegen — Identifier = GitLab-Projektname;
+   „Öffentlich"-Häkchen entfernen (Default ist öffentlich!).
+3. **M:** Mitglieder: Jörg → Manager, `Nutzer (Agent)` → „KI-Agent".
+4. **M:** Meilensteine als Redmine-Versionen anlegen (solange die Rolle das
+   nicht darf, siehe 6.1) — Vorlage: Meilensteinliste des Projektkonzepts.
+5. **A:** Zugänge verifizieren (beide Systeme, echte API-Antworten, je 200).
+6. **A:** Redmine-Integration in GitLab aktivieren + GitLab-Issues
+   deaktivieren; per GET nachverifizieren.
+7. **M oder A (nach expliziter Freigabe):** Bootstrap-Commit auf `main`
+   (Repo-Grundgerüst gemäß Projektkonzept). Der automatische
+   Standard-Branch-Schutz (Maintainers) wird beibehalten.
+8. **A:** Meilenstein 1 in Tickets herunterbrechen (4.1) und mit der Arbeit
+   beginnen. Ab hier: kein menschliches Zutun mehr erforderlich, außer
+   `[MENSCH]`-Tickets und „Rückfrage"-Fällen.
+
+---
+
+## 6. Verbleibende Autonomie-Lücken (Entscheidungen für Jörg/Admin-Claude)
+
+| # | Lücke | Wirkung | Lösungsoption |
+|---|---|---|---|
+| 1 | Rolle „KI-Agent" darf keine Versionen anlegen (403) | Agent kann Meilensteine nicht selbst als Versionen anlegen — Setup-Schritt 4 bleibt menschlich | Rollenrecht „Versionen verwalten" instanzweit für „KI-Agent" ergänzen (Redmine-Verwaltung → Rollen) |
+| 2 | Projekt-/Mitglieder-Anlage 403 | Neues Projekt braucht menschliches Setup (Schritte 1–3) | akzeptieren (Struktur-Schritt) oder separater Admin-Agent auf gitserver übernimmt Projektanlage auf Zuruf |
+| 3 | Keine CI-Runner | keine automatische Testpflicht als technisches Netz — Selbstverifikation ist reine Agentendisziplin (G6) | mittelfristig GitLab-Runner (z. B. auf einem Dev-Rechner) — separates Infrastruktur-Thema, nicht Teil dieses Konzepts |
+| 4 | E-Mail-Benachrichtigungen ohne Wirkung (Postfix ohne Relayhost, bekanntes offenes Thema) | Jörg sieht Ticketänderungen nur aktiv im Dashboard, nicht passiv per Mail | Relay-Entscheidung (bestehender offener Punkt aus dem Backup-Projekt) |
+
+**Bewusst NICHT als Lücke gewertet:** der Maintainer-Status des Agenten
+inkl. Merge-Recht — der ist für dieses Konzept Voraussetzung und bleibt.
+
+---
+
+## 7. Technische Referenz (Kurzform für Agenten)
+
+```
+Redmine:  https://gitserver.example.invalid:3443   Header: X-Redmine-API-Key
+          Key: Windows-User-Envvar REDMINE_TOKEN (nutzer-agent)
+GitLab:   https://gitserver.example.invalid        Header: PRIVATE-TOKEN
+          Token: Windows-User-Envvar GITLAB_TOKEN (nutzer-agent, Scope api)
+```
+
+- Envvars frisch von Windows lesen (laufende Shells erben Änderungen nicht):
   `powershell.exe -NoProfile -Command "[System.Environment]::GetEnvironmentVariable('REDMINE_TOKEN','User')"`
-- Windows-curl (Schannel): `--ssl-no-revoke` nötig (interne CA ohne
-  CRL-Endpunkt, Fehler `CRYPT_E_NO_REVOCATION_CHECK`).
-- Nie `-sf` für Statuschecks (verschluckt 401/403) — immer
-  `-w "%{http_code}"` und Antwort inhaltlich prüfen.
-- Schreiboperationen immer per anschließendem GET verifizieren, nicht nur
-  am HTTP-Code der Schreibantwort festmachen.
-- Token-Werte niemals ausgeben, loggen oder in Dateien/Berichte übernehmen —
-  auch nicht gekürzt.
+- Windows-curl (Schannel): `--ssl-no-revoke` nötig (interne CA ohne CRL).
+  `git push` funktioniert dagegen ohne Zusatzoption (Root-CA im
+  Windows-Speicher; verifiziert 2026-07-18).
+- Nie `curl -sf` für Statusprüfungen (verschluckt 401/403) — immer
+  `-w "%{http_code}"` plus inhaltliche Prüfung der Antwort.
+- Jede Schreiboperation per anschließendem GET verifizieren.
+- Token-Werte niemals ausgeben, loggen oder in Dateien übernehmen — auch
+  nicht gekürzt. Alte Quellen (`~/.claude/gitserver_token`,
+  wiki.example.invalid-Bot-Token) sind obsolet und werden nicht verwendet.
 
 ---
 
-## 6. Offene Punkte der Erprobung
-
-| # | Punkt | Wer entscheidet |
-|---|---|---|
-| 1 | Branch-Schutz `main` mit nutzerbezogener Merge-Regel (1.4) | Jörg / Admin-Claude |
-| 2 | Bootstrap-Commit für dieses Repo (Repo ist leer) | Jörg (bzw. freigegebene Ausnahme) |
-| 3 | Meilensteine M1–M5 aus `KONZEPT.md` §8 als Redmine-Versionen anlegen | Jörg (Agent darf nicht) |
-| 4 | Braucht der Agent dauerhaft Maintainer, oder reicht Developer + einmaliges Setup durch Admin? | Jörg / Admin-Claude |
-| 5 | GitLab-Wiki-Agentenhandbuch: hier pflegen oder zentral einmal für alle Projekte? | Jörg |
-| 6 | Nach Bewährung: Konzept ins DokuWiki übertragen (welcher Namespace) | Jörg |
-
----
-
-*Erstellt 2026-07-18 durch Claude Code (ENTWICKLUNGSRECHNER) auf Basis am selben Tag
-durchgeführter Rechte- und Funktionstests an Redmine 6.x und GitLab 18.8.4-EE
-auf gitserver. Vorlage: Pilotprojekt `luft-analyse` /
-`admin:gitserver:redmine:konzept`.*
+*v1 erstellt 2026-07-18 (mit menschlichem Merge-Gate analog Pilot
+`luft-analyse`); v2 am selben Tag nach Jörgs Leitprinzip-Vorgabe
+umgearbeitet: Prozess-Gates eliminiert, Selbst-Merge nach Selbstverifikation,
+Mensch-Tickets für physische Schritte, Aufsicht statt Freigabe. Grundlage:
+am 2026-07-18 durchgeführte Rechte- und Funktionstests an Redmine 6.x und
+GitLab 18.8.4-EE auf gitserver.*
