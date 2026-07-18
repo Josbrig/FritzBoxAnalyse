@@ -1,8 +1,9 @@
 # Konzept: Autonome Projektbearbeitung mit Redmine + GitLab durch einen KI-Agenten
 
-**Status:** ENTWURF v2 — wird am Projekt FritzBoxAnalyse erprobt; nach
+**Status:** ENTWURF v2.1 — wird am Projekt FritzBoxAnalyse erprobt; nach
 Bewährung Übernahme ins DokuWiki.
-**Datum:** 2026-07-18 (v2: Autonomie-Leitprinzip eingearbeitet, gleicher Tag)
+**Datum:** 2026-07-18 (v2: Autonomie-Leitprinzip; v2.1: Vollrechte für die
+Agentenrolle umgesetzt, Rollenwechsel-Selbstreview ergänzt — gleicher Tag)
 **Erprobungsumgebung:** Redmine-Projekt `fritzboxanalyse` (ID 2) +
 GitLab-Projekt `tools/fritzboxanalyse` (ID 123) auf gitserver.
 **Zielgruppe:** KI-Agenten ab Claude Sonnet 5 (bzw. jeweilige
@@ -60,14 +61,13 @@ Erledigt (5, geschlossen), Abgewiesen (6, geschlossen), Rückfrage (7).
 
 | Aktion | Ergebnis | Autonomie-Bewertung |
 |---|---|---|
-| Tickets lesen/anlegen/bearbeiten/Status | ✓ | ausreichend für vollautonomen Ticketfluss |
-| Ticket löschen | ✗ 403 | unkritisch — „Abgewiesen" ersetzt Löschen, Historie bleibt |
-| Unteraufgaben (`parent_issue_id`) | ✗ stillschweigend ignoriert | Struktur über `#nr`-Verweise im Text abbilden |
-| Ticket-Beziehungen | ✗ 403 | dito |
+| Tickets lesen/anlegen/bearbeiten/Status | ✓ | voller Ticketfluss; **seit v2.1 inkl. aller Statusübergänge** (Vollmatrix; Restlücke: Rückfrage→Erledigt/Abgewiesen fehlt — Umweg über Gelöst/Feedback existiert) |
+| Ticket löschen | ✗ 403 | **bewusst so belassen** (Entscheidung 2026-07-18) — Journal-Historie ist die Kontrollgrundlage; „Abgewiesen" ersetzt Löschen |
+| Unteraufgaben | ✓ seit 2026-07-18 | Vollautonomie-Erweiterung (Admin-Claude auf Jörgs Anweisung) |
+| Ticket-Beziehungen (precedes/blocks) | ✓ seit 2026-07-18 | Gantt-Abhängigkeitsgraph aktiv gepflegt (4.1/G7) |
 | Wiki lesen/schreiben | ✓ | Entscheidungs-Doku autonom pflegbar |
 | Wiki löschen | ✗ 403 | unkritisch |
-| Versionen (Meilensteine) lesen | ✓ | |
-| **Version anlegen** | **✗ 403** | **Autonomie-Lücke** — siehe Abschnitt 6, Punkt 1 |
+| Versionen (Meilensteine) anlegen/pflegen | ✓ seit 2026-07-18 | Agent legt Meilensteine selbst an (M1–M5 vorhanden) |
 | Foren, Zeitbuchung | ✗ 403 | für Agentenbetrieb nicht vorgesehen, unkritisch |
 | Projekt anlegen/konfigurieren/Mitglieder | ✗ 403 | Setup bleibt strukturell menschlich (oder Admin-Agent) |
 
@@ -160,9 +160,9 @@ Der Agent zerlegt Meilensteine (aus dem Projektkonzept, hier
   zeigt das **Gantt-Diagramm** den Abhängigkeitsgraphen, und es ist auf
   einen Blick erkennbar, welche Tickets **parallel oder alternativ**
   bearbeitet werden können. Der Agent plant Meilensteine als Graph, nicht
-  als Liste. *(Solange das Rollenrecht fehlt — siehe Abschnitt 6 — werden
-  Abhängigkeiten ersatzweise als „Abhaengig von: #nr"-Zeile im Tickettext
-  gepflegt und nachgetragen, sobald das Recht existiert.)*
+  als Liste. *(Rollenrecht seit 2026-07-18 aktiv; der frühere Text-Behelf
+  „Abhaengig von: #nr" ist nur noch Fallback für fremde Instanzen ohne
+  dieses Recht.)*
 - Bei physischen Arbeitsschritten: Zuweisung an Jörg + Kennzeichnung
   `[MENSCH]` im Titel; benötigte Vorleistungen des Agenten (z. B. „Tool als
   EXE bereitstellen") als eigene Agent-Tickets davor.
@@ -211,9 +211,8 @@ neue Info) — solche Tickets haben in der nächsten Session Vorrang.
   das reale System als Endverifikation; reine Unit-Tests genügen für
   Zwischenschritte.
 - **G7 — Abhängigkeiten pflegen:** Ticket-Abhängigkeiten sind Pflichtangabe
-  und werden als Redmine-Beziehungen gesetzt (Gantt-sichtbar, siehe 4.1);
-  bis das Rollenrecht existiert ersatzweise als „Abhaengig von:"-Zeile im
-  Tickettext. Zusätzliche fachliche Querverweise über `#<nr>` im Text.
+  und werden als Redmine-Beziehungen gesetzt (Gantt-sichtbar, siehe 4.1).
+  Zusätzliche fachliche Querverweise über `#<nr>` im Text.
 - **G8 — Wiki-Pflege:** Ticketübergreifende Entscheidungen fasst der Agent
   im Redmine-Wiki zusammen (Textile-Syntax); je Meilenstein ein
   Abschluss-Eintrag („Meilenstein-Log").
@@ -222,6 +221,18 @@ neue Info) — solche Tickets haben in der nächsten Session Vorrang.
   umgedeutet — Befund dokumentieren, Ticket auf „Rückfrage" (wenn
   Auftraggeber-Entscheidung nötig) oder Konzept-Korrektur als eigenes
   Ticket vorschlagen.
+- **G10 — Rollenwechsel-Selbstreview (Vorgabe Jörg 2026-07-18):** Da der
+  Agent selbst merged, ersetzt er den fehlenden menschlichen Reviewer durch
+  einen **bewussten Perspektivwechsel**: Vor jedem Selbst-Merge begutachtet
+  er den fertigen MR-Diff noch einmal ausdrücklich **aus Reviewer-Sicht** —
+  nicht als Autor („was wollte ich bauen"), sondern als kritischer Prüfer
+  („was ist hier falsch, unvollständig, gegen die Akzeptanzkriterien oder
+  das Regelwerk?"). Das Ergebnis (Befunde oder ausdrücklich „keine
+  Befunde") wird in der MR-Beschreibung bzw. als MR-Kommentar festgehalten;
+  Mängel werden vor dem Merge behoben. Bei besonders kritischen Änderungen
+  (Messlogik, Sicherheit, Datenbank-Schema) darf der Agent zusätzlich eine
+  getrennte Agenteninstanz/zweite Rollenidentität für das Review
+  heranziehen, sobald eine solche eingerichtet ist.
 
 ### 4.4 Aufsicht und Eingriff (ersetzt die Freigabe-Gates)
 
@@ -244,8 +255,8 @@ neue Info) — solche Tickets haben in der nächsten Session Vorrang.
 2. **M:** Redmine-Projekt anlegen — Identifier = GitLab-Projektname;
    „Öffentlich"-Häkchen entfernen (Default ist öffentlich!).
 3. **M:** Mitglieder: Jörg → Manager, `Nutzer (Agent)` → „KI-Agent".
-4. **M:** Meilensteine als Redmine-Versionen anlegen (solange die Rolle das
-   nicht darf, siehe 6.1) — Vorlage: Meilensteinliste des Projektkonzepts.
+4. **A:** Meilensteine als Redmine-Versionen anlegen (Rollenrecht seit
+   2026-07-18) — Vorlage: Meilensteinliste des Projektkonzepts.
 5. **A:** Zugänge verifizieren (beide Systeme, echte API-Antworten, je 200).
 6. **A:** Redmine-Integration in GitLab aktivieren + GitLab-Issues
    deaktivieren; per GET nachverifizieren.
@@ -260,10 +271,15 @@ neue Info) — solche Tickets haben in der nächsten Session Vorrang.
 
 ## 6. Verbleibende Autonomie-Lücken (Entscheidungen für Jörg/Admin-Claude)
 
+**Gelöst am 2026-07-18** (Jörgs Entscheidung „Agent darf und soll alles",
+umgesetzt durch Admin-Claude auf gitserver, von hier verifiziert):
+Versionen verwalten ✓, Beziehungen verwalten ✓, Unteraufgaben ✓, volle
+Workflow-Matrix ✓ (Restlücke: Rückfrage→Erledigt/Abgewiesen fehlt, Umweg
+über Gelöst/Feedback vorhanden — kosmetisch). Lösch-Rechte bewusst
+weiterhin ausgeschlossen (Journal-Historie = Kontrollgrundlage).
+
 | # | Lücke | Wirkung | Lösungsoption |
 |---|---|---|---|
-| 1 | Rolle „KI-Agent" darf keine Versionen anlegen (403) | Agent kann Meilensteine nicht selbst als Versionen anlegen — Setup-Schritt 4 bleibt menschlich | Rollenrecht „Versionen verwalten" instanzweit für „KI-Agent" ergänzen (Redmine-Verwaltung → Rollen) |
-| 1a | Rolle darf keine Ticket-Beziehungen setzen (403) — **kollidiert seit 2026-07-18 mit der Vorgabe, Abhängigkeiten Gantt-sichtbar zu pflegen** (4.1/G7) | Abhängigkeitsgraph nur als Text-Behelf, Gantt zeigt keine Pfeile, Parallelisierbarkeit nicht auf einen Blick erkennbar | Rollenrecht „Beziehungen verwalten" (und sinnvollerweise „Unteraufgaben verwalten") für „KI-Agent" ergänzen |
 | 2 | Projekt-/Mitglieder-Anlage 403 | Neues Projekt braucht menschliches Setup (Schritte 1–3) | akzeptieren (Struktur-Schritt) oder separater Admin-Agent auf gitserver übernimmt Projektanlage auf Zuruf |
 | 3 | Keine CI-Runner | keine automatische Testpflicht als technisches Netz — Selbstverifikation ist reine Agentendisziplin (G6) | mittelfristig GitLab-Runner (z. B. auf einem Dev-Rechner) — separates Infrastruktur-Thema, nicht Teil dieses Konzepts |
 | 4 | E-Mail-Benachrichtigungen ohne Wirkung (Postfix ohne Relayhost, bekanntes offenes Thema) | Jörg sieht Ticketänderungen nur aktiv im Dashboard, nicht passiv per Mail | Relay-Entscheidung (bestehender offener Punkt aus dem Backup-Projekt) |
