@@ -1,0 +1,161 @@
+"""Tests fuer die TR-064-Kapselung mit nachgebildeten Antworten (ohne Netz)."""
+
+from typing import Any
+
+import pytest
+from fritzconnection.core.exceptions import FritzConnectionException
+
+from fritzboxanalyse.fritzbox import (
+    FritzboxFehler,
+    FritzboxNichtErreichbar,
+    FritzboxZugriff,
+)
+
+DSL_ANTWORTEN: dict[tuple[str, str], dict[str, Any]] = {
+    ("WANPPPConnection1", "GetStatusInfo"): {
+        "NewConnectionStatus": "Connected",
+        "NewUptime": 86400,
+    },
+    ("WANPPPConnection1", "GetExternalIPAddress"): {
+        "NewExternalIPAddress": "203.0.113.42",
+    },
+    ("WANDSLInterfaceConfig1", "GetInfo"): {
+        "NewStatus": "Up",
+        "NewDownstreamCurrRate": 100000,
+        "NewUpstreamCurrRate": 40000,
+    },
+    ("WANDSLInterfaceConfig1", "GetStatisticsTotal"): {
+        "NewCRCErrors": 17,
+        "NewFECErrors": 230,
+    },
+    ("WANCommonInterfaceConfig1", "GetCommonLinkProperties"): {
+        "NewPhysicalLinkStatus": "Up",
+    },
+}
+
+
+class FakeVerbindung:
+    """Nachgebildete TR-064-Verbindung mit konfigurierbaren Antworten."""
+
+    def __init__(
+        self,
+        antworten: dict[tuple[str, str], dict[str, Any]],
+        services: list[str] | None = None,
+    ) -> None:
+        self.antworten = antworten
+        self._services = services or sorted({s for s, _ in antworten})
+
+    @property
+    def services(self) -> dict[str, Any]:
+        return dict.fromkeys(self._services)
+
+    def call_action(
+        self, service_name: str, action_name: str, **kwargs: Any
+    ) -> dict[str, Any]:
+        schluessel = (service_name, action_name)
+        if schluessel not in self.antworten:
+            raise AttributeError(f"Action {schluessel} nicht vorhanden")
+        antwort = self.antworten[schluessel]
+        if isinstance(antwort.get("__raise__"), Exception):
+            raise antwort["__raise__"]
+        return antwort
+
+
+def test_dsl_box_vollstaendiger_schnappschuss() -> None:
+    zugriff = FritzboxZugriff(FakeVerbindung(DSL_ANTWORTEN))
+    assert zugriff.hat_dsl is True
+    mw = zugriff.messwerte()
+    assert mw.wan.verbunden is True
+    assert mw.wan.uptime_s == 86400
+    assert mw.wan.externe_ip == "203.0.113.42"
+    assert mw.dsl.status_up is True
+    assert mw.dsl.rate_down_kbps == 100000
+    assert mw.fehler.crc == 17
+    assert mw.fehler.fec == 230
+    assert mw.link_up is True
+
+
+def test_kabel_box_reduzierter_modus() -> None:
+    antworten = {
+        k: v for k, v in DSL_ANTWORTEN.items() if not k[0].startswith("WANDSL")
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    assert zugriff.hat_dsl is False
+    mw = zugriff.messwerte()
+    assert mw.wan.verbunden is True
+    assert mw.dsl.status_up is None
+    assert mw.dsl.rate_down_kbps is None
+    assert mw.fehler.crc is None
+    assert mw.link_up is True
+
+
+def test_ip_statt_ppp_service() -> None:
+    antworten = {
+        (("WANIPConnection1", a) if s == "WANPPPConnection1" else (s, a)): v
+        for (s, a), v in DSL_ANTWORTEN.items()
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    assert zugriff.wan_zustand().verbunden is True
+
+
+def test_kein_wan_service_ist_fehler() -> None:
+    with pytest.raises(FritzboxFehler, match="Kein WAN-Service"):
+        FritzboxZugriff(FakeVerbindung({}, services=["DeviceInfo1"]))
+
+
+def test_getrennte_verbindung() -> None:
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("WANPPPConnection1", "GetStatusInfo")] = {
+        "NewConnectionStatus": "Disconnected",
+        "NewUptime": 0,
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    wan = zugriff.wan_zustand()
+    assert wan.verbunden is False
+    assert wan.uptime_s == 0
+
+
+def test_verbindungsfehler_wird_uebersetzt() -> None:
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("WANPPPConnection1", "GetStatusInfo")] = {
+        "__raise__": FritzConnectionException("intern")
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    with pytest.raises(FritzboxNichtErreichbar, match="GetStatusInfo"):
+        zugriff.wan_zustand()
+
+
+def test_fehlende_action_liefert_none_felder() -> None:
+    antworten = {
+        k: v
+        for k, v in DSL_ANTWORTEN.items()
+        if k != ("WANDSLInterfaceConfig1", "GetStatisticsTotal")
+    }
+    # Service bleibt gelistet, nur die Action fehlt.
+    zugriff = FritzboxZugriff(
+        FakeVerbindung(antworten, services=sorted({s for s, _ in DSL_ANTWORTEN}))
+    )
+    zaehler = zugriff.dsl_fehlerzaehler()
+    assert zaehler.crc is None
+    assert zaehler.fec is None
+
+
+def test_unplausible_werte_werden_none() -> None:
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("WANPPPConnection1", "GetStatusInfo")] = {
+        "NewConnectionStatus": "Connected",
+        "NewUptime": "kaputt",
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    assert zugriff.wan_zustand().uptime_s is None
+
+
+def test_keine_zugangsdaten_in_fehlermeldung() -> None:
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("WANPPPConnection1", "GetStatusInfo")] = {
+        "__raise__": FritzConnectionException("passwort=geheim123")
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    with pytest.raises(FritzboxNichtErreichbar) as info:
+        zugriff.wan_zustand()
+    assert "geheim123" not in str(info.value)

@@ -1,0 +1,248 @@
+"""TR-064-Zugriff auf die FritzBox (rein lesend), Kapselung von fritzconnection.
+
+Umsetzung von Docs/KONZEPT.md §5.1: WAN-Status/Uptime, externe IP,
+DSL-Status/Sync-Raten, CRC/FEC-Fehlerzaehler, physischer Link-Status.
+Kabel-FritzBoxen ohne DSL-Service werden erkannt und im reduzierten Modus
+bedient (``hat_dsl == False``); fehlende Services/Actions fuehren nie zum
+Absturz, sondern zu ``None``-Feldern.
+
+Sicherheit: Passwoerter und Sitzungsdaten erscheinen in keiner Logzeile und
+in keiner Fehlermeldung dieses Moduls.
+"""
+
+import logging
+from dataclasses import dataclass
+from typing import Any, Protocol
+
+from fritzconnection import FritzConnection
+from fritzconnection.core.exceptions import FritzConnectionException
+
+__all__ = [
+    "DslFehlerzaehler",
+    "DslZustand",
+    "FritzboxFehler",
+    "FritzboxMesswerte",
+    "FritzboxNichtErreichbar",
+    "FritzboxZugriff",
+    "TR064Verbindung",
+    "WanZustand",
+]
+
+logger = logging.getLogger(__name__)
+
+_WAN_SERVICES = ("WANPPPConnection1", "WANIPConnection1")
+_DSL_SERVICE = "WANDSLInterfaceConfig1"
+_LINK_SERVICE = "WANCommonInterfaceConfig1"
+
+
+class FritzboxFehler(Exception):
+    """Basisfehler des FritzBox-Zugriffs."""
+
+
+class FritzboxNichtErreichbar(FritzboxFehler):
+    """Die FritzBox ist (momentan) nicht erreichbar oder lehnt den Zugriff ab."""
+
+
+class TR064Verbindung(Protocol):
+    """Minimale Schnittstelle, die dieses Modul von fritzconnection braucht.
+
+    Erlaubt Tests mit nachgebildeten SOAP-Antworten ohne Netzzugriff.
+    """
+
+    @property
+    def services(self) -> dict[str, Any]:
+        """Verfuegbare TR-064-Services (Name -> Service-Objekt)."""
+        ...  # pragma: no cover
+
+    def call_action(
+        self, service_name: str, action_name: str, **kwargs: Any
+    ) -> dict[str, Any]:
+        """Fuehrt eine TR-064-Action aus und liefert deren Antwortfelder."""
+        ...  # pragma: no cover
+
+
+@dataclass(frozen=True, slots=True)
+class WanZustand:
+    """WAN-Verbindungsstatus nach GetStatusInfo/GetExternalIPAddress."""
+
+    verbunden: bool | None
+    uptime_s: int | None
+    externe_ip: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class DslZustand:
+    """DSL-Status und Sync-Raten nach WANDSLInterfaceConfig GetInfo."""
+
+    status_up: bool | None
+    rate_down_kbps: int | None
+    rate_up_kbps: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class DslFehlerzaehler:
+    """Kumulative CRC-/FEC-Fehlerzaehler nach GetStatisticsTotal."""
+
+    crc: int | None
+    fec: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class FritzboxMesswerte:
+    """Ein vollstaendiger Poll-Schnappschuss (Felder ``None`` = nicht verfuegbar)."""
+
+    wan: WanZustand
+    dsl: DslZustand
+    fehler: DslFehlerzaehler
+    link_up: bool | None
+
+
+def _als_int(wert: Any) -> int | None:
+    try:
+        return int(wert)
+    except (TypeError, ValueError):
+        return None
+
+
+class FritzboxZugriff:
+    """Lesender TR-064-Zugriff mit defensiver Service-Erkennung.
+
+    Die Verbindung wird injiziert (Tests) oder ueber :meth:`verbinden`
+    aufgebaut (Betrieb).
+    """
+
+    __slots__ = ("_dsl_service", "_verbindung", "_wan_service")
+
+    def __init__(self, verbindung: TR064Verbindung) -> None:
+        self._verbindung = verbindung
+        self._wan_service = self._erster_vorhandener(_WAN_SERVICES)
+        self._dsl_service = (
+            _DSL_SERVICE if _DSL_SERVICE in verbindung.services else None
+        )
+        if self._wan_service is None:
+            raise FritzboxFehler(
+                "Kein WAN-Service (WANPPPConnection1/WANIPConnection1) gefunden -"
+                " ist das Geraet eine FritzBox mit aktiviertem Anwendungszugriff?"
+            )
+        logger.info(
+            "TR-064 bereit: wan=%s, dsl=%s",
+            self._wan_service,
+            "ja" if self._dsl_service else "nein (Kabel-Modus)",
+        )
+
+    @classmethod
+    def verbinden(
+        cls,
+        adresse: str,
+        benutzer: str | None,
+        passwort: str,
+        timeout: float = 5.0,
+    ) -> "FritzboxZugriff":
+        """Baut die echte TR-064-Verbindung auf (Betriebspfad)."""
+        try:
+            verbindung = FritzConnection(
+                address=adresse,
+                user=benutzer,
+                password=passwort,
+                timeout=timeout,
+            )
+        except FritzConnectionException as fehler:
+            # Bewusst ohne Detail-Weitergabe: keine Zugangsdaten in Meldungen.
+            raise FritzboxNichtErreichbar(
+                f"Keine TR-064-Verbindung zu {adresse}"
+                f" (Netz, Zugangsdaten oder Anwendungszugriff pruefen):"
+                f" {type(fehler).__name__}"
+            ) from fehler
+        return cls(verbindung)
+
+    @property
+    def hat_dsl(self) -> bool:
+        """``True`` bei DSL-Box, ``False`` im Kabel-/reduzierten Modus."""
+        return self._dsl_service is not None
+
+    def _erster_vorhandener(self, kandidaten: tuple[str, ...]) -> str | None:
+        return next(
+            (s for s in kandidaten if s in self._verbindung.services), None
+        )
+
+    def _action(self, service: str, action: str) -> dict[str, Any] | None:
+        """Fuehrt eine Action aus; ``None`` bei fehlender Action.
+
+        Verbindungsfehler werden als :class:`FritzboxNichtErreichbar`
+        gemeldet, damit der Monitor sie zaehlen/anzeigen kann.
+        """
+        try:
+            return self._verbindung.call_action(service, action)
+        except FritzConnectionException as fehler:
+            raise FritzboxNichtErreichbar(
+                f"TR-064-Abruf {service}/{action} fehlgeschlagen:"
+                f" {type(fehler).__name__}"
+            ) from fehler
+        except (AttributeError, KeyError):
+            logger.warning("Action %s/%s nicht verfuegbar", service, action)
+            return None
+
+    # -- Einzelabfragen ----------------------------------------------------
+
+    def wan_zustand(self) -> WanZustand:
+        """WAN-Status, Uptime und externe IP (Felder einzeln defensiv)."""
+        service = self._wan_service
+        if service is None:  # pragma: no cover - im Konstruktor ausgeschlossen
+            raise FritzboxFehler("Kein WAN-Service verfuegbar.")
+        status = self._action(service, "GetStatusInfo")
+        ip_antwort = self._action(service, "GetExternalIPAddress")
+        verbunden: bool | None = None
+        uptime: int | None = None
+        if status is not None:
+            roh_status = status.get("NewConnectionStatus")
+            verbunden = None if roh_status is None else roh_status == "Connected"
+            uptime = _als_int(status.get("NewUptime"))
+        externe_ip = (
+            None if ip_antwort is None else ip_antwort.get("NewExternalIPAddress")
+        )
+        return WanZustand(verbunden=verbunden, uptime_s=uptime, externe_ip=externe_ip)
+
+    def dsl_zustand(self) -> DslZustand:
+        """DSL-Status und Sync-Raten; im Kabel-Modus komplett ``None``."""
+        if self._dsl_service is None:
+            return DslZustand(status_up=None, rate_down_kbps=None, rate_up_kbps=None)
+        info = self._action(self._dsl_service, "GetInfo")
+        if info is None:
+            return DslZustand(status_up=None, rate_down_kbps=None, rate_up_kbps=None)
+        roh_status = info.get("NewStatus")
+        return DslZustand(
+            status_up=None if roh_status is None else roh_status == "Up",
+            rate_down_kbps=_als_int(info.get("NewDownstreamCurrRate")),
+            rate_up_kbps=_als_int(info.get("NewUpstreamCurrRate")),
+        )
+
+    def dsl_fehlerzaehler(self) -> DslFehlerzaehler:
+        """Kumulative CRC-/FEC-Zaehler; im Kabel-Modus ``None``."""
+        if self._dsl_service is None:
+            return DslFehlerzaehler(crc=None, fec=None)
+        werte = self._action(self._dsl_service, "GetStatisticsTotal")
+        if werte is None:
+            return DslFehlerzaehler(crc=None, fec=None)
+        return DslFehlerzaehler(
+            crc=_als_int(werte.get("NewCRCErrors")),
+            fec=_als_int(werte.get("NewFECErrors")),
+        )
+
+    def link_up(self) -> bool | None:
+        """Physischer Link-Status; ``None`` wenn nicht ermittelbar."""
+        if _LINK_SERVICE not in self._verbindung.services:
+            return None
+        antwort = self._action(_LINK_SERVICE, "GetCommonLinkProperties")
+        if antwort is None:
+            return None
+        roh = antwort.get("NewPhysicalLinkStatus")
+        return None if roh is None else roh == "Up"
+
+    def messwerte(self) -> FritzboxMesswerte:
+        """Vollstaendiger Schnappschuss fuer einen Poll-Durchlauf."""
+        return FritzboxMesswerte(
+            wan=self.wan_zustand(),
+            dsl=self.dsl_zustand(),
+            fehler=self.dsl_fehlerzaehler(),
+            link_up=self.link_up(),
+        )
