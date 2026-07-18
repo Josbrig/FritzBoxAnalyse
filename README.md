@@ -26,6 +26,14 @@ Konsolenversion (Meilenstein 1) starten:
 .venv\Scripts\python -m fritzboxanalyse
 ```
 
+Beim ersten Start fragt das Programm nach FritzBox-Benutzer und -Passwort,
+prüft sie live gegen die Box und merkt sie sich erst bei Erfolg — danach
+loggt es sich ohne Rückfrage ein. Zugangsdaten ändern:
+
+```powershell
+.venv\Scripts\python -m fritzboxanalyse --zugangsdaten-aendern
+```
+
 Alle Messdaten bleiben lokal (SQLite in `%LOCALAPPDATA%\FritzboxAnalyse\`).
 Das FritzBox-Passwort liegt ausschließlich im Windows Credential Manager
 (Dienst `fritzboxanalyse`), niemals in Dateien oder Logs.

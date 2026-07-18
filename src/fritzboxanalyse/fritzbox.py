@@ -15,7 +15,10 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from fritzconnection import FritzConnection
-from fritzconnection.core.exceptions import FritzConnectionException
+from fritzconnection.core.exceptions import (
+    FritzAuthorizationError,
+    FritzConnectionException,
+)
 
 __all__ = [
     "DslFehlerzaehler",
@@ -23,6 +26,7 @@ __all__ = [
     "FritzboxFehler",
     "FritzboxMesswerte",
     "FritzboxNichtErreichbar",
+    "FritzboxZugangVerweigert",
     "FritzboxZugriff",
     "TR064Verbindung",
     "WanZustand",
@@ -41,6 +45,10 @@ class FritzboxFehler(Exception):
 
 class FritzboxNichtErreichbar(FritzboxFehler):
     """Die FritzBox ist (momentan) nicht erreichbar oder lehnt den Zugriff ab."""
+
+
+class FritzboxZugangVerweigert(FritzboxFehler):
+    """Benutzername/Passwort wurden von der FritzBox abgelehnt."""
 
 
 class TR064Verbindung(Protocol):
@@ -146,11 +154,16 @@ class FritzboxZugriff:
                 password=passwort,
                 timeout=timeout,
             )
-        except FritzConnectionException as fehler:
+        except FritzAuthorizationError as fehler:
             # Bewusst ohne Detail-Weitergabe: keine Zugangsdaten in Meldungen.
+            raise FritzboxZugangVerweigert(
+                f"Die FritzBox unter {adresse} hat Benutzername/Passwort"
+                " abgelehnt."
+            ) from fehler
+        except FritzConnectionException as fehler:
             raise FritzboxNichtErreichbar(
                 f"Keine TR-064-Verbindung zu {adresse}"
-                f" (Netz, Zugangsdaten oder Anwendungszugriff pruefen):"
+                f" (Netz oder Anwendungszugriff pruefen):"
                 f" {type(fehler).__name__}"
             ) from fehler
         return cls(verbindung)

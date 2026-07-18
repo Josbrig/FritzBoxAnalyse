@@ -18,8 +18,10 @@ __all__ = [
     "KEYRING_DIENST",
     "Konfiguration",
     "KonfigFehler",
+    "benutzer_speichern",
     "konfiguration_laden",
     "passwort_lesen",
+    "passwort_loeschen",
     "passwort_speichern",
 ]
 
@@ -113,6 +115,28 @@ def _ini_schreiben(ini_pfad: Path, konfiguration: Konfiguration) -> None:
     logger.info("Standard-Konfiguration angelegt: %s", ini_pfad)
 
 
+def benutzer_speichern(datenverzeichnis: Path, benutzer: str) -> None:
+    """Schreibt den FritzBox-Benutzernamen in die INI (Passwort nie!)."""
+    ini_pfad = datenverzeichnis / "konfig.ini"
+    parser = configparser.ConfigParser()
+    if ini_pfad.is_file():
+        try:
+            parser.read(ini_pfad, encoding="utf-8")
+        except configparser.Error as fehler:
+            raise KonfigFehler(f"INI {ini_pfad} ist defekt: {fehler}") from fehler
+    if "fritzbox" not in parser:
+        parser["fritzbox"] = {}
+    parser["fritzbox"]["benutzer"] = benutzer
+    try:
+        ini_pfad.parent.mkdir(parents=True, exist_ok=True)
+        with ini_pfad.open("w", encoding="utf-8") as datei:
+            parser.write(datei)
+    except OSError as fehler:
+        raise KonfigFehler(
+            f"INI {ini_pfad} kann nicht geschrieben werden: {fehler}"
+        ) from fehler
+
+
 def passwort_lesen(benutzer: str) -> str | None:
     """Liest das FritzBox-Passwort aus dem Windows Credential Manager."""
     try:
@@ -134,3 +158,15 @@ def passwort_speichern(benutzer: str, passwort: str) -> None:
             f"Credential Manager nicht beschreibbar: {type(fehler).__name__}"
         ) from fehler
     logger.info("Passwort im Credential Manager abgelegt (Dienst %s)", KEYRING_DIENST)
+
+
+def passwort_loeschen(benutzer: str) -> None:
+    """Entfernt ein gespeichertes Passwort; fehlender Eintrag ist kein Fehler."""
+    try:
+        keyring.delete_password(KEYRING_DIENST, benutzer or "standard")
+    except keyring.errors.PasswordDeleteError:
+        logger.debug("Kein Keyring-Eintrag fuer diesen Benutzer vorhanden.")
+    except keyring.errors.KeyringError as fehler:
+        raise KonfigFehler(
+            f"Credential Manager nicht nutzbar: {type(fehler).__name__}"
+        ) from fehler
