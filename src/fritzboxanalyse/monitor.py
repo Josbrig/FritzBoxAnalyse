@@ -1,0 +1,274 @@
+"""Poll-Schleifen der Konsolenversion (Docs/KONZEPT.md §5, Meilenstein 1).
+
+Drei Threads: FritzBox-Poll (10 s), Ping-Monitor (2 s, drei Ziele),
+Spiel-Erkennung (30 s). Jeder Thread haelt seine eigene SQLite-Verbindung
+(WAL-Modus erlaubt parallele Schreiber); beendet wird ueber ein
+gemeinsames Stop-Event.
+
+Ping laeuft ueber ``ping.exe`` (keine Adminrechte noetig, §5.2). Das
+Parsing ist lokalisierungsfest: eine gueltige Echo-Antwort wird am
+``TTL=``-Feld erkannt (identisch in deutscher und englischer Ausgabe),
+die RTT ueber ``=``/``<`` vor ``ms``.
+"""
+
+import logging
+import os
+import re
+import subprocess  # noqa: S404 - ping.exe/tasklist mit festen Argumentlisten
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from fritzboxanalyse.ereignisse import (
+    FritzboxEreignisPruefer,
+    PingEreignisPruefer,
+    ist_delta_verdacht,
+)
+from fritzboxanalyse.fritzbox import (
+    FritzboxMesswerte,
+    FritzboxNichtErreichbar,
+    FritzboxZugriff,
+)
+from fritzboxanalyse.konfig import Konfiguration
+from fritzboxanalyse.speicher import EreignisTyp, Speicher
+
+__all__ = [
+    "FRITZBOX_POLL_INTERVALL_S",
+    "PING_INTERVALL_S",
+    "SPIEL_POLL_INTERVALL_S",
+    "Monitor",
+    "parse_ping_ausgabe",
+    "prozess_laeuft_in_tasklist",
+]
+
+logger = logging.getLogger(__name__)
+
+FRITZBOX_POLL_INTERVALL_S = 10.0
+PING_INTERVALL_S = 2.0
+SPIEL_POLL_INTERVALL_S = 30.0
+_PING_TIMEOUT_MS = 1800
+
+_RTT_MUSTER = re.compile(r"[=<]\s*(\d+)\s*ms", re.IGNORECASE)
+
+
+def _system32(programm: str) -> str:
+    """Voller Pfad eines System32-Programms (S607: kein Partial-Path)."""
+    wurzel = os.environ.get("SYSTEMROOT", r"C:\Windows")
+    return str(Path(wurzel) / "System32" / programm)
+
+
+def parse_ping_ausgabe(ausgabe: str) -> float | None:
+    """Extrahiert die RTT (ms) aus einer ``ping.exe``-Ausgabe.
+
+    ``None`` bedeutet: keine gueltige Echo-Antwort. Wichtig: Windows-``ping``
+    liefert auch bei "Zielhost nicht erreichbar" Exit-Code 0 - massgeblich
+    ist deshalb ausschliesslich das ``TTL=``-Feld der Antwortzeile.
+    """
+    for zeile in ausgabe.splitlines():
+        if "TTL=" in zeile.upper():
+            treffer = _RTT_MUSTER.search(zeile)
+            if treffer:
+                return float(treffer.group(1))
+    return None
+
+
+def _ping_einmal(ziel: str) -> float | None:
+    """Fuehrt einen einzelnen Ping aus; ``None`` = verloren/fehlgeschlagen."""
+    try:
+        ergebnis = subprocess.run(  # noqa: S603 - feste Argumentliste, shell=False
+            [_system32("ping.exe"), "-n", "1", "-w", str(_PING_TIMEOUT_MS), ziel],
+            capture_output=True,
+            text=True,
+            timeout=_PING_TIMEOUT_MS / 1000 + 3,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return parse_ping_ausgabe(ergebnis.stdout)
+
+
+def prozess_laeuft_in_tasklist(csv_ausgabe: str, prozessname: str) -> bool:
+    """Prueft eine ``tasklist /FO CSV``-Ausgabe auf einen Prozessnamen."""
+    gesucht = prozessname.lower()
+    return any(
+        zeile.lstrip().startswith('"') and gesucht in zeile.lower()
+        for zeile in csv_ausgabe.splitlines()
+    )
+
+
+def _spiel_laeuft(prozessname: str) -> bool:
+    try:
+        ergebnis = subprocess.run(  # noqa: S603 - feste Argumentliste, shell=False
+            [
+                _system32("tasklist.exe"),
+                "/FI",
+                f"IMAGENAME eq {prozessname}",
+                "/FO",
+                "CSV",
+                "/NH",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        logger.warning("tasklist nicht ausfuehrbar - Spiel-Erkennung blind")
+        return False
+    return prozess_laeuft_in_tasklist(ergebnis.stdout, prozessname)
+
+
+@dataclass(slots=True)
+class _SitzungsZustand:
+    """Threadsicher geteilter Zustand 'laeuft gerade eine Spielsitzung?'."""
+
+    lock: threading.Lock
+    sitzung_id: int | None = None
+
+    @property
+    def aktiv(self) -> bool:
+        with self.lock:
+            return self.sitzung_id is not None
+
+
+class Monitor:
+    """Orchestriert die drei Poll-Threads der Konsolenversion."""
+
+    __slots__ = (
+        "_konfiguration",
+        "_sitzung",
+        "_stop",
+        "_threads",
+        "_zugriff",
+    )
+
+    def __init__(
+        self, konfiguration: Konfiguration, zugriff: FritzboxZugriff
+    ) -> None:
+        self._konfiguration = konfiguration
+        self._zugriff = zugriff
+        self._stop = threading.Event()
+        self._sitzung = _SitzungsZustand(lock=threading.Lock())
+        self._threads: list[threading.Thread] = []
+
+    # -- Lebenszyklus ------------------------------------------------------
+
+    def starten(self) -> None:
+        """Startet alle Poll-Threads (nicht blockierend)."""
+        self._threads = [
+            threading.Thread(
+                target=self._fritzbox_schleife, name="fritzbox", daemon=True
+            ),
+            threading.Thread(target=self._ping_schleife, name="ping", daemon=True),
+            threading.Thread(target=self._spiel_schleife, name="spiel", daemon=True),
+        ]
+        for thread in self._threads:
+            thread.start()
+        logger.info("Monitor gestartet (FritzBox %s s, Ping %s s, Spiel %s s)",
+                    FRITZBOX_POLL_INTERVALL_S, PING_INTERVALL_S,
+                    SPIEL_POLL_INTERVALL_S)
+
+    def stoppen(self) -> None:
+        """Stoppt alle Threads und wartet auf deren Ende."""
+        self._stop.set()
+        for thread in self._threads:
+            thread.join(timeout=10)
+        logger.info("Monitor gestoppt")
+
+    def laufen_bis_abbruch(self) -> None:
+        """Blockiert bis Ctrl+C, stoppt dann sauber."""
+        try:
+            while not self._stop.is_set():
+                time.sleep(0.5)
+        except KeyboardInterrupt:
+            logger.info("Abbruch durch Benutzer")
+        finally:
+            self.stoppen()
+
+    # -- Gemeinsame Helfer -------------------------------------------------
+
+    def _ereignis_speichern(
+        self,
+        speicher: Speicher,
+        typ: EreignisTyp,
+        details: dict[str, str | int | float],
+    ) -> None:
+        speicher.ereignis_schreiben(typ, details)
+        logger.warning("EREIGNIS %s: %s", typ.value, details)
+        if ist_delta_verdacht(typ) and self._sitzung.aktiv:
+            speicher.ereignis_schreiben(
+                EreignisTyp.DELTA_VERDACHT, {"ausloeser": typ.value}
+            )
+            logger.warning("DELTA-VERDACHT (Ausloeser: %s)", typ.value)
+
+    def _warten(self, intervall: float) -> bool:
+        """Wartet bis zum naechsten Poll; ``True`` = weiterlaufen."""
+        return not self._stop.wait(intervall)
+
+    # -- Thread-Schleifen --------------------------------------------------
+
+    def _fritzbox_schleife(self) -> None:
+        pruefer = FritzboxEreignisPruefer()
+        with Speicher(self._konfiguration.db_pfad) as speicher:
+            while self._warten(FRITZBOX_POLL_INTERVALL_S):
+                try:
+                    messwerte = self._zugriff.messwerte()
+                except FritzboxNichtErreichbar as fehler:
+                    logger.warning("FritzBox-Poll fehlgeschlagen: %s", fehler)
+                    continue
+                self._messwerte_speichern(speicher, messwerte)
+                for ereignis in pruefer.pruefe(messwerte):
+                    self._ereignis_speichern(
+                        speicher, ereignis.typ, ereignis.details
+                    )
+
+    @staticmethod
+    def _messwerte_speichern(
+        speicher: Speicher, messwerte: FritzboxMesswerte
+    ) -> None:
+        werte: list[tuple[str, float | None]] = [
+            ("uptime_s", None if messwerte.wan.uptime_s is None
+             else float(messwerte.wan.uptime_s)),
+            ("crc_gesamt", None if messwerte.fehler.crc is None
+             else float(messwerte.fehler.crc)),
+            ("fec_gesamt", None if messwerte.fehler.fec is None
+             else float(messwerte.fehler.fec)),
+            ("rate_down_kbps", None if messwerte.dsl.rate_down_kbps is None
+             else float(messwerte.dsl.rate_down_kbps)),
+            ("rate_up_kbps", None if messwerte.dsl.rate_up_kbps is None
+             else float(messwerte.dsl.rate_up_kbps)),
+        ]
+        for metrik, wert in werte:
+            if wert is not None:
+                speicher.messung_schreiben("fritzbox", metrik, wert)
+
+    def _ping_schleife(self) -> None:
+        lan_ziel = self._konfiguration.fritzbox_adresse
+        ziele = (lan_ziel, *self._konfiguration.ping_ziele_wan)
+        pruefer = PingEreignisPruefer(lan_ziel=lan_ziel)
+        with Speicher(self._konfiguration.db_pfad) as speicher:
+            while self._warten(PING_INTERVALL_S):
+                for ziel in ziele:
+                    rtt = _ping_einmal(ziel)
+                    if rtt is not None:
+                        speicher.messung_schreiben(f"ping:{ziel}", "rtt_ms", rtt)
+                    for ereignis in pruefer.pruefe(ziel, time.monotonic(), rtt):
+                        self._ereignis_speichern(
+                            speicher, ereignis.typ, ereignis.details
+                        )
+
+    def _spiel_schleife(self) -> None:
+        prozessname = self._konfiguration.spiel_prozessname
+        with Speicher(self._konfiguration.db_pfad) as speicher:
+            while self._warten(SPIEL_POLL_INTERVALL_S):
+                laeuft = _spiel_laeuft(prozessname)
+                with self._sitzung.lock:
+                    aktiv = self._sitzung.sitzung_id is not None
+                    if laeuft and not aktiv:
+                        self._sitzung.sitzung_id = speicher.sitzung_starten()
+                        logger.info("Spielsitzung gestartet (%s)", prozessname)
+                    elif not laeuft and aktiv and self._sitzung.sitzung_id:
+                        speicher.sitzung_beenden(self._sitzung.sitzung_id)
+                        self._sitzung.sitzung_id = None
+                        logger.info("Spielsitzung beendet")
