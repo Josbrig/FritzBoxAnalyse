@@ -1,0 +1,362 @@
+"""Tests des HTML/SVG-Berichts (Docs/KONZEPT.md §6.3), kein Dateisystemzugriff."""
+
+import re
+from pathlib import Path
+from xml.etree import ElementTree
+
+from fritzboxanalyse.bericht import erzeuge_bericht, maskiere_ip, schreibe_bericht
+from fritzboxanalyse.korrelation import Ampel, EinzelVerdikt, GesamtVerdikt
+from fritzboxanalyse.speicher import Ereignis, EreignisTyp, Messung, Sitzung
+
+LEERES_VERDIKT = GesamtVerdikt(
+    einzelverdikte=(), mehrheitsbild=None, handlungsempfehlung=None
+)
+
+
+def test_maskiere_ip_kuerzt_letztes_oktett() -> None:
+    assert maskiere_ip("203.0.113.42") == "203.0.113.xxx"
+
+
+def test_maskiere_ip_unbekanntes_format_unveraendert() -> None:
+    assert maskiere_ip("nicht-eine-ip") == "nicht-eine-ip"
+    assert maskiere_ip("") == ""
+
+
+def test_maskiere_ip_ipv6_unveraendert() -> None:
+    adresse = "2001:db8::1"
+    assert maskiere_ip(adresse) == adresse
+
+
+def test_bericht_ist_wohlgeformtes_html() -> None:
+    html_text = erzeuge_bericht(LEERES_VERDIKT, [], {})
+    assert html_text.strip().startswith("<!DOCTYPE html>")
+    assert "<title>Leitungsbericht</title>" in html_text
+    assert html_text.count("<html") == 1
+    assert html_text.count("</html>") == 1
+
+
+def test_bericht_ohne_delta_ereignisse_zeigt_hinweis() -> None:
+    html_text = erzeuge_bericht(LEERES_VERDIKT, [], {})
+    assert "keine Delta-Ereignisse" in html_text or "Es wurden keine" in html_text
+
+
+def test_ip_erscheint_nur_maskiert() -> None:
+    html_text = erzeuge_bericht(
+        LEERES_VERDIKT, [], {}, oeffentliche_ip="203.0.113.42"
+    )
+    assert "203.0.113.42" not in html_text
+    assert "203.0.113.xxx" in html_text
+
+
+def test_ohne_ip_keine_ip_zeile() -> None:
+    html_text = erzeuge_bericht(LEERES_VERDIKT, [], {})
+    assert "Öffentliche IP" not in html_text
+
+
+def test_gesamt_verdikt_hat_zwei_saetze() -> None:
+    verdikt = GesamtVerdikt(
+        einzelverdikte=(
+            EinzelVerdikt(
+                delta_ts="2026-07-19T20:00:00+00:00",
+                ampel=Ampel.ROT,
+                bezeichnung="Leitung/Provider",
+                klartext="Erster Satz.",
+            ),
+        ),
+        mehrheitsbild=Ampel.ROT,
+        handlungsempfehlung=None,
+    )
+    html_text = erzeuge_bericht(verdikt, [], {})
+    verdikt_bereich = html_text.split("<h2>Gesamt-Verdikt</h2>")[1].split("<h2>")[0]
+    # Zwei Saetze: Kernverdikt + Einordnung in die Gesamtzahl
+    # (KONZEPT.md §6.3 "in zwei Saetzen Alltagssprache").
+    assert verdikt_bereich.count(".") >= 2
+    assert "Erster Satz." in verdikt_bereich
+    assert "1 von 1" in verdikt_bereich
+
+
+def test_einzelverdikt_erscheint_in_tabelle() -> None:
+    verdikt = GesamtVerdikt(
+        einzelverdikte=(
+            EinzelVerdikt(
+                delta_ts="2026-07-19T20:00:00+00:00",
+                ampel=Ampel.ROT,
+                bezeichnung="Leitung/Provider",
+                klartext="Testklartext",
+            ),
+        ),
+        mehrheitsbild=Ampel.ROT,
+        handlungsempfehlung=None,
+    )
+    html_text = erzeuge_bericht(verdikt, [], {})
+    assert "Leitung/Provider" in html_text
+    assert "Testklartext" in html_text
+    assert "2026-07-19T20:00:00+00:00" in html_text
+
+
+def test_ausschlaggebendes_ereignis_zeigt_details() -> None:
+    ausschlaggebend = Ereignis(
+        ts="2026-07-19T20:00:05+00:00",
+        typ=EreignisTyp.RECONNECT,
+        details={"uptime_vorher_s": 86400, "uptime_nachher_s": 5},
+    )
+    verdikt = GesamtVerdikt(
+        einzelverdikte=(
+            EinzelVerdikt(
+                delta_ts="2026-07-19T20:00:00+00:00",
+                ampel=Ampel.ROT,
+                bezeichnung="Leitung/Provider",
+                klartext="x",
+                ausschlaggebend=ausschlaggebend,
+            ),
+        ),
+        mehrheitsbild=Ampel.ROT,
+        handlungsempfehlung=None,
+    )
+    html_text = erzeuge_bericht(verdikt, [], {})
+    assert "Uptime vorher (s): 86400" in html_text
+    assert "Uptime nachher (s): 5" in html_text
+    assert "Details (für Fortgeschrittene)" in html_text
+
+
+def test_ohne_ausschlaggebendes_ereignis_zeigt_gedankenstrich() -> None:
+    html_text = erzeuge_bericht(
+        GesamtVerdikt(
+            einzelverdikte=(
+                EinzelVerdikt(
+                    delta_ts="2026-07-19T20:00:00+00:00",
+                    ampel=Ampel.GRUEN,
+                    bezeichnung="Leitung war stabil",
+                    klartext="x",
+                    ausschlaggebend=None,
+                ),
+            ),
+            mehrheitsbild=Ampel.GRUEN,
+            handlungsempfehlung=None,
+        ),
+        [],
+        {},
+    )
+    assert "<td>–</td>" in html_text
+
+
+def test_handlungsempfehlung_wird_angezeigt() -> None:
+    verdikt = GesamtVerdikt(
+        einzelverdikte=(),
+        mehrheitsbild=None,
+        handlungsempfehlung="Empfehlungstext hier",
+    )
+    html_text = erzeuge_bericht(verdikt, [], {})
+    assert "Empfehlungstext hier" in html_text
+    assert "<h2>Empfehlung</h2>" in html_text
+
+
+def test_ohne_handlungsempfehlung_kein_empfehlungs_abschnitt() -> None:
+    html_text = erzeuge_bericht(LEERES_VERDIKT, [], {})
+    assert "<h2>Empfehlung</h2>" not in html_text
+
+
+def test_rohdaten_anhang_ist_einklappbar() -> None:
+    messungen = {
+        "uptime_s": [
+            Messung(
+                ts="2026-07-19T20:00:00+00:00",
+                quelle="fritzbox",
+                metrik="uptime_s",
+                wert=100.0,
+            )
+        ]
+    }
+    html_text = erzeuge_bericht(LEERES_VERDIKT, [], messungen)
+    assert "<details>" in html_text
+    assert "<summary>" in html_text
+    assert "uptime_s" in html_text
+    assert "100.0" in html_text
+
+
+def test_rohdaten_grosse_messreihe_wird_als_statistik_zusammengefasst() -> None:
+    # Realer Bestand (Ticket #30, FRITZ!Box 7590): 58613 rtt_ms-Messwerte an
+    # einem Tag. Eine volle Tabelle waere unbrauchbar gross -- ab einer
+    # Schwelle wird stattdessen eine Statistik (Min/Max/Median/Mittelwert)
+    # gezeigt.
+    messungen = {
+        "rtt_ms": [
+            Messung(
+                ts=f"2026-07-19T20:{i:02d}:00+00:00",
+                quelle="ping",
+                metrik="rtt_ms",
+                wert=float(i),
+            )
+            for i in range(300)
+        ]
+    }
+    html_text = erzeuge_bericht(LEERES_VERDIKT, [], messungen)
+    assert "Minimum" in html_text
+    assert "Median" in html_text
+    assert "300 Messwerte" in html_text
+    # Keine 300 einzelnen Tabellenzeilen fuer diese Metrik, nur die
+    # zusammengefasste Statistik.
+    assert html_text.count("<td>299.0</td>") == 0
+
+
+def test_rohdaten_kleine_messreihe_bleibt_volle_tabelle() -> None:
+    messungen = {
+        "uptime_s": [
+            Messung(
+                ts="2026-07-19T20:00:00+00:00",
+                quelle="fritzbox",
+                metrik="uptime_s",
+                wert=100.0,
+            ),
+            Messung(
+                ts="2026-07-19T20:01:00+00:00",
+                quelle="fritzbox",
+                metrik="uptime_s",
+                wert=160.0,
+            ),
+        ]
+    }
+    html_text = erzeuge_bericht(LEERES_VERDIKT, [], messungen)
+    assert "<td>100.0</td>" in html_text
+    assert "<td>160.0</td>" in html_text
+    assert "Minimum" not in html_text
+
+
+def test_rohdaten_leer_zeigt_hinweis() -> None:
+    html_text = erzeuge_bericht(LEERES_VERDIKT, [], {})
+    assert "Keine Rohdaten vorhanden" in html_text
+
+
+def test_zeitstrahl_ohne_sitzungen_zeigt_hinweis() -> None:
+    html_text = erzeuge_bericht(LEERES_VERDIKT, [], {})
+    assert "Keine Spielsitzungen" in html_text
+
+
+def test_zeitstrahl_svg_ist_gueltiges_xml() -> None:
+    sitzungen = [
+        Sitzung(
+            id=1,
+            start="2026-07-19T20:00:00+00:00",
+            ende="2026-07-19T22:00:00+00:00",
+        )
+    ]
+    verdikt = GesamtVerdikt(
+        einzelverdikte=(
+            EinzelVerdikt(
+                delta_ts="2026-07-19T21:00:00+00:00",
+                ampel=Ampel.GRUEN,
+                bezeichnung="Leitung war stabil",
+                klartext="x",
+            ),
+        ),
+        mehrheitsbild=Ampel.GRUEN,
+        handlungsempfehlung=None,
+    )
+    html_text = erzeuge_bericht(verdikt, sitzungen, {})
+    svg_treffer = re.search(r"<svg.*?</svg>", html_text, re.DOTALL)
+    assert svg_treffer is not None
+    # Muss echtes, parsebares XML sein - kein kaputtes Markup. Quelle ist
+    # ausschliesslich selbst erzeugtes SVG (kein Fremdinput) - defusedxml
+    # waere hier Overkill.
+    ElementTree.fromstring(svg_treffer.group(0))  # noqa: S314
+
+
+def test_zeitstrahl_zeigt_start_und_ende_als_uhrzeit() -> None:
+    sitzungen = [
+        Sitzung(
+            id=1,
+            start="2026-07-19T20:00:00+00:00",
+            ende="2026-07-19T22:00:00+00:00",
+        )
+    ]
+    html_text = erzeuge_bericht(LEERES_VERDIKT, sitzungen, {})
+    svg_text = re.search(r"<svg.*?</svg>", html_text, re.DOTALL)
+    assert svg_text is not None
+    assert "20:00" in svg_text.group(0)
+    assert "22:00" in svg_text.group(0)
+
+
+def test_zeitstrahl_hat_stundenmarken_auf_der_achse() -> None:
+    sitzungen = [
+        Sitzung(
+            id=1,
+            start="2026-07-19T20:00:00+00:00",
+            ende="2026-07-19T23:00:00+00:00",
+        )
+    ]
+    html_text = erzeuge_bericht(LEERES_VERDIKT, sitzungen, {})
+    svg_treffer = re.search(r"<svg.*?</svg>", html_text, re.DOTALL)
+    assert svg_treffer is not None
+    assert "21:00" in svg_treffer.group(0)
+    assert "22:00" in svg_treffer.group(0)
+
+
+def test_zeitstrahl_zeigt_leitungsereignisse_als_marker() -> None:
+    sitzungen = [
+        Sitzung(
+            id=1,
+            start="2026-07-19T20:00:00+00:00",
+            ende="2026-07-19T22:00:00+00:00",
+        )
+    ]
+    leitungs_ereignisse = [
+        Ereignis(
+            ts="2026-07-19T20:30:00+00:00", typ=EreignisTyp.RECONNECT, details={}
+        )
+    ]
+    html_text = erzeuge_bericht(
+        LEERES_VERDIKT, sitzungen, {}, leitungs_ereignisse=leitungs_ereignisse
+    )
+    svg_treffer = re.search(r"<svg.*?</svg>", html_text, re.DOTALL)
+    assert svg_treffer is not None
+    assert "Reconnect" in svg_treffer.group(0)
+    assert "<rect" in svg_treffer.group(0)
+    ElementTree.fromstring(svg_treffer.group(0))  # noqa: S314
+
+
+def test_zeitstrahl_ohne_leitungsereignisse_ist_gueltig() -> None:
+    sitzungen = [
+        Sitzung(
+            id=1,
+            start="2026-07-19T20:00:00+00:00",
+            ende="2026-07-19T22:00:00+00:00",
+        )
+    ]
+    html_text = erzeuge_bericht(LEERES_VERDIKT, sitzungen, {})
+    svg_treffer = re.search(r"<svg.*?</svg>", html_text, re.DOTALL)
+    assert svg_treffer is not None
+    ElementTree.fromstring(svg_treffer.group(0))  # noqa: S314
+
+
+def test_zeitstrahl_offene_sitzung_ohne_ende() -> None:
+    sitzungen = [Sitzung(id=1, start="2026-07-19T20:00:00+00:00", ende=None)]
+    html_text = erzeuge_bericht(LEERES_VERDIKT, sitzungen, {})
+    svg_treffer = re.search(r"<svg.*?</svg>", html_text, re.DOTALL)
+    assert svg_treffer is not None
+    ElementTree.fromstring(svg_treffer.group(0))  # noqa: S314
+
+
+def test_html_escaping_verhindert_injection() -> None:
+    verdikt = GesamtVerdikt(
+        einzelverdikte=(
+            EinzelVerdikt(
+                delta_ts="2026-07-19T20:00:00+00:00",
+                ampel=Ampel.ROT,
+                bezeichnung="<script>alert(1)</script>",
+                klartext="x",
+            ),
+        ),
+        mehrheitsbild=Ampel.ROT,
+        handlungsempfehlung=None,
+    )
+    html_text = erzeuge_bericht(verdikt, [], {})
+    assert "<script>alert(1)</script>" not in html_text
+    assert "&lt;script&gt;" in html_text
+
+
+def test_schreibe_bericht_erzeugt_datei_mit_datumsnamen(tmp_path: Path) -> None:
+    pfad = schreibe_bericht("<html>Test</html>", tmp_path)
+    assert pfad.is_file()
+    assert pfad.name.startswith("Leitungsbericht_")
+    assert pfad.name.endswith(".html")
+    assert pfad.read_text(encoding="utf-8") == "<html>Test</html>"

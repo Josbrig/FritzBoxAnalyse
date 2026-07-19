@@ -168,6 +168,33 @@ def test_delta_verdacht_wird_wie_delta_manuell_behandelt() -> None:
     assert ergebnis.einzelverdikte[0].bezeichnung == "Leitung/Provider"
 
 
+def test_ausschlaggebendes_ereignis_wird_mitgeliefert() -> None:
+    reconnect = e(EreignisTyp.RECONNECT, 10)
+    reconnect = Ereignis(
+        ts=reconnect.ts,
+        typ=reconnect.typ,
+        details={"uptime_vorher_s": 86400, "uptime_nachher_s": 5},
+    )
+    ergebnis = korrelieren([e(EreignisTyp.DELTA_MANUELL), reconnect])
+    v = ergebnis.einzelverdikte[0]
+    assert v.ausschlaggebend is not None
+    assert v.ausschlaggebend.typ is EreignisTyp.RECONNECT
+    assert v.ausschlaggebend.details["uptime_vorher_s"] == 86400
+
+
+def test_leitung_stabil_hat_kein_ausschlaggebendes_ereignis() -> None:
+    ergebnis = korrelieren([e(EreignisTyp.DELTA_MANUELL)])
+    assert ergebnis.einzelverdikte[0].ausschlaggebend is None
+
+
+def test_ausschlaggebendes_ereignis_ist_das_zeitlich_naechste() -> None:
+    fern = e(EreignisTyp.RECONNECT, -100)
+    nah = e(EreignisTyp.RECONNECT, 5)
+    ergebnis = korrelieren([e(EreignisTyp.DELTA_MANUELL), fern, nah])
+    assert ergebnis.einzelverdikte[0].ausschlaggebend is not None
+    assert ergebnis.einzelverdikte[0].ausschlaggebend.ts == nah.ts
+
+
 def test_einzelverdikte_sind_zeitlich_sortiert() -> None:
     ergebnis = korrelieren(
         [

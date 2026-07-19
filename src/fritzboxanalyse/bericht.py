@@ -1,0 +1,379 @@
+"""HTML/SVG-Bericht (Docs/KONZEPT.md §6.3).
+
+``erzeuge_bericht`` ist reine Funktion (kein IO): nimmt Verdikt und
+Rohdaten entgegen, liefert einen vollständigen HTML-String. Das
+Dateischreiben (Desktop, Dateiname `Leitungsbericht_JJJJ-MM-TT.html`) ist
+bewusst eine dünne, separate Funktion, damit die Erzeugung ohne
+Dateisystemzugriff testbar bleibt. Das eigentliche Verdrahten mit dem
+Tray-Knopf, Schreiben auf den Desktop und Öffnen im Standardbrowser ist
+Ticket #31 vorbehalten (siehe dortige Akzeptanzkriterien).
+
+Aufbau (KONZEPT.md §6.3): Gesamt-Verdikt in Alltagssprache, Zeitstrahl je
+Spielabend als SVG (Spielsitzung als Balken, Delta-Ereignisse als runde
+Marker, alle Leitungs-Ereignisse als quadratische Marker darüber —
+unabhängig von der Korrelation, damit die volle Leitungshistorie sichtbar
+bleibt), Tabelle der Einzel-Verdikte, einklappbarer Rohdaten-Anhang.
+Große Messreihen (beobachtet: >58000 Ping-Messwerte an einem Tag) werden
+im Anhang als Statistik (Min/Max/Median/Mittelwert) statt als volle
+Tabelle dargestellt, sonst wäre der Bericht als Datei unbrauchbar groß.
+
+Sicherheit (KONZEPT.md §4, kritisch — der Bericht wird per Messenger
+weitergegeben): die öffentliche IP erscheint nur mit maskiertem letzten
+Oktett; Passwörter/Sitzungs-IDs erscheinen in keiner Rohdaten-Ansicht,
+da sie in der Datenbank ohnehin nie gespeichert werden (siehe
+``speicher.py``, ``konfig.py``).
+"""
+
+import html
+import logging
+import re
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from fritzboxanalyse.korrelation import Ampel, GesamtVerdikt
+from fritzboxanalyse.speicher import Ereignis, Messung, Sitzung
+
+__all__ = ["erzeuge_bericht", "maskiere_ip", "schreibe_bericht"]
+
+logger = logging.getLogger(__name__)
+
+_IP_MUSTER = re.compile(r"^(\d{1,3}\.\d{1,3}\.\d{1,3})\.(\d{1,3})$")
+
+_AMPEL_FARBEN: dict[Ampel, str] = {
+    Ampel.ROT: "#c62828",
+    Ampel.GELB: "#dbab09",
+    Ampel.GRUEN: "#2e7d32",
+}
+
+
+def maskiere_ip(ip: str) -> str:
+    """Kürzt eine IPv4-Adresse: letztes Oktett wird durch ``xxx`` ersetzt.
+
+    Nicht erkennbare Eingaben (z. B. IPv6, leer) werden unverändert
+    durchgereicht — der Bericht darf nie durch eine Maskierungs-Panne
+    eine falsche, aber plausibel aussehende IP zeigen.
+    """
+    treffer = _IP_MUSTER.match(ip.strip())
+    if treffer is None:
+        return ip
+    return f"{treffer.group(1)}.xxx"
+
+
+_ZEITSTRAHL_HOEHE = 110
+_ZEITSTRAHL_BALKEN_Y = 30
+_ZEITSTRAHL_LEITUNG_Y = 12
+_ZEITSTRAHL_ACHSE_Y = 70
+
+_LEITUNGSEREIGNIS_FARBE = "#6a1b9a"
+_LEITUNGSEREIGNIS_BESCHRIFTUNG: dict[str, str] = {
+    "reconnect": "Reconnect",
+    "resync": "Resync",
+    "fehlerburst": "Fehler-Burst",
+    "ping_verlust_wan": "Ping-Verlust (Internet)",
+    "ping_verlust_lan": "Ping-Verlust (Heimnetz)",
+    "latenzspitze": "Latenzspitze",
+}
+
+
+def _stundenmarken(start: datetime, ende: datetime) -> list[datetime]:
+    """Volle Stunden im Zeitraum [start, ende] fuer die Achsenbeschriftung."""
+    erste = start.replace(minute=0, second=0, microsecond=0)
+    if erste < start:
+        erste += timedelta(hours=1)
+    marken = []
+    aktuell = erste
+    while aktuell <= ende:
+        marken.append(aktuell)
+        aktuell += timedelta(hours=1)
+    return marken
+
+
+def _zeitstrahl_svg(
+    sitzungen: list[Sitzung],
+    verdikt: GesamtVerdikt,
+    leitungs_ereignisse: list[Ereignis],
+) -> str:
+    if not sitzungen:
+        return "<p>Keine Spielsitzungen im Auswertungszeitraum.</p>"
+    zeiten = [_als_datetime(s.start) for s in sitzungen] + [
+        _als_datetime(s.ende) for s in sitzungen if s.ende
+    ]
+    zeiten += [_als_datetime(v.delta_ts) for v in verdikt.einzelverdikte]
+    zeiten += [_als_datetime(e.ts) for e in leitungs_ereignisse]
+    start = min(zeiten)
+    ende = max(zeiten)
+    spanne_s = max((ende - start).total_seconds(), 1.0)
+    breite = 760
+
+    def x(ts: str) -> float:
+        anteil = (_als_datetime(ts) - start).total_seconds() / spanne_s
+        return 10 + anteil * (breite - 20)
+
+    def x_dt(zeitpunkt: datetime) -> float:
+        anteil = (zeitpunkt - start).total_seconds() / spanne_s
+        return 10 + anteil * (breite - 20)
+
+    teile = [
+        f'<svg viewBox="0 0 {breite} {_ZEITSTRAHL_HOEHE}"'
+        f' xmlns="http://www.w3.org/2000/svg" font-family="sans-serif"'
+        f' font-size="11">'
+    ]
+    for sitzung in sitzungen:
+        x1 = x(sitzung.start)
+        x2 = x(sitzung.ende) if sitzung.ende else breite - 10
+        teile.append(
+            f'<rect x="{x1:.1f}" y="{_ZEITSTRAHL_BALKEN_Y}"'
+            f' width="{max(x2 - x1, 2):.1f}" height="20" fill="#90caf9" />'
+        )
+    for verdikt_einzel in verdikt.einzelverdikte:
+        farbe = _AMPEL_FARBEN[verdikt_einzel.ampel]
+        xp = x(verdikt_einzel.delta_ts)
+        titel = html.escape(verdikt_einzel.bezeichnung)
+        teile.append(
+            f'<circle cx="{xp:.1f}" cy="{_ZEITSTRAHL_BALKEN_Y}" r="5"'
+            f' fill="{farbe}"><title>{titel}</title></circle>'
+        )
+    # Leitungs-Ereignisse als eigene Marker-Reihe oberhalb der
+    # Delta-Ereignisse (KONZEPT.md §6.3: "Leitungs-Ereignisse als Marker
+    # darueber") -- unabhaengig davon, ob sie mit einem Delta-Ereignis
+    # korreliert wurden, damit der Leser die gesamte Leitungshistorie sieht.
+    for ereignis in leitungs_ereignisse:
+        xp = x(ereignis.ts)
+        beschriftung = _LEITUNGSEREIGNIS_BESCHRIFTUNG.get(
+            ereignis.typ.value, ereignis.typ.value
+        )
+        titel = html.escape(beschriftung)
+        teile.append(
+            f'<rect x="{xp - 3:.1f}" y="{_ZEITSTRAHL_LEITUNG_Y - 3}"'
+            f' width="6" height="6" fill="{_LEITUNGSEREIGNIS_FARBE}">'
+            f"<title>{titel}</title></rect>"
+        )
+    # Zeitachse: Grundlinie plus beschriftete Stundenmarken, damit der
+    # Zeitstrahl ohne Blick in die Tabelle lesbar ist (Nutzer-Feedback).
+    teile.append(
+        f'<line x1="10" y1="{_ZEITSTRAHL_ACHSE_Y}" x2="{breite - 10}"'
+        f' y2="{_ZEITSTRAHL_ACHSE_Y}" stroke="#999" />'
+    )
+    for marke in _stundenmarken(start, ende):
+        xm = x_dt(marke)
+        beschriftung = html.escape(marke.strftime("%H:%M"))
+        teile.append(
+            f'<line x1="{xm:.1f}" y1="{_ZEITSTRAHL_ACHSE_Y - 4}"'
+            f' x2="{xm:.1f}" y2="{_ZEITSTRAHL_ACHSE_Y + 4}" stroke="#999" />'
+        )
+        teile.append(
+            f'<text x="{xm:.1f}" y="{_ZEITSTRAHL_ACHSE_Y + 16}"'
+            f' text-anchor="middle" fill="#555">{beschriftung}</text>'
+        )
+    teile.append(
+        f'<text x="10" y="14" fill="#555">'
+        f"{html.escape(start.strftime('%d.%m.%Y %H:%M'))}</text>"
+    )
+    teile.append(
+        f'<text x="{breite - 10}" y="14" text-anchor="end" fill="#555">'
+        f"{html.escape(ende.strftime('%d.%m.%Y %H:%M'))}</text>"
+    )
+    teile.append("</svg>")
+    return "".join(teile)
+
+
+def _als_datetime(ts: str) -> datetime:
+    wert = datetime.fromisoformat(ts)
+    return wert if wert.tzinfo is not None else wert.replace(tzinfo=UTC)
+
+
+_DETAIL_BESCHRIFTUNG: dict[str, str] = {
+    "grund": "Grund",
+    "uptime_vorher_s": "Uptime vorher (s)",
+    "uptime_nachher_s": "Uptime nachher (s)",
+    "ip_wechsel": "IP-Wechsel",
+    "down_vorher_kbps": "Downstream vorher (kbit/s)",
+    "down_nachher_kbps": "Downstream nachher (kbit/s)",
+    "up_vorher_kbps": "Upstream vorher (kbit/s)",
+    "up_nachher_kbps": "Upstream nachher (kbit/s)",
+    "crc_delta": "CRC-Fehler (Anstieg)",
+    "crc_stand": "CRC-Fehler (Zählerstand)",
+    "crc_vorher": "CRC-Fehler vorher",
+    "crc_nachher": "CRC-Fehler nachher",
+    "ziel": "Ping-Ziel",
+    "verluste_in_folge": "Verlorene Pings in Folge",
+    "rtt_ms": "Laufzeit (ms)",
+    "median_ms": "üblicher Wert (ms)",
+}
+
+
+def _ereignis_details_text(ereignis: Ereignis | None) -> str:
+    """Formatiert die Rohdetails eines Ereignisses laienverständlich
+    beschriftet — für den versierten Leser des Berichts (KONZEPT.md §2)."""
+    if ereignis is None or not ereignis.details:
+        return "–"
+    teile = [
+        f"{_DETAIL_BESCHRIFTUNG.get(schluessel, schluessel)}: {wert}"
+        for schluessel, wert in ereignis.details.items()
+    ]
+    return f"{ereignis.typ.value} – " + ", ".join(teile)
+
+
+def _verdikt_tabelle(verdikt: GesamtVerdikt) -> str:
+    if not verdikt.einzelverdikte:
+        return "<p>Keine Delta-Ereignisse im Auswertungszeitraum.</p>"
+    zeilen = "".join(
+        f"<tr><td>{html.escape(v.delta_ts)}</td>"
+        f'<td style="color:{_AMPEL_FARBEN[v.ampel]}">{html.escape(v.bezeichnung)}</td>'
+        f"<td>{html.escape(v.klartext)}</td>"
+        f"<td>{html.escape(_ereignis_details_text(v.ausschlaggebend))}</td></tr>"
+        for v in verdikt.einzelverdikte
+    )
+    return (
+        "<table><thead><tr><th>Zeitpunkt</th><th>Verdikt</th>"
+        "<th>Erklärung</th><th>Details (für Fortgeschrittene)</th>"
+        f"</tr></thead><tbody>{zeilen}</tbody></table>"
+    )
+
+
+_ROHDATEN_ZEILEN_MAX = 200
+"""Ab dieser Zeilenzahl wird eine Metrik als Statistik statt als volle
+Tabelle dargestellt — bei Ping-/Sync-Messungen alle 2-10s ueber Stunden
+kommen sonst zehntausende Zeilen zusammen (real beobachtet: 58613
+rtt_ms-Messwerte an einem Tag), was den Bericht unbrauchbar macht."""
+
+
+def _messung_statistik(metrik: str, werte: list[Messung]) -> str:
+    zahlen = sorted(m.wert for m in werte)
+    n = len(zahlen)
+    minimum = zahlen[0]
+    maximum = zahlen[-1]
+    mitte = n // 2
+    median = (
+        zahlen[mitte]
+        if n % 2 == 1
+        else (zahlen[mitte - 1] + zahlen[mitte]) / 2
+    )
+    mittelwert = sum(zahlen) / n
+    return (
+        f"<h3>{html.escape(metrik)}</h3>"
+        f"<p>{n} Messwerte von {html.escape(werte[0].ts)} bis"
+        f" {html.escape(werte[-1].ts)}. Minimum: {minimum:g}, Maximum:"
+        f" {maximum:g}, Median: {median:g}, Mittelwert: {mittelwert:.1f}.</p>"
+    )
+
+
+def _messung_tabelle(metrik: str, werte: list[Messung]) -> str:
+    zeilen = "".join(
+        f"<tr><td>{html.escape(m.ts)}</td><td>{m.wert}</td></tr>" for m in werte
+    )
+    return (
+        f"<h3>{html.escape(metrik)}</h3>"
+        f"<table><thead><tr><th>Zeitpunkt</th><th>Wert</th></tr></thead>"
+        f"<tbody>{zeilen}</tbody></table>"
+    )
+
+
+def _rohdaten_anhang(messungen: dict[str, list[Messung]]) -> str:
+    abschnitte = []
+    for metrik, werte in messungen.items():
+        if not werte:
+            continue
+        if len(werte) > _ROHDATEN_ZEILEN_MAX:
+            abschnitte.append(_messung_statistik(metrik, werte))
+        else:
+            abschnitte.append(_messung_tabelle(metrik, werte))
+    inhalt = "".join(abschnitte) or "<p>Keine Rohdaten vorhanden.</p>"
+    return (
+        f"<details><summary>Rohdaten (für Fortgeschrittene)</summary>"
+        f"{inhalt}</details>"
+    )
+
+
+def _gesamt_verdikt_text(verdikt: GesamtVerdikt) -> str:
+    """Mindestens zwei Saetze Alltagssprache (KONZEPT.md §6.3): der
+    Kernverdikt-Klartext (kann selbst schon mehrsaetzig sein) gefolgt von
+    einem zusaetzlichen Satz, der ihn in die Gesamtzahl der aufgezeichneten
+    Delta-Ereignisse einordnet."""
+    if verdikt.mehrheitsbild is None:
+        return (
+            "Es wurden keine Delta-Ereignisse aufgezeichnet — es gibt noch"
+            " nichts auszuwerten. Sobald ein Delta-Fehler markiert wurde,"
+            " erscheint hier ein Verdikt."
+        )
+    passendes = next(
+        (v for v in verdikt.einzelverdikte if v.ampel == verdikt.mehrheitsbild),
+        verdikt.einzelverdikte[0],
+    )
+    anzahl = len(verdikt.einzelverdikte)
+    anzahl_mehrheit = sum(
+        1 for v in verdikt.einzelverdikte if v.ampel == verdikt.mehrheitsbild
+    )
+    einheit = "Delta-Ereignis" if anzahl == 1 else "Delta-Ereignisse"
+    einordnung = (
+        f"Das betrifft {anzahl_mehrheit} von {anzahl} aufgezeichneten"
+        f" {einheit} in diesem Zeitraum."
+    )
+    return f"{passendes.klartext} {einordnung}"
+
+
+def erzeuge_bericht(
+    verdikt: GesamtVerdikt,
+    sitzungen: list[Sitzung],
+    messungen: dict[str, list[Messung]],
+    leitungs_ereignisse: list[Ereignis] | None = None,
+    oeffentliche_ip: str | None = None,
+    erzeugt_am: str | None = None,
+) -> str:
+    """Baut den vollständigen HTML-Bericht als String (kein IO).
+
+    ``leitungs_ereignisse`` sind alle Leitungs-Ereignisse (Reconnect,
+    Resync, Fehler-Burst, Ping-Verlust, Latenzspitze) im Auswertungs-
+    zeitraum — unabhaengig davon, ob sie mit einem Delta-Ereignis
+    korrelieren; sie erscheinen im Zeitstrahl als eigene Marker-Reihe
+    (KONZEPT.md §6.3). Delta-Ereignisse (``delta_manuell``/
+    ``delta_verdacht``) gehoeren dort nicht hinein, da sie bereits ueber
+    ``verdikt.einzelverdikte`` abgedeckt sind.
+    """
+    leitungs_ereignisse = leitungs_ereignisse or []
+    erzeugt_am = erzeugt_am or datetime.now(UTC).isoformat(timespec="seconds")
+    ip_zeile = ""
+    if oeffentliche_ip:
+        maskiert = html.escape(maskiere_ip(oeffentliche_ip))
+        ip_zeile = f"<p>Öffentliche IP zum Erzeugungszeitpunkt: {maskiert}</p>"
+    empfehlung_zeile = ""
+    if verdikt.handlungsempfehlung:
+        empfehlung_text = html.escape(verdikt.handlungsempfehlung)
+        empfehlung_zeile = f"<h2>Empfehlung</h2><p>{empfehlung_text}</p>"
+    return f"""<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Leitungsbericht</title>
+<style>
+body {{ font-family: sans-serif; max-width: 800px; margin: 2em auto; color: #222; }}
+h1 {{ font-size: 1.4em; }}
+table {{ border-collapse: collapse; width: 100%; margin: 1em 0; }}
+td, th {{ border: 1px solid #ccc; padding: 4px 8px; text-align: left; }}
+details {{ margin-top: 2em; }}
+</style>
+</head>
+<body>
+<h1>Leitungsbericht</h1>
+<p>Erzeugt am {html.escape(erzeugt_am)}</p>
+{ip_zeile}
+<h2>Gesamt-Verdikt</h2>
+<p>{html.escape(_gesamt_verdikt_text(verdikt))}</p>
+<h2>Zeitstrahl</h2>
+{_zeitstrahl_svg(sitzungen, verdikt, leitungs_ereignisse)}
+<h2>Einzel-Verdikte</h2>
+{_verdikt_tabelle(verdikt)}
+{empfehlung_zeile}
+{_rohdaten_anhang(messungen)}
+</body>
+</html>
+"""
+
+
+def schreibe_bericht(inhalt: str, ziel_verzeichnis: Path) -> Path:
+    """Schreibt den Bericht als Datei; liefert den vollen Pfad."""
+    dateiname = f"Leitungsbericht_{datetime.now().strftime('%Y-%m-%d')}.html"
+    ziel_pfad = ziel_verzeichnis / dateiname
+    ziel_pfad.write_text(inhalt, encoding="utf-8")
+    logger.info("Bericht geschrieben: %s", ziel_pfad)
+    return ziel_pfad
