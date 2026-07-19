@@ -11,6 +11,7 @@ in keiner Fehlermeldung dieses Moduls.
 """
 
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -28,10 +29,12 @@ __all__ = [
     "FritzboxMesswerte",
     "FritzboxNichtErreichbar",
     "FritzboxRechteFehlt",
+    "FritzboxVerbinder",
     "FritzboxZugangVerweigert",
     "FritzboxZugriff",
     "TR064Verbindung",
     "WanZustand",
+    "verbinden_mit_fallback",
 ]
 
 logger = logging.getLogger(__name__)
@@ -302,3 +305,35 @@ class FritzboxZugriff:
             fehler=self.dsl_fehlerzaehler(),
             link_up=self.link_up(),
         )
+
+
+FritzboxVerbinder = Callable[[str, str | None, str], FritzboxZugriff]
+"""Signatur fuer injizierbare Verbindungsaufbauer (Tests, Assistent, CLI)."""
+
+
+def verbinden_mit_fallback(
+    adresse: str,
+    fallback_adresse: str,
+    benutzer: str,
+    passwort: str,
+    verbinder: FritzboxVerbinder = FritzboxZugriff.verbinden,
+) -> FritzboxZugriff:
+    """Versucht ``adresse``, dann ``fallback_adresse``.
+
+    Zugangsdaten-/Rechtefehler werden sofort durchgereicht (ein
+    Adresswechsel behebt sie nicht); nur bei Nichterreichbarkeit wird die
+    Fallback-Adresse versucht. Gemeinsame Kernfunktion fuer den
+    Konsolen-Anmeldefluss (``__main__.py``) und den Einrichtungsassistenten
+    (``einrichtung.py``, Ticket #16), damit die Logik nicht doppelt
+    gepflegt wird.
+    """
+    letzter_netzfehler: FritzboxNichtErreichbar | None = None
+    for versuchsadresse in (adresse, fallback_adresse):
+        try:
+            return verbinder(versuchsadresse, benutzer or None, passwort)
+        except (FritzboxZugangVerweigert, FritzboxRechteFehlt):
+            raise
+        except FritzboxNichtErreichbar as fehler:
+            logger.warning("%s", fehler)
+            letzter_netzfehler = fehler
+    raise letzter_netzfehler or FritzboxNichtErreichbar("Keine Adresse erreichbar")

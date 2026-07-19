@@ -22,8 +22,10 @@ from fritzboxanalyse import __version__
 from fritzboxanalyse.fritzbox import (
     FritzboxNichtErreichbar,
     FritzboxRechteFehlt,
+    FritzboxVerbinder,
     FritzboxZugangVerweigert,
     FritzboxZugriff,
+    verbinden_mit_fallback,
 )
 from fritzboxanalyse.konfig import (
     KonfigFehler,
@@ -42,8 +44,6 @@ logger = logging.getLogger(__name__)
 
 MAX_ANMELDEVERSUCHE = 3
 
-Verbinder = Callable[[str, str | None, str], FritzboxZugriff]
-
 
 def _argumente() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -61,39 +61,10 @@ def _argumente() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def _standard_verbinder(
-    adresse: str, benutzer: str | None, passwort: str
-) -> FritzboxZugriff:
-    return FritzboxZugriff.verbinden(adresse, benutzer, passwort)
-
-
-def _verbinden_mit_fallback(
-    konfiguration: Konfiguration,
-    benutzer: str,
-    passwort: str,
-    verbinder: Verbinder,
-) -> FritzboxZugriff:
-    """Versucht Hauptadresse, dann Fallback. Zugangsdaten-Fehler sofort
-    durchreichen (Adresswechsel behebt sie nicht)."""
-    letzter_netzfehler: FritzboxNichtErreichbar | None = None
-    for adresse in (
-        konfiguration.fritzbox_adresse,
-        konfiguration.fritzbox_fallback_adresse,
-    ):
-        try:
-            return verbinder(adresse, benutzer or None, passwort)
-        except (FritzboxZugangVerweigert, FritzboxRechteFehlt):
-            raise
-        except FritzboxNichtErreichbar as fehler:
-            logger.warning("%s", fehler)
-            letzter_netzfehler = fehler
-    raise letzter_netzfehler or FritzboxNichtErreichbar("Keine Adresse erreichbar")
-
-
 def zugangsdaten_dialog(
     konfiguration: Konfiguration,
     vorheriger_benutzer: str,
-    verbinder: Verbinder = _standard_verbinder,
+    verbinder: FritzboxVerbinder = FritzboxZugriff.verbinden,
     eingabe: Callable[[str], str] = input,
     passwort_eingabe: Callable[[str], str] = getpass.getpass,
 ) -> tuple[str, str, FritzboxZugriff] | None:
@@ -119,8 +90,12 @@ def zugangsdaten_dialog(
             logger.error("Leeres Passwort - bitte erneut.")
             continue
         try:
-            zugriff = _verbinden_mit_fallback(
-                konfiguration, benutzer, passwort, verbinder
+            zugriff = verbinden_mit_fallback(
+                konfiguration.fritzbox_adresse,
+                konfiguration.fritzbox_fallback_adresse,
+                benutzer,
+                passwort,
+                verbinder,
             )
         except (FritzboxZugangVerweigert, FritzboxRechteFehlt) as fehler:
             logger.error(
@@ -149,8 +124,11 @@ def _anmelden(
     passwort = None if aendern else passwort_lesen(benutzer)
     if passwort:
         try:
-            return _verbinden_mit_fallback(
-                konfiguration, benutzer, passwort, _standard_verbinder
+            return verbinden_mit_fallback(
+                konfiguration.fritzbox_adresse,
+                konfiguration.fritzbox_fallback_adresse,
+                benutzer,
+                passwort,
             )
         except FritzboxZugangVerweigert:
             logger.warning(
