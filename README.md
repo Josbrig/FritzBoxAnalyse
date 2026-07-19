@@ -20,7 +20,8 @@ C:\Python314\python -m venv .venv
 .venv\Scripts\python -m mypy
 ```
 
-Konsolenversion (Meilenstein 1) starten:
+Konsolenversion (Meilenstein 1, Tray-Modul separat in `tray.py` — die
+Verdrahtung zu einem einzigen GUI-Einstieg folgt in Meilenstein 2) starten:
 
 ```powershell
 .venv\Scripts\python -m fritzboxanalyse

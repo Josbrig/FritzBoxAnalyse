@@ -17,6 +17,7 @@ import re
 import subprocess  # noqa: S404 - ping.exe/tasklist mit festen Argumentlisten
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -152,9 +153,18 @@ class _SitzungsZustand:
 
 
 class Monitor:
-    """Orchestriert die drei Poll-Threads der Konsolenversion."""
+    """Orchestriert die drei Poll-Threads der Konsolenversion.
+
+    ``bei_poll_erfolg``/``bei_ereignis`` sind optionale Beobachter-Hooks
+    (z. B. fuer die Tray-Ampellogik, Ticket #17) — der Monitor kennt seine
+    Beobachter nicht direkt, um einen Zirkelimport mit ``tray.py`` zu
+    vermeiden. Ausnahmen aus den Hooks werden nur geloggt, nie propagiert:
+    ein GUI-Fehler darf die Messung nicht stoppen.
+    """
 
     __slots__ = (
+        "_bei_ereignis",
+        "_bei_poll_erfolg",
         "_konfiguration",
         "_sitzung",
         "_stop",
@@ -163,10 +173,16 @@ class Monitor:
     )
 
     def __init__(
-        self, konfiguration: Konfiguration, zugriff: FritzboxZugriff
+        self,
+        konfiguration: Konfiguration,
+        zugriff: FritzboxZugriff,
+        bei_poll_erfolg: Callable[[], None] | None = None,
+        bei_ereignis: Callable[[EreignisTyp], None] | None = None,
     ) -> None:
         self._konfiguration = konfiguration
         self._zugriff = zugriff
+        self._bei_poll_erfolg = bei_poll_erfolg
+        self._bei_ereignis = bei_ereignis
         self._stop = threading.Event()
         self._sitzung = _SitzungsZustand(lock=threading.Lock())
         self._threads: list[threading.Thread] = []
@@ -219,11 +235,32 @@ class Monitor:
     ) -> None:
         speicher.ereignis_schreiben(typ, details)
         logger.warning("EREIGNIS %s: %s", typ.value, details)
+        self._hook_aufrufen(self._bei_ereignis, typ)
         if ist_delta_verdacht(typ) and self._sitzung.aktiv:
             speicher.ereignis_schreiben(
                 EreignisTyp.DELTA_VERDACHT, {"ausloeser": typ.value}
             )
             logger.warning("DELTA-VERDACHT (Ausloeser: %s)", typ.value)
+            self._hook_aufrufen(self._bei_ereignis, EreignisTyp.DELTA_VERDACHT)
+
+    @staticmethod
+    def _hook_aufrufen(
+        hook: Callable[[EreignisTyp], None] | None, wert: EreignisTyp
+    ) -> None:
+        if hook is None:
+            return
+        try:
+            hook(wert)
+        except Exception:
+            logger.exception("Beobachter-Hook fehlgeschlagen (ignoriert)")
+
+    def _poll_erfolg_hook_aufrufen(self) -> None:
+        if self._bei_poll_erfolg is None:
+            return
+        try:
+            self._bei_poll_erfolg()
+        except Exception:
+            logger.exception("Beobachter-Hook fehlgeschlagen (ignoriert)")
 
     def _warten(self, intervall: float) -> bool:
         """Wartet bis zum naechsten Poll; ``True`` = weiterlaufen."""
@@ -245,6 +282,7 @@ class Monitor:
                 except FritzboxNichtErreichbar as fehler:
                     logger.warning("FritzBox-Poll fehlgeschlagen: %s", fehler)
                     continue
+                self._poll_erfolg_hook_aufrufen()
                 self._messwerte_speichern(speicher, messwerte)
                 for ereignis in pruefer.pruefe(messwerte):
                     self._ereignis_speichern(
