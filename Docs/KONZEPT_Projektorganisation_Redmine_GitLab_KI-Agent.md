@@ -1,6 +1,6 @@
 # Konzept: Autonome Projektbearbeitung mit Redmine + GitLab durch einen KI-Agenten
 
-**Status:** ENTWURF v2.4 — wird am Projekt FritzBoxAnalyse erprobt; nach
+**Status:** ENTWURF v2.5 — wird am Projekt FritzBoxAnalyse erprobt; nach
 Bewährung Übernahme ins DokuWiki.
 **Datum:** 2026-07-18 (v2: Autonomie-Leitprinzip; v2.1: Vollrechte für die
 Agentenrolle umgesetzt, Rollenwechsel-Selbstreview ergänzt) / 2026-07-19
@@ -18,7 +18,12 @@ Regel G12 — lückenlose, dauerhafte Code-Traceability (FDA-/Luftfahrt-/
 MIL-Norm-Vorbild, Vorgabe Jörg): Feature-Branches werden nach dem Merge
 nicht mehr gelöscht, jede Abschlussnotiz verlinkt den Branch direkt; alle
 18 bis dahin gelöschten historischen Branches aus den MR-Commit-SHAs
-wiederhergestellt und nachträglich verlinkt)
+wiederhergestellt und nachträglich verlinkt; v2.5, 2026-07-20: neue
+Regeln G13 (Traceability in beide Richtungen — auch von GitLab-Branch/MR/
+Commit zurück zum Redmine-Ticket, nicht nur umgekehrt wie bisher bei G12)
+und G14 (Zeitschätzung `estimated_hours` beim Anlegen jedes Tickets,
+realer Aufwand als Textvermerk in der Abschlussnotiz statt über die für
+die KI-Agent-Rolle gesperrte native Zeitbuchung))
 **Erprobungsumgebung:** Redmine-Projekt `fritzboxanalyse` (ID 2) +
 GitLab-Projekt `tools/fritzboxanalyse` (ID 123) auf gitserver.
 **Zielgruppe:** KI-Agenten ab Claude Sonnet 5 (bzw. jeweilige
@@ -154,7 +159,8 @@ Erledigt (5, geschlossen), Abgewiesen (6, geschlossen), Rückfrage (7).
 | Wiki lesen/schreiben | ✓ | Entscheidungs-Doku autonom pflegbar |
 | Wiki löschen | ✗ 403 | unkritisch |
 | Versionen (Meilensteine) anlegen/pflegen | ✓ seit 2026-07-18 | Agent legt Meilensteine selbst an (M1–M5 vorhanden) |
-| Foren, Zeitbuchung | ✗ 403 | für Agentenbetrieb nicht vorgesehen, unkritisch |
+| Foren, Zeitbuchung (`time_entries`) | ✗ 403 (real getestet 2026-07-20) | formale Zeiterfassung für Agentenbetrieb nicht vorgesehen; **Ersatz:** realer Aufwand wird als Text in der Abschlussnotiz nachgetragen (G14), nicht über das native `spent_hours`-Feld |
+| Zeitschätzung (`estimated_hours` am Issue) | ✓ real getestet 2026-07-20 | Pflichtfeld beim Ticketanlegen (4.1/G14) — anderes Feld als Zeitbuchung, nicht von der 403-Sperre betroffen |
 | Projekt anlegen/konfigurieren/Mitglieder | ✗ 403 | Setup bleibt strukturell menschlich (oder Admin-Agent) |
 
 **Falle:** Ohne Projektmitgliedschaft kann der Agent in einem öffentlichen
@@ -294,6 +300,13 @@ Der Agent zerlegt Meilensteine (aus dem Projektkonzept, hier
   als Liste. *(Rollenrecht seit 2026-07-18 aktiv; der frühere Text-Behelf
   „Abhaengig von: #nr" ist nur noch Fallback für fremde Instanzen ohne
   dieses Recht.)*
+- **Zeitschätzung als Pflichtfeld beim Anlegen** (G14, Vorgabe Jörg
+  2026-07-20): Jedes Ticket bekommt eine Schätzung im Redmine-Feld
+  `estimated_hours` (API-seitig für die KI-Agent-Rolle beschreibbar,
+  verifiziert 2026-07-20 — zu unterscheiden von `time_entries`/
+  Zeitbuchung, die weiterhin 403 liefert, siehe 1.2 und G14). Bei Epics
+  (siehe unten) bleibt das eine Bandbreite als Text, kein erzwungener
+  Punktwert.
 - Bei physischen Arbeitsschritten: Zuweisung an Jörg + Kennzeichnung
   `[MENSCH]` im Titel; benötigte Vorleistungen des Agenten (z. B. „Tool als
   EXE bereitstellen") als eigene Agent-Tickets davor.
@@ -448,6 +461,52 @@ neue Info) — solche Tickets haben in der nächsten Session Vorrang.
     Abschnitt 0) — G12 ändert nichts an der Autonomie, sondern nur daran,
     dass der entstandene Zustand dauerhaft nachvollziehbar bleibt, statt
     nach dem Merge zu verschwinden.
+- **G13 — Traceability in beide Richtungen (Vorgabe Jörg 2026-07-20):**
+  G12 deckt bisher nur die Richtung Ticket → Branch ab (Abschlussnotiz
+  verlinkt den Branch). Für lückenlose Nachvollziehbarkeit muss auch die
+  Gegenrichtung funktionieren — von einem Branch/MR/Commit in GitLab
+  zurück zum Ticket in Redmine, ohne dass jemand raten oder in einer
+  externen Liste nachschlagen muss:
+  - **Branch-Namenskonvention ist bereits ausreichend** (G2:
+    `feature/<nr>-<kurzname>`, `fix/<nr>-<kurzname>`), solange sie
+    ausnahmslos eingehalten wird — die Ticketnummer im Branch-Namen ist
+    der primäre Rückweg und funktioniert auch offline/ohne API-Zugriff.
+  - **Jeder Commit trägt `refs #<nr>`** (G2) — das aktiviert Redmines
+    Repository-Integration (sobald das Redmine-Repository-Objekt
+    eingerichtet ist, siehe G12/Abschnitt 6 Punkt „Automatische
+    Redmine-Changesets") und macht den Commit im Ticket selbst sichtbar,
+    nicht nur umgekehrt.
+  - **Jede MR-Beschreibung nennt die Ticketnummer explizit** (zusätzlich
+    zur automatischen GitLab-Redmine-Verlinkung über `refs #<nr>` in
+    Commits), damit ein MR auch ohne funktionierende Integration oder bei
+    reinem GitLab-Zugriff (kein Redmine-Login) einem Ticket zuordenbar
+    bleibt.
+  - Damit ist die Traceability-Kette **in beide Richtungen geschlossen**:
+    Redmine-Ticket → Abschlussnotiz → Branch-Link (G12) **und**
+    GitLab-Branch/MR/Commit → Ticketnummer im Namen/in `refs #<nr>`/in der
+    MR-Beschreibung → Redmine-Ticket (G13). Kein zusätzliches Tooling
+    nötig — beide Richtungen ergeben sich aus konsequent eingehaltener
+    Namens-/Verweiskonvention, nicht aus einer separaten Datenbank.
+- **G14 — Zeitschätzung und realer Aufwand (Vorgabe Jörg 2026-07-20):**
+  Damit aus abgeschlossenen Tickets gelernt werden kann (Schätzung vs.
+  Realität), gilt für jedes Ticket:
+  - **Beim Anlegen:** `estimated_hours` wird gesetzt (API-seitig für die
+    KI-Agent-Rolle beschreibbar, real getestet 2026-07-20 — POST/PUT auf
+    `issues.json` mit `estimated_hours` liefert 200/201). Bei Epics (4.1)
+    bleibt es eine Bandbreite als Text in der Beschreibung, kein
+    Punktwert.
+  - **Bei Abschluss:** Der reale Aufwand wird in der Abschlussnotiz
+    (G4/G12) als Text nachgetragen, z. B. „Realer Aufwand: ca. 2,5h
+    (geschätzt: 3h)". **Nicht** über Redmines native Zeitbuchung
+    (`time_entries`/`spent_hours`) — dieser Endpunkt liefert für die
+    KI-Agent-Rolle 403 (real getestet 2026-07-20, siehe 1.2); eine
+    Rechteerweiterung dafür ist nicht beantragt, da der Textvermerk für
+    den Lernzweck ausreicht und keine zusätzliche Admin-Konfiguration
+    braucht.
+  - **Lernzweck:** Größere, wiederkehrende Abweichungen zwischen Schätzung
+    und realem Aufwand gehören — analog zu G8 — bei Tragweite über ein
+    Einzelticket hinaus ins Redmine-Wiki (z. B. „Tickets mit
+    TR-064-Realtest dauern im Schnitt Faktor X länger als geschätzt").
 
 ### 4.4 Testkonzept: Erzeugen, Ausführen, Beurteilen
 
@@ -633,4 +692,15 @@ Abschlussnotiz eines Tickets verlinkt den zugehörigen Branch direkt. Alle
 18 bis dahin durch die alte `remove_source_branch: true`-Praxis
 gelöschten historischen Branches wurden aus den in den MR-Datensätzen
 erhaltenen Commit-SHAs wiederhergestellt und in den jeweiligen Tickets
-nachträglich verlinkt.*
+nachträglich verlinkt. v2.5 (2026-07-20): neue Regel G13 — Traceability
+in beide Richtungen; G12 deckte bisher nur Ticket → Branch ab (Vorgabe
+Jörg: „für jeden Branch die Nachvollziehbarkeit zum Ticket in Redmine und
+in Redmine zu jedem Ticket den Branch in GitLab wiederfinden können"),
+G13 schließt die Gegenrichtung über die ohnehin verbindliche
+Branch-Namenskonvention, `refs #<nr>` in Commits und die Ticketnummer in
+der MR-Beschreibung. Neue Regel G14 — Zeitschätzung beim Anlegen
+(`estimated_hours`, API-seitig für die KI-Agent-Rolle real getestet und
+nutzbar) und realer Aufwand als Textvermerk in der Abschlussnotiz (native
+Zeitbuchung `time_entries` bleibt für die Rolle mit 403 gesperrt, real
+erneut bestätigt 2026-07-20), damit aus der Differenz zwischen Schätzung
+und Realität gelernt werden kann.*
