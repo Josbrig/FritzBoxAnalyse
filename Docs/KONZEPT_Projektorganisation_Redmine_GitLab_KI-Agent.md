@@ -1,9 +1,15 @@
 # Konzept: Autonome Projektbearbeitung mit Redmine + GitLab durch einen KI-Agenten
 
-**Status:** ENTWURF v2.1 — wird am Projekt FritzBoxAnalyse erprobt; nach
+**Status:** ENTWURF v2.2 — wird am Projekt FritzBoxAnalyse erprobt; nach
 Bewährung Übernahme ins DokuWiki.
 **Datum:** 2026-07-18 (v2: Autonomie-Leitprinzip; v2.1: Vollrechte für die
-Agentenrolle umgesetzt, Rollenwechsel-Selbstreview ergänzt — gleicher Tag)
+Agentenrolle umgesetzt, Rollenwechsel-Selbstreview ergänzt) / 2026-07-19
+(v2.2: erste Retrospektive nach abgeschlossenen Meilensteinen 1+2 —
+18 Tickets, 14 Merge Requests, 104 Tests als Datengrundlage; neuer
+Abschnitt „Lessons Learned" (0a), neuer Abschnitt „Testkonzept" (4.4),
+G3 präzisiert, neue Regel G11, Abschnitt 2 auf vierstufige
+Wiki-/Doku-Arbeitsteilung erweitert — Repo/Redmine-Wiki/GitLab-Wiki/
+DokuWiki mit je eigenem Zweck, Zielgruppe und Aktualisierungsanlass)
 **Erprobungsumgebung:** Redmine-Projekt `fritzboxanalyse` (ID 2) +
 GitLab-Projekt `tools/fritzboxanalyse` (ID 123) auf gitserver.
 **Zielgruppe:** KI-Agenten ab Claude Sonnet 5 (bzw. jeweilige
@@ -39,6 +45,77 @@ aufgesetzten Projekts gilt: **kein einziger Wartepunkt auf einen Menschen**,
 außer es handelt sich um physische Arbeitsschritte oder um Entscheidungen,
 die per Definition dem Auftraggeber gehören (Ziel-/Scope-Änderungen, Geld,
 externe Systeme Dritter, Sicherheits-Grundsatzfragen).
+
+---
+
+## 0a. Lessons Learned (Retrospektive nach M1+M2, 2026-07-19)
+
+Datengrundlage: 18 Tickets (#5–#22), 14 gemergte Merge Requests, 30 Commits
+auf `main`, 104 Tests — die ersten beiden vollständig durchlaufenen
+Meilensteine unter diesem Konzept.
+
+### Hat sich bewährt (unverändert weiterführen)
+
+- **Ticket→Branch→Selbstverifikation→G10-Selbstreview→Merge→Notiz** lief in
+  allen 14 MRs identisch durch, ohne Improvisation. Die Formalisierung
+  trägt.
+- **Fake-Verbindungen für die Zwischenverifikation** (z. B.
+  `FakeVerbindung` in `test_fritzbox.py`) plus **ein realer Testlauf am
+  Ende** (Ticket #15, #16, #18) hat sich als zweistufiges Muster bewährt —
+  schnelle Iteration ohne Hardware-Abhängigkeit, aber kein blindes
+  Vertrauen in Mocks. Wird in 4.4 als Regel festgeschrieben.
+- **`[MENSCH]`-Tickets blockieren gezielt nur das Abhängige, nicht das
+  Projekt** — während #9 offen war, liefen #10–#14 ungehindert weiter
+  (Gantt zeigte das korrekt als parallelisierbar).
+- **Scope-Disziplin:** Ticket #17 (Tray) hat bewusst *nicht* die
+  GUI-Gesamtverdrahtung mit `__main__.py` übernommen, obwohl technisch
+  naheliegend — das blieb #16/#18 vorbehalten. Verhinderte, dass ein
+  Ticket zum Sammelbecken wird und die Akzeptanzkriterien verwässert.
+- **Kernfunktions-Wiederverwendung statt Duplikation:** Bei #16 wurde
+  `verbinden_mit_fallback` aus `__main__.py` nach `fritzbox.py`
+  verschoben, damit Assistent und Konsolen-Anmeldefluss dieselbe Logik
+  nutzen. Erkannt, weil vor dem Schreiben neuen Codes aktiv nach
+  bestehender, passender Logik gesucht wurde.
+- **Reale Testläufe fanden echte Bugs, die reine Unit-Tests nicht
+  gefunden hätten:** #21 (SQLite-Lock beim parallelen Thread-Start,
+  OEM-Encoding-Absturz) und #22 (fehlende Rechteprüfung beim Verbindungs­
+  aufbau) entstanden beide aus dem ersten Reallauf gegen die echte
+  FRITZ!Box 7590. Ohne diesen Schritt wären beide Fehler erst beim
+  Feldtest (M5) aufgefallen.
+
+### Muss angepasst werden (Vorfälle in dieser Session, konkret)
+
+- **G3 wurde real gebrochen:** Ein Doku-Commit landete direkt auf `main`
+  statt über Branch+MR (`git push … main`, 2026-07-19,
+  `Bericht_2026-07-19_Redmine-Workflow-Regression.md`). Ursache: „ist ja
+  nur ein Bericht" wurde fälschlich als Ausnahme behandelt. Der
+  Branch-Schutz (push: Maintainers) hat das nicht verhindert, weil
+  `nutzer-agent` Maintainer ist — die Regel ist **Konvention, keine
+  technische Schranke**, und wurde entsprechend einmal nicht befolgt.
+  → G3 unten präzisiert: gilt ausdrücklich für *jede* Datei, nicht nur
+  Code.
+- **Redmine verwirft unzulässige Statusänderungen und Beziehungs-Setups
+  still** (HTTP 204, aber keine Wirkung — kein Fehlercode). Ohne
+  `include=allowed_statuses` und ein abschließendes `GET` wäre das nie
+  aufgefallen. Betraf u. a. Ticket #15 direkt.
+- **`blocks`-Relationen wurden bei einer Fehlerdiagnose übersehen:**
+  Ticket #15 ließ sich nicht schließen; die naheliegende, aber falsche
+  Hypothese war eine „Workflow-Regression" der Rollenmatrix (dazu wurde
+  sogar ein eigener Bericht geschrieben,
+  `Docs/Bericht_2026-07-19_Redmine-Workflow-Regression.md`). Tatsächliche
+  Ursache: die selbst gesetzte Relation `#9 blocks #15` verhinderte das
+  Schließen, solange #9 offen war — Redmines eigene Closable-Logik, keine
+  Rechteänderung. → Neue Regel G11 unten: erst eigene Daten prüfen (offene
+  Blocker), bevor eine externe Ursache/Regression vermutet wird.
+- **G6 sagte nur „verifizieren", nicht *wie* und *mit welcher Tiefe*.**
+  In der Praxis entstand ein klares Muster (Unit → Fake-Verbindung →
+  Realtest), das aber nirgends stand und deshalb bei jedem Ticket neu
+  erfunden wurde. → Abschnitt 4.4 „Testkonzept" ergänzt.
+- **Kein Umgang mit im Reallauf gefundenen Bugs beschrieben.** #21/#22
+  entstanden spontan aus Ticket #15 heraus; das lief gut (eigenes Ticket,
+  eigener Branch, eigener MR), aber das Muster „Realtest deckt Bug auf →
+  sofort eigenes Fehler-Ticket, nicht im laufenden Ticket mit erledigen"
+  stand nirgends explizit. → in 4.4 festgehalten.
 
 ---
 
@@ -97,20 +174,57 @@ Nachvollziehbarkeit: jede Änderung läuft über einen MR.
 
 ---
 
-## 2. Arbeitsteilung: Was liegt wo
+## 2. Arbeitsteilung: Was liegt wo — vier Ebenen, vier Zwecke
 
-| Artefakt | System |
-|---|---|
-| Aufgaben, Planung, Status, Entscheidungen | Redmine-Tickets |
-| Entscheidungs-/Meilenstein-Zusammenfassungen | Redmine-Wiki |
-| Code, Branches, MRs, Releases | GitLab |
-| Technische Doku, Konzepte, Berichte | Repo `Docs/` (lokale Doku geht vor — Jörgs Regel 2026-07-18) |
-| Agenten-Handbuch | GitLab-Wiki |
-| Meilenstein-Festschreibung systemübergreifend | DokuWiki wiki.example.invalid — **nur bei Abschluss großer Meilensteine** |
+Vier Ablageorte, bewusst nach **Zweck und Zielgruppe** getrennt, nicht nach
+Bequemlichkeit. Jeder Ort hat eine andere Lebensdauer und einen anderen
+Leser im Blick — Verwechslung führt zu Redundanz oder zu totem Wissen an
+der falschen Stelle.
 
-Rangfolge bei Widersprüchen zu Projektinhalten: Repo-`Docs/` > Redmine >
-DokuWiki. (Für Infrastruktur-/Verhaltensregeln bleibt das DokuWiki
-autoritativ.)
+| Ebene | Zweck | Zielgruppe | Aktualisierungsanlass |
+|---|---|---|---|
+| **Repo `Docs/`** | Verbindliche fachliche/technische Spezifikation und Session-Berichte | Entwickler (Mensch + Agent), versioniert mit dem Code | Bei jeder inhaltlichen Änderung der Spezifikation; Berichte bei besonderen Vorfällen (siehe Regressionsbericht 2026-07-19) |
+| **Redmine-Wiki** | Planungs-/Entscheidungs-Log dieses Projekts: was wurde wann entschieden und warum | Jörg (Kontrolle/Nachvollzug) + künftige Agent-Sessions | Nach jedem abgeschlossenen Meilenstein (G8); bei jeder Entscheidung mit Tragweite über ein Einzelticket hinaus |
+| **GitLab-Wiki** | Technisches Agenten-Handbuch: wie arbeitet man *in diesem Repo* (Branch-Namen, Testbefehle, Eigenheiten) | Jeder Agent, der dieses Repo per `git clone` frisch aufmacht — auch ohne Redmine-Zugriff | Wenn sich etwas an der technischen Arbeitsweise selbst ändert (neue Testbefehle, neue Eigenheiten wie `--ssl-no-revoke`) — **bisher in diesem Projekt noch nicht angelegt, siehe Lücke unten** |
+| **DokuWiki wiki.example.invalid** | Projektübergreifendes, quasi-öffentliches Gedächtnis über Sessions/Rechner/Zeit hinweg | Jörg + jeder künftige Agent auf jedem System, nicht nur diesem Repo | **Nur an zwei Zeitpunkten** (siehe unten) — nie laufend |
+
+### DokuWiki: nur an zwei Zeitpunkten (Vorgabe Jörg 2026-07-19)
+
+1. **Vor Projektbeginn** — zum Vordenken, bevor das Projekt ins Leben
+   gerufen wird (Konzeptideen, Architekturentscheidungen, die über dieses
+   eine Repo hinaus relevant sind, z. B. „soll das ein eigener Redmine-
+   Pilot werden?"). Für `fritzboxanalyse` bereits geschehen
+   (`admin:gitserver:redmine:konzept` als Vorlage, hier als Pilot 2
+   erprobt).
+2. **Nach nennenswertem Baustand** — um das Projekt „quasi-öffentlich" in
+   seiner Existenz zu beschreiben (kurzer Eintrag in
+   `claude:memory:projekte`, optional eigene Detailseite
+   `claude:projekte:fritzboxanalyse:start`), **nicht** um laufenden
+   Fortschritt zu spiegeln. Vorgabe seit v2 unverändert: „nur bei Abschluss
+   großer Meilensteine" — nach dieser Retrospektive konkretisiert auf
+   „Projektstart (Vordenken)" und „danach je abgeschlossenem Meilenstein,
+   nicht öfter".
+   **Nicht** für: einzelne Tickets, Zwischenstände, technische
+   Details, die nur für Agenten in diesem Repo relevant sind (die gehören
+   ins GitLab-Wiki).
+
+### Rangfolge bei Widersprüchen
+
+Repo-`Docs/` > Redmine-Wiki > GitLab-Wiki > DokuWiki, **für
+Projektinhalte**. Für Infrastruktur-/Verhaltensregeln (Git-Workflow,
+Credentials, Systeminfos, projektübergreifende Vorgaben) bleibt das
+DokuWiki autoritativ — diese Rangfolge gilt nur für den Inhalt *dieses*
+Projekts.
+
+### Lücke, die diese Retrospektive aufdeckt
+
+Das GitLab-Wiki für `tools/fritzboxanalyse` wurde bisher **nicht
+angelegt**, obwohl Abschnitt 1.3 es als vorgesehenen Ort für das
+„Agenten-Handbuch" nennt — technisches Wissen (`--ssl-no-revoke` nötig,
+Envvar-Neueinlesung, Testbefehle) liegt bislang nur in Abschnitt 7 dieses
+Dokuments. Für ein Repo, das *nur* über `git clone` ohne Redmine-Zugriff
+geöffnet wird, fehlt dieses Wissen dort komplett. → als Punkt 9 unten
+aufgenommen.
 
 ---
 
@@ -189,9 +303,15 @@ neue Info) — solche Tickets haben in der nächsten Session Vorrang.
   Notiz ins Ticket, Status „In Bearbeitung".
 - **G2 — Branch pro Ticket:** `feature/<nr>-<kurzname>` bzw.
   `fix/<nr>-<kurzname>`. Atomare Commits, Message mit `refs #<nr>`.
-- **G3 — Kein direkter `main`-Push.** Jede Änderung läuft über einen MR —
-  wegen Nachvollziehbarkeit und Audit, nicht als Freigabe-Gate. (Einzige
-  historische Ausnahme: der Bootstrap-Commit, explizit von Jörg angewiesen.)
+- **G3 — Kein direkter `main`-Push, ausnahmslos.** Jede Änderung läuft über
+  einen MR — wegen Nachvollziehbarkeit und Audit, nicht als Freigabe-Gate.
+  Gilt **für jede Datei ohne Ausnahme**, auch für Berichte, Konzepte,
+  einzelne Zeilen — „ist ja nur Doku" ist **keine** Ausnahme (Verstoß
+  real passiert am 2026-07-19, siehe 0a). Der Branch-Schutz verhindert das
+  technisch nicht (Maintainer dürfen pushen) — es ist reine
+  Selbstdisziplin, deshalb vor jedem `git push` aktiv `git branch
+  --show-current` prüfen. (Einzige historische Ausnahme: der
+  Bootstrap-Commit, explizit von Jörg angewiesen.)
 - **G4 — Selbst-Merge nur nach bestandener Selbstverifikation:** Der Agent
   merged seinen MR selbst, **nachdem** (a) alle Akzeptanzkriterien des
   Tickets gegen das reale System geprüft wurden, (b) die Testnachweise in
@@ -233,8 +353,64 @@ neue Info) — solche Tickets haben in der nächsten Session Vorrang.
   (Messlogik, Sicherheit, Datenbank-Schema) darf der Agent zusätzlich eine
   getrennte Agenteninstanz/zweite Rollenidentität für das Review
   heranziehen, sobald eine solche eingerichtet ist.
+- **G11 — Eigene Daten vor externer Ursache (Vorgabe aus Vorfall
+  2026-07-19):** Verhält sich Redmine/GitLab unerwartet (Statuswechsel
+  wirkungslos, Aktion blockiert, Recht scheint zu fehlen), wird **zuerst**
+  geprüft, ob die Ursache in den eigenen, kürzlich gesetzten Daten liegt
+  (offene `blocks`-Relationen, eigene Statuswechsel, eigene
+  Rechteanfragen) — erst wenn das ausgeschlossen ist, wird eine externe
+  Ursache (Systemänderung, Regression, fremder Eingriff) vermutet und ggf.
+  gemeldet. Konkret bei blockierten Statuswechseln: `GET
+  /issues/:id/relations.json` auf offene `blocks`-Relationen prüfen, bevor
+  ein Bericht über eine vermutete Regression geschrieben wird.
 
-### 4.4 Aufsicht und Eingriff (ersetzt die Freigabe-Gates)
+### 4.4 Testkonzept: Erzeugen, Ausführen, Beurteilen
+
+Testarbeit ist Teil jedes Tickets, nicht ein separater Schritt danach.
+Drei Stufen, aufsteigend in Kosten und Aussagekraft — welche Stufen ein
+Ticket braucht, hängt vom Akzeptanzkriterium ab, nicht von Bequemlichkeit:
+
+1. **Unit-Tests (immer, jedes Ticket mit Code-Änderung).** Reine Logik
+   ohne externe Abhängigkeit (z. B. `ereignisse.py`, `tray.py`s
+   `TrayZustand`, `einrichtung.py`s `AssistentZustand`). Bewährtes Muster
+   aus M1/M2: Fachlogik konsequent von GUI/IO trennen (State-Klassen mit
+   injizierbarer Zeit-/Verbinder-Funktion), damit sie ohne Mocks für
+   Frameworks testbar bleibt. Deckungsanspruch: jede Verzweigung und jeder
+   Fehlerpfad (nicht nur der Erfolgsfall) — die 22 Fehlerpfad-Tests aus
+   #12/#20/#22 (Auth-/Rechte-/Netzfehler getrennt) sind das Referenzmuster.
+2. **Fake-Verbindungstests (bei Systemkontakt, z. B. TR-064, Registry,
+   Konsolenprogramme).** Ein injizierbares Protocol (`TR064Verbindung`,
+   `RegistryZugriff`) bildet plausible reale Antworten *und* reale
+   Fehlerfälle nach (siehe `FakeVerbindung` in `test_fritzbox.py`,
+   `FakeRegistry` in `test_autostart.py`). Ziel: schnelle Iteration ohne
+   Hardware-Abhängigkeit, inklusive Randfällen, die man real kaum
+   provozieren kann (korrupte Antworten, Zeichensatz-Fehler).
+3. **Realtest gegen das echte System (Pflicht vor „Erledigt" bei jedem
+   Ticket mit Systemkontakt, G6).** Mindestens einmal pro Ticket läuft der
+   Code tatsächlich gegen die reale FritzBox/Windows-Registry/echte
+   Konsolenprogramme; das Ergebnis (Befehl + tatsächliche Ausgabe, keine
+   Paraphrase) gehört in die MR-Beschreibung. Reine Unit-/Fake-Tests
+   genügen **nicht** als Endnachweis für Systemkontakt-Code — das war in
+   M1/M2 durchgehend so (Tickets #12, #15, #16, #18, #21, #22) und bleibt
+   Pflicht.
+
+**Umgang mit Bugs, die ein Realtest aufdeckt (Regel, aus #21/#22
+abgeleitet):** Ein Realtest deckt einen Fehler auf, der nicht Teil des
+ursprünglichen Akzeptanzkriteriums war → **eigenes neues Ticket** (Tracker
+„Fehler"), **eigener Branch**, **eigener MR** — nicht im laufenden Ticket
+mitgeflickt. Das laufende Ticket bleibt in Bearbeitung/blockiert, bis der
+Fehler-Fix gemerged ist; danach wird der Realtest wiederholt, nicht nur
+angenommen, dass der Fix wirkt. Beleg: #15 (Endverifikation) deckte über
+den ersten Reallauf #21 und #22 auf, beide separat abgearbeitet, danach
+erst #15 final erfolgreich wiederholt.
+
+**Was nicht zählt:** ein Testlauf, dessen Ausgabe nicht tatsächlich
+eingesehen wurde (Exit-Code allein genügt nicht — Windows-`ping` liefert
+z. B. Exit 0 auch bei „Zielhost nicht erreichbar", siehe #14); eine
+Behauptung „sollte funktionieren" ohne ausgeführten Befehl (Verstoß gegen
+G6 und das oberste Gebot „Prüfung").
+
+### 4.5 Aufsicht und Eingriff (ersetzt die Freigabe-Gates)
 
 - **Volle Sicht:** Jörg sieht jederzeit unter `https://gitserver.example.invalid:3443`
   Dashboard/Aktivität/Journale; jeder Merge ist im GitLab-Audit `nutzer-agent`
@@ -281,8 +457,10 @@ weiterhin ausgeschlossen (Journal-Historie = Kontrollgrundlage).
 | # | Lücke | Wirkung | Lösungsoption |
 |---|---|---|---|
 | 2 | Projekt-/Mitglieder-Anlage 403 | Neues Projekt braucht menschliches Setup (Schritte 1–3) | akzeptieren (Struktur-Schritt) oder separater Admin-Agent auf gitserver übernimmt Projektanlage auf Zuruf |
-| 3 | Keine CI-Runner | keine automatische Testpflicht als technisches Netz — Selbstverifikation ist reine Agentendisziplin (G6) | mittelfristig GitLab-Runner (z. B. auf einem Dev-Rechner) — separates Infrastruktur-Thema, nicht Teil dieses Konzepts |
+| 3 | Keine CI-Runner | keine automatische Testpflicht als technisches Netz — Selbstverifikation ist reine Agentendisziplin (G6/4.4); in M1+M2 trotzdem lückenlos eingehalten | mittelfristig GitLab-Runner (z. B. auf einem Dev-Rechner) — separates Infrastruktur-Thema, nicht Teil dieses Konzepts |
 | 4 | E-Mail-Benachrichtigungen ohne Wirkung (Postfix ohne Relayhost, bekanntes offenes Thema) | Jörg sieht Ticketänderungen nur aktiv im Dashboard, nicht passiv per Mail | Relay-Entscheidung (bestehender offener Punkt aus dem Backup-Projekt) |
+| 5 *(neu v2.2)* | `main`-Push-Verbot (G3) ist reine Konvention, technisch nicht erzwungen — real einmal verletzt (0a) | Fehlerhafte Commits können ungeprüft auf `main` landen, wenn die Selbstdisziplin einmal aussetzt | Diskussionswürdig: nutzerbezogene Branch-Schutzregel (push: niemand, merge: nur `nutzer-agent` über MR-API), analog der in v1 verworfenen, dann für v2 bewusst wieder verworfenen Idee — Abwägung Autonomie vs. technische Absicherung, Entscheidung bei Jörg |
+| 6 *(neu v2.2)* | Redmine verwirft unzulässige Statusänderungen/Relationen still (0a) — kein API-Fehlercode, nur GET zeigt die Wahrheit | Fehlerhafte Annahmen über den Ticketzustand möglich, wenn `GET` nach jeder Schreiboperation vergessen wird | Bleibt Agentendisziplin (bereits in Abschnitt 7 als Regel verankert); technische Lösung läge bei Redmine selbst (kein Einfluss von hier) |
 
 **Bewusst NICHT als Lücke gewertet:** der Maintainer-Status des Agenten
 inkl. Merge-Recht — der ist für dieses Konzept Voraussetzung und bleibt.
@@ -305,16 +483,52 @@ GitLab:   https://gitserver.example.invalid        Header: PRIVATE-TOKEN
   Windows-Speicher; verifiziert 2026-07-18).
 - Nie `curl -sf` für Statusprüfungen (verschluckt 401/403) — immer
   `-w "%{http_code}"` plus inhaltliche Prüfung der Antwort.
-- Jede Schreiboperation per anschließendem GET verifizieren.
+- Jede Schreiboperation per anschließendem GET verifizieren — Redmine
+  verwirft unzulässige Änderungen still mit HTTP 204 (kein Fehlercode,
+  siehe 0a); nur `GET`/`allowed_statuses` zeigt die Wahrheit.
+- Vor jedem `git push`: `git branch --show-current` prüfen. Ziel darf nie
+  `main` sein (G3, ausnahmslos — auch nicht für „nur Doku", siehe 0a).
+- Bei blockiertem Statuswechsel/unerwartetem Verhalten: erst eigene,
+  kürzlich gesetzte Daten prüfen (v. a. `blocks`-Relationen, `GET
+  /issues/:id/relations.json`), bevor eine externe Ursache/Regression
+  vermutet und gemeldet wird (G11).
 - Token-Werte niemals ausgeben, loggen oder in Dateien übernehmen — auch
   nicht gekürzt. Alte Quellen (`~/.claude/gitserver_token`,
   wiki.example.invalid-Bot-Token) sind obsolet und werden nicht verwendet.
 
 ---
 
+## 8. Offene Punkte für die nächste Retrospektive
+
+- **Lücke 5/6 aus Abschnitt 6** (Branch-Schutz vs. G3-Konvention,
+  stille Redmine-Ablehnungen) — beobachten, ob G3/G11 als reine
+  Selbstdisziplin ausreichen oder ob technische Absicherung nötig wird.
+- **Testkonzept (4.4)** wurde aus der Erfahrung von M1+M2 abgeleitet
+  (Systemkontakt-lastig: TR-064, Registry, Konsolenprogramme). Prüfen, ob
+  es für M3 (Korrelation/Bericht — HTML/SVG-Erzeugung, kein Systemkontakt)
+  unverändert passt oder eine vierte Stufe braucht (z. B. visuelle/
+  strukturelle Prüfung generierter Artefakte).
+- **G10-Selbstreview** lief bisher immer solo (keine zweite
+  Agenteninstanz verfügbar). Sobald eine zweite Identität eingerichtet
+  ist, prüfen, ob echte Rollenwechsel-Reviews den Unterschied machen, den
+  sich das Konzept davon verspricht.
+- **GitLab-Wiki für `tools/fritzboxanalyse` anlegen** (Lücke aus
+  Abschnitt 2): Agenten-Handbuch mit dem technischen Kern aus Abschnitt 7
+  (Token-Bezug, `--ssl-no-revoke`, Testbefehle) — relevant, sobald ein
+  Agent dieses Repo ohne vorherigen Redmine-Kontext öffnet. Bisher nicht
+  dringend, da alle Sessions bislang über Redmine gestartet sind.
+
+---
+
 *v1 erstellt 2026-07-18 (mit menschlichem Merge-Gate analog Pilot
 `luft-analyse`); v2 am selben Tag nach Jörgs Leitprinzip-Vorgabe
 umgearbeitet: Prozess-Gates eliminiert, Selbst-Merge nach Selbstverifikation,
-Mensch-Tickets für physische Schritte, Aufsicht statt Freigabe. Grundlage:
-am 2026-07-18 durchgeführte Rechte- und Funktionstests an Redmine 6.x und
-GitLab 18.8.4-EE auf gitserver.*
+Mensch-Tickets für physische Schritte, Aufsicht statt Freigabe. v2.1:
+Vollrechte für die Agentenrolle umgesetzt, G10 (Rollenwechsel-Selbstreview)
+ergänzt. v2.2 (2026-07-19): erste Retrospektive nach abgeschlossenen
+Meilensteinen 1+2 (18 Tickets, 14 Merge Requests, 30 Commits, 104 Tests) —
+Abschnitt „Lessons Learned" (0a) und „Testkonzept" (4.4) neu, G3 präzisiert
+(ausnahmslos, auch für Doku), neue Regel G11 (eigene Daten vor externer
+Ursache) nach einem real fehlgedeuteten Vorfall. Grundlage: am 2026-07-18
+durchgeführte Rechte- und Funktionstests an Redmine 6.x und GitLab
+18.8.4-EE auf gitserver, ergänzt um die Praxiserfahrung aus M1+M2.*
