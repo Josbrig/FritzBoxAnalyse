@@ -1,0 +1,187 @@
+"""Korrelation und Verdikt (Docs/KONZEPT.md §5.5).
+
+Reine Logik ohne IO: nimmt Delta-Ereignisse und Leitungs-Ereignisse
+entgegen (Typen aus :mod:`fritzboxanalyse.speicher`), liefert je
+Delta-Ereignis ein :class:`EinzelVerdikt` und aggregiert alle zu einem
+:class:`GesamtVerdikt`.
+
+**Implementierungsentscheidung** (im Konzept nicht explizit
+spezifiziert): Treffen im ±120-s-Fenster mehrere Befundarten gleichzeitig
+zu, entscheidet die Reihenfolge der Tabelle in §5.5 — Resync/Reconnect vor
+Fehler-Burst vor Ping-Verlust-WAN vor Ping-Verlust-LAN.
+"""
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from enum import StrEnum
+from typing import Final
+
+from fritzboxanalyse.speicher import Ereignis, EreignisTyp
+
+__all__ = [
+    "HANDLUNGSEMPFEHLUNG_SCHWELLE",
+    "KORRELATIONSFENSTER_S",
+    "Ampel",
+    "EinzelVerdikt",
+    "GesamtVerdikt",
+    "korrelieren",
+]
+
+KORRELATIONSFENSTER_S: Final[float] = 120.0
+"""Zeitfenster um ein Delta-Ereignis, in dem Leitungs-Ereignisse zaehlen."""
+
+HANDLUNGSEMPFEHLUNG_SCHWELLE: Final[int] = 3
+"""Ab so vielen gleichlautenden Einzel-Verdikten gibt es eine konkrete
+Handlungsempfehlung (KONZEPT.md §5.5)."""
+
+_DELTA_TYPEN: Final[frozenset[EreignisTyp]] = frozenset(
+    {EreignisTyp.DELTA_MANUELL, EreignisTyp.DELTA_VERDACHT}
+)
+
+
+class Ampel(StrEnum):
+    """Verdikt-Farbe nach KONZEPT.md §5.5."""
+
+    ROT = "rot"
+    GELB = "gelb"
+    GRUEN = "gruen"
+
+
+@dataclass(frozen=True, slots=True)
+class EinzelVerdikt:
+    """Verdikt für ein einzelnes Delta-Ereignis."""
+
+    delta_ts: str
+    ampel: Ampel
+    bezeichnung: str
+    klartext: str
+
+
+@dataclass(frozen=True, slots=True)
+class GesamtVerdikt:
+    """Aggregation aller Einzel-Verdikte eines Auswertungszeitraums."""
+
+    einzelverdikte: tuple[EinzelVerdikt, ...]
+    mehrheitsbild: Ampel | None
+    handlungsempfehlung: str | None
+
+
+# Tabellenreihenfolge aus KONZEPT.md §5.5 = Prioritaet bei Mehrfachtreffern.
+_REGEL_NACH_SCHLUESSEL: Final[dict[str, tuple[Ampel, str, str]]] = {
+    "leitung_provider": (
+        Ampel.ROT,
+        "Leitung/Provider",
+        "Deine Internetverbindung ist genau in diesem Moment abgerissen."
+        " Das ist ein Fall für deinen Internetanbieter.",
+    ),
+    "leitung_grenzwertig": (
+        Ampel.GELB,
+        "Leitung grenzwertig",
+        "Die Leitung hatte Übertragungsfehler, brach aber nicht ganz ab.",
+    ),
+    "provider_netz": (
+        Ampel.GELB,
+        "Provider-Netz",
+        "Deine FritzBox war erreichbar, das Internet dahinter kurz nicht.",
+    ),
+    "heimnetz": (
+        Ampel.GELB,
+        "Heimnetz",
+        "Dein PC hat kurz die FritzBox nicht erreicht – WLAN/Kabel im"
+        " Haus prüfen.",
+    ),
+    "leitung_stabil": (
+        Ampel.GRUEN,
+        "Leitung war stabil",
+        "Die Verbindung war zu diesem Zeitpunkt in Ordnung. Die Ursache"
+        " liegt weiter hinten (Spiel/NAT) – zeig diesen Bericht deinen"
+        " Mitspielern.",
+    ),
+}
+
+
+def _als_datetime(ts: str) -> datetime:
+    wert = datetime.fromisoformat(ts)
+    return wert if wert.tzinfo is not None else wert.replace(tzinfo=UTC)
+
+
+def _im_fenster(delta_ts: datetime, ereignis_ts: str) -> bool:
+    delta = abs((delta_ts - _als_datetime(ereignis_ts)).total_seconds())
+    return delta <= KORRELATIONSFENSTER_S
+
+
+def _einzelverdikt(delta_ts: str, fenster: list[Ereignis]) -> EinzelVerdikt:
+    typen = {e.typ for e in fenster}
+    if typen & {EreignisTyp.RESYNC, EreignisTyp.RECONNECT}:
+        schluessel = "leitung_provider"
+    elif EreignisTyp.FEHLERBURST in typen:
+        schluessel = "leitung_grenzwertig"
+    elif EreignisTyp.PING_VERLUST_WAN in typen:
+        schluessel = "provider_netz"
+    elif EreignisTyp.PING_VERLUST_LAN in typen:
+        schluessel = "heimnetz"
+    else:
+        schluessel = "leitung_stabil"
+    ampel, bezeichnung, klartext = _REGEL_NACH_SCHLUESSEL[schluessel]
+    return EinzelVerdikt(
+        delta_ts=delta_ts, ampel=ampel, bezeichnung=bezeichnung, klartext=klartext
+    )
+
+
+def korrelieren(ereignisse: list[Ereignis]) -> GesamtVerdikt:
+    """Bildet Einzel- und Gesamt-Verdikt aus einer gemeinsamen Ereignisliste.
+
+    ``ereignisse`` enthält sowohl Delta- als auch Leitungs-Ereignisse
+    (typischerweise das Ergebnis von
+    ``Speicher.ereignisse_lesen`` für einen Auswertungszeitraum).
+    """
+    delta_ereignisse = [e for e in ereignisse if e.typ in _DELTA_TYPEN]
+    leitungs_ereignisse = [e for e in ereignisse if e.typ not in _DELTA_TYPEN]
+
+    einzelverdikte: list[EinzelVerdikt] = []
+    for delta in sorted(delta_ereignisse, key=lambda e: e.ts):
+        delta_zeit = _als_datetime(delta.ts)
+        fenster = [
+            e for e in leitungs_ereignisse if _im_fenster(delta_zeit, e.ts)
+        ]
+        einzelverdikte.append(_einzelverdikt(delta.ts, fenster))
+
+    mehrheitsbild = _mehrheitsbild(einzelverdikte)
+    handlungsempfehlung = _handlungsempfehlung(einzelverdikte)
+    return GesamtVerdikt(
+        einzelverdikte=tuple(einzelverdikte),
+        mehrheitsbild=mehrheitsbild,
+        handlungsempfehlung=handlungsempfehlung,
+    )
+
+
+def _mehrheitsbild(einzelverdikte: list[EinzelVerdikt]) -> Ampel | None:
+    if not einzelverdikte:
+        return None
+    zaehler: dict[Ampel, int] = {}
+    for v in einzelverdikte:
+        zaehler[v.ampel] = zaehler.get(v.ampel, 0) + 1
+    return max(zaehler, key=lambda a: zaehler[a])
+
+
+def _handlungsempfehlung(einzelverdikte: list[EinzelVerdikt]) -> str | None:
+    zaehler: dict[str, int] = {}
+    for v in einzelverdikte:
+        zaehler[v.bezeichnung] = zaehler.get(v.bezeichnung, 0) + 1
+    haeufigste = max(zaehler.items(), key=lambda kv: kv[1], default=None)
+    if haeufigste is None or haeufigste[1] < HANDLUNGSEMPFEHLUNG_SCHWELLE:
+        return None
+    bezeichnung, anzahl = haeufigste
+    if bezeichnung in ("Leitung/Provider", "Leitung grenzwertig"):
+        return (
+            f"{anzahl}× deutete die Messung auf ein Leitungsproblem hin."
+            " Empfehlung: Störungsmeldung beim Internetanbieter mit den"
+            " gesammelten Ereigniszeiten einreichen."
+        )
+    if bezeichnung == "Leitung war stabil":
+        return (
+            f"{anzahl}× war die Leitung zum Zeitpunkt des Fehlers stabil."
+            " Empfehlung: NAT-Typ, UPnP/Portfreigaben prüfen, ggf."
+            " Dual-Stack beim Anbieter beantragen."
+        )
+    return None
