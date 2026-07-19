@@ -29,7 +29,10 @@ Verdrahtung zu einem einzigen GUI-Einstieg folgt in Meilenstein 2) starten:
 
 Beim ersten Start fragt das Programm nach FritzBox-Benutzer und -Passwort,
 prüft sie live gegen die Box und merkt sie sich erst bei Erfolg — danach
-loggt es sich ohne Rückfrage ein. Zugangsdaten ändern:
+loggt es sich ohne Rückfrage ein. Welche Rechte der FritzBox-Benutzer
+dafür braucht (und wie man einen eigenen Minimalbenutzer nur fürs Tool
+anlegt): [Docs/ANLEITUNG_FritzBox_Benutzer_Einrichten.md](Docs/ANLEITUNG_FritzBox_Benutzer_Einrichten.md).
+Zugangsdaten ändern:
 
 ```powershell
 .venv\Scripts\python -m fritzboxanalyse --zugangsdaten-aendern
