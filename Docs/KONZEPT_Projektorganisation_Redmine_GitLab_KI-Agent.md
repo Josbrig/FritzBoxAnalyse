@@ -1,6 +1,6 @@
 # Konzept: Autonome Projektbearbeitung mit Redmine + GitLab durch einen KI-Agenten
 
-**Status:** ENTWURF v2.3 — wird am Projekt FritzBoxAnalyse erprobt; nach
+**Status:** ENTWURF v2.4 — wird am Projekt FritzBoxAnalyse erprobt; nach
 Bewährung Übernahme ins DokuWiki.
 **Datum:** 2026-07-18 (v2: Autonomie-Leitprinzip; v2.1: Vollrechte für die
 Agentenrolle umgesetzt, Rollenwechsel-Selbstreview ergänzt) / 2026-07-19
@@ -13,7 +13,12 @@ DokuWiki mit je eigenem Zweck, Zielgruppe und Aktualisierungsanlass;
 v2.3, selber Tag: Epic-Muster für Vorausplanung über mehrere Meilensteine
 ergänzt (4.1) — grobe Sammeltickets, die per `parent_issue_id` bei Bedarf
 in Kind-Tickets zerlegt werden, sobald der Umfang bekannt ist; real am
-Beispiel des Projektabschluss-Epics #40 erprobt)
+Beispiel des Projektabschluss-Epics #40 erprobt; v2.4, selber Tag: neue
+Regel G12 — lückenlose, dauerhafte Code-Traceability (FDA-/Luftfahrt-/
+MIL-Norm-Vorbild, Vorgabe Jörg): Feature-Branches werden nach dem Merge
+nicht mehr gelöscht, jede Abschlussnotiz verlinkt den Branch direkt; alle
+18 bis dahin gelöschten historischen Branches aus den MR-Commit-SHAs
+wiederhergestellt und nachträglich verlinkt)
 **Erprobungsumgebung:** Redmine-Projekt `fritzboxanalyse` (ID 2) +
 GitLab-Projekt `tools/fritzboxanalyse` (ID 123) auf gitserver.
 **Zielgruppe:** KI-Agenten ab Claude Sonnet 5 (bzw. jeweilige
@@ -176,6 +181,14 @@ vom Merge ausgeschlossen war). Direkte `main`-Pushes bleiben trotzdem per
 Regel verboten (G3) — nicht als menschliches Gate, sondern wegen
 Nachvollziehbarkeit: jede Änderung läuft über einen MR.
 
+**Feature-Branches bleiben nach dem Merge dauerhaft erhalten (G12,
+2026-07-19):** Kein automatisches Löschen des Source-Branch beim Mergen
+(`remove_source_branch: false`), damit jedes „Erledigt"-Ticket auf einen
+real existierenden, auscheckbaren Branch verweist — nicht nur auf einen
+MR-Datensatz. Grund: FDA-/Luftfahrt-/MIL-Norm-artige Nachvollziehbarkeit
+(Vorgabe Jörg), die auch Monate später noch funktionieren muss, nicht nur
+solange der MR-Datensatz zufällig unverändert bleibt.
+
 ---
 
 ## 2. Arbeitsteilung: Was liegt wo — vier Ebenen, vier Zwecke
@@ -335,7 +348,11 @@ neue Info) — solche Tickets haben in der nächsten Session Vorrang.
 - **G1 — Ticket zuerst:** Keine Implementierung ohne Ticket. Plan als erste
   Notiz ins Ticket, Status „In Bearbeitung".
 - **G2 — Branch pro Ticket:** `feature/<nr>-<kurzname>` bzw.
-  `fix/<nr>-<kurzname>`. Atomare Commits, Message mit `refs #<nr>`.
+  `fix/<nr>-<kurzname>` (Doku-Änderungen: `doku/<kurzname>`). Atomare
+  Commits, Message mit `refs #<nr>`. **Der Branch wird nach dem Merge
+  nicht gelöscht** (siehe G12) — beim Anlegen des MR deshalb
+  `remove_source_branch: false` setzen, nicht den GitLab-Default
+  übernehmen.
 - **G3 — Kein direkter `main`-Push, ausnahmslos.** Jede Änderung läuft über
   einen MR — wegen Nachvollziehbarkeit und Audit, nicht als Freigabe-Gate.
   Gilt **für jede Datei ohne Ausnahme**, auch für Berichte, Konzepte,
@@ -396,6 +413,41 @@ neue Info) — solche Tickets haben in der nächsten Session Vorrang.
   gemeldet. Konkret bei blockierten Statuswechseln: `GET
   /issues/:id/relations.json` auf offene `blocks`-Relationen prüfen, bevor
   ein Bericht über eine vermutete Regression geschrieben wird.
+- **G12 — Lückenlose Code-Traceability, dauerhaft (Vorgabe Jörg
+  2026-07-19, Vorbild FDA/Luftfahrt/MIL-Norm-Entwicklungsprozesse):** Jedes
+  „Erledigt"-Ticket muss dauerhaft und ohne manuellen Zwischenschritt auf
+  den Code zurückverfolgbar sein, der es umgesetzt hat — nicht nur zum
+  Merge-Zeitpunkt, sondern **auch Monate später noch**. Konkret:
+  - **Feature-Branches werden nach dem Merge nie gelöscht.** Beim Anlegen
+    jedes MR `remove_source_branch: false` setzen (siehe G2). Das
+    GitLab-Standardverhalten (`remove_source_branch: true`) ist hierfür
+    **falsch** und wurde bis 2026-07-19 fälschlich verwendet — die
+    dadurch gelöschten 18 historischen Branches wurden nachträglich aus
+    den in den MR-Datensätzen erhaltenen Commit-SHAs wiederhergestellt
+    (`POST /repository/branches?branch=<name>&ref=<sha>`); seitdem
+    gelöschte Branches sind so **nicht mehr grundsätzlich verloren**,
+    solange der zugehörige MR-Datensatz existiert — aber verlassen sollte
+    sich niemand darauf, deshalb die Regel „nie löschen" statt „bei Bedarf
+    reparieren".
+  - **Jede Abschlussnotiz eines Tickets enthält einen direkten,
+    klickbaren Link auf den Feature-Branch** (`https://gitserver.example.invalid/tools/
+    fritzboxanalyse/-/tree/<branchname>`), nicht nur eine MR-Nummer als
+    Text. Die MR-Nummer/-URL bleibt zusätzlich sinnvoll (zeigt Diff,
+    Review-Notizen, Selbstreview-Text), ersetzt aber nicht den
+    Branch-Link, da ein MR-Datensatz für sich genommen kein git-Objekt
+    ist, das man auschecken kann.
+  - **Automatische Redmine-Changesets** (Commits direkt im Ticket
+    sichtbar, nicht nur über die manuelle Notiz) sind das technisch
+    sauberste Ziel, brauchen aber eine einmalige Admin-Konfiguration
+    außerhalb der Rechte des Agenten (Redmine-Repository-Objekt, siehe
+    `SETUP_Redmine_GitLab_Konfiguration.md` Abschnitt 3) — bis dahin ist
+    der manuelle Branch-Link in der Ticketnotiz die verbindliche
+    Mindestanforderung, kein Ersatz für das Automatisierungsziel.
+  - **Der komplette Workflow (Branch anlegen, bearbeiten, MR erstellen,
+    selbst mergen) bleibt vollautomatisch und eigenständig** (Leitprinzip
+    Abschnitt 0) — G12 ändert nichts an der Autonomie, sondern nur daran,
+    dass der entstandene Zustand dauerhaft nachvollziehbar bleibt, statt
+    nach dem Merge zu verschwinden.
 
 ### 4.4 Testkonzept: Erzeugen, Ausführen, Beurteilen
 
@@ -572,4 +624,13 @@ Details bekannt sind; real erprobt am Projektabschluss-Epic #40 (Kinder
 #25–#28) und der Epic-Markierung von Ticket #37. Grundlage: am 2026-07-18
 durchgeführte Rechte- und Funktionstests an Redmine 6.x und GitLab
 18.8.4-EE auf gitserver, ergänzt um die Praxiserfahrung aus M1+M2 sowie
-die vollständige Restplanung bis Projektabschluss vom 2026-07-19.*
+die vollständige Restplanung bis Projektabschluss vom 2026-07-19. v2.4
+(2026-07-19, selber Tag): neue Regel G12 — lückenlose, dauerhafte
+Code-Traceability nach dem Vorbild regulierter Software-Entwicklung
+(FDA/Luftfahrt/MIL-Norm, Vorgabe Jörg): Feature-Branches werden nach dem
+Merge nicht mehr gelöscht (`remove_source_branch: false`), jede
+Abschlussnotiz eines Tickets verlinkt den zugehörigen Branch direkt. Alle
+18 bis dahin durch die alte `remove_source_branch: true`-Praxis
+gelöschten historischen Branches wurden aus den in den MR-Datensätzen
+erhaltenen Commit-SHAs wiederhergestellt und in den jeweiligen Tickets
+nachträglich verlinkt.*
