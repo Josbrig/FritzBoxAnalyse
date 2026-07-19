@@ -1,6 +1,6 @@
 # Konzept: Autonome Projektbearbeitung mit Redmine + GitLab durch einen KI-Agenten
 
-**Status:** ENTWURF v2.2 — wird am Projekt FritzBoxAnalyse erprobt; nach
+**Status:** ENTWURF v2.3 — wird am Projekt FritzBoxAnalyse erprobt; nach
 Bewährung Übernahme ins DokuWiki.
 **Datum:** 2026-07-18 (v2: Autonomie-Leitprinzip; v2.1: Vollrechte für die
 Agentenrolle umgesetzt, Rollenwechsel-Selbstreview ergänzt) / 2026-07-19
@@ -9,7 +9,11 @@ Agentenrolle umgesetzt, Rollenwechsel-Selbstreview ergänzt) / 2026-07-19
 Abschnitt „Lessons Learned" (0a), neuer Abschnitt „Testkonzept" (4.4),
 G3 präzisiert, neue Regel G11, Abschnitt 2 auf vierstufige
 Wiki-/Doku-Arbeitsteilung erweitert — Repo/Redmine-Wiki/GitLab-Wiki/
-DokuWiki mit je eigenem Zweck, Zielgruppe und Aktualisierungsanlass)
+DokuWiki mit je eigenem Zweck, Zielgruppe und Aktualisierungsanlass;
+v2.3, selber Tag: Epic-Muster für Vorausplanung über mehrere Meilensteine
+ergänzt (4.1) — grobe Sammeltickets, die per `parent_issue_id` bei Bedarf
+in Kind-Tickets zerlegt werden, sobald der Umfang bekannt ist; real am
+Beispiel des Projektabschluss-Epics #40 erprobt)
 **Erprobungsumgebung:** Redmine-Projekt `fritzboxanalyse` (ID 2) +
 GitLab-Projekt `tools/fritzboxanalyse` (ID 123) auf gitserver.
 **Zielgruppe:** KI-Agenten ab Claude Sonnet 5 (bzw. jeweilige
@@ -140,7 +144,7 @@ Erledigt (5, geschlossen), Abgewiesen (6, geschlossen), Rückfrage (7).
 |---|---|---|
 | Tickets lesen/anlegen/bearbeiten/Status | ✓ | voller Ticketfluss; **seit v2.1 inkl. aller Statusübergänge** (Vollmatrix; Restlücke: Rückfrage→Erledigt/Abgewiesen fehlt — Umweg über Gelöst/Feedback existiert) |
 | Ticket löschen | ✗ 403 | **bewusst so belassen** (Entscheidung 2026-07-18) — Journal-Historie ist die Kontrollgrundlage; „Abgewiesen" ersetzt Löschen |
-| Unteraufgaben | ✓ seit 2026-07-18 | Vollautonomie-Erweiterung (Admin-Claude auf Jörgs Anweisung) |
+| Unteraufgaben (`parent_issue_id`) | ✓ seit 2026-07-18, **real getestet 2026-07-19** | Vollautonomie-Erweiterung (Admin-Claude auf Jörgs Anweisung); Epic-Muster (4.1) nutzt das aktiv |
 | Ticket-Beziehungen (precedes/blocks) | ✓ seit 2026-07-18 | Gantt-Abhängigkeitsgraph aktiv gepflegt (4.1/G7) |
 | Wiki lesen/schreiben | ✓ | Entscheidungs-Doku autonom pflegbar |
 | Wiki löschen | ✗ 403 | unkritisch |
@@ -280,6 +284,35 @@ Der Agent zerlegt Meilensteine (aus dem Projektkonzept, hier
 - Bei physischen Arbeitsschritten: Zuweisung an Jörg + Kennzeichnung
   `[MENSCH]` im Titel; benötigte Vorleistungen des Agenten (z. B. „Tool als
   EXE bereitstellen") als eigene Agent-Tickets davor.
+
+**Epic-Muster für Vorausplanung über mehrere Meilensteine (Vorgabe Jörg
+2026-07-19):** Plant der Agent nicht nur den nächsten Schritt, sondern so
+weit wie zum aktuellen Zeitpunkt möglich bis zum Projektziel voraus,
+entstehen zwangsläufig Punkte, deren Umfang erst nach einem noch
+ausstehenden Ereignis feststeht (Beispiel: Schwellwert-Nachjustierung
+nach einem Feldtest, dessen Befund noch nicht vorliegt). Für solche Punkte
+gilt:
+
+- Ein **grobes Sammelticket** anlegen (Tracker „Unterstützung", `parent`
+  frei), das die Aufgabe so präzise wie zu diesem Zeitpunkt möglich
+  beschreibt, aber **explizit als grob kennzeichnet** — nicht so tun, als
+  wäre der Umfang schon bekannt (Verstoß gegen G9 „ehrliches Scheitern"
+  wäre eine vorgetäuschte Präzision).
+- **Unterrichtsprinzip statt Verstecken:** Sobald die Details bekannt sind
+  (hier: nach dem auslösenden Ereignis), wird das Sammelticket per
+  `parent_issue_id` zum Elternticket („Epic"), und die konkreten
+  Arbeitsschritte entstehen als eigene Kind-Tickets darunter — dieselbe
+  Selbstplanung wie in 4.1, nur zeitlich verzögert, wenn genug bekannt
+  ist. Redmine zeigt die Kind-Tickets im Elternticket automatisch als
+  Unteraufgabenliste.
+- **Verwandte, thematisch zusammengehörige Einzeltickets** (z. B. mehrere
+  bereits konkret geplante Abschlussdokumentations-Tickets) können
+  ebenfalls unter ein gemeinsames Epic gehängt werden, auch wenn sie
+  selbst schon fein genug sind — das Epic dient dann der Übersicht, nicht
+  der Verzögerung.
+- **Zeitschätzungen für Epics sind Bandbreiten, keine Punktwerte** (z. B.
+  „6–12h, Umfang hängt vom Feldtest-Befund ab") — eine erzwungene
+  Einzelzahl wäre unehrlich genauer, als der Kenntnisstand hergibt.
 
 ### 4.2 Statusmodell
 
@@ -532,6 +565,11 @@ ergänzt. v2.2 (2026-07-19): erste Retrospektive nach abgeschlossenen
 Meilensteinen 1+2 (18 Tickets, 14 Merge Requests, 30 Commits, 104 Tests) —
 Abschnitt „Lessons Learned" (0a) und „Testkonzept" (4.4) neu, G3 präzisiert
 (ausnahmslos, auch für Doku), neue Regel G11 (eigene Daten vor externer
-Ursache) nach einem real fehlgedeuteten Vorfall. Grundlage: am 2026-07-18
+Ursache) nach einem real fehlgedeuteten Vorfall. v2.3 (2026-07-19, selber
+Tag): Epic-Muster für Vorausplanung über mehrere Meilensteine (4.1) —
+grobe Sammeltickets werden per `parent_issue_id` zu Eltern-Tickets, sobald
+Details bekannt sind; real erprobt am Projektabschluss-Epic #40 (Kinder
+#25–#28) und der Epic-Markierung von Ticket #37. Grundlage: am 2026-07-18
 durchgeführte Rechte- und Funktionstests an Redmine 6.x und GitLab
-18.8.4-EE auf gitserver, ergänzt um die Praxiserfahrung aus M1+M2.*
+18.8.4-EE auf gitserver, ergänzt um die Praxiserfahrung aus M1+M2 sowie
+die vollständige Restplanung bis Projektabschluss vom 2026-07-19.*
