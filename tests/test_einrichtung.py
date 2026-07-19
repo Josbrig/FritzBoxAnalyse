@@ -175,3 +175,17 @@ def test_hat_dsl_nach_erfolgreichem_test(
     zustand = AssistentZustand(konfiguration)
     zustand.verbindung_testen("user", "geheim")
     assert zustand.hat_dsl is True
+
+
+def test_abschliessen_wendet_autostart_wunsch_an(
+    konfiguration: Konfiguration, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    aufrufe: list[bool] = []
+    monkeypatch.setattr(
+        "fritzboxanalyse.einrichtung.anwenden",
+        lambda gewuenscht: aufrufe.append(gewuenscht),
+    )
+    zustand = AssistentZustand(konfiguration)
+    zustand.autostart_gewuenscht = False
+    zustand.abschliessen()
+    assert aufrufe == [False]
