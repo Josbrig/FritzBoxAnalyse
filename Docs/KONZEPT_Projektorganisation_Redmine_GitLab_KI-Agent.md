@@ -426,6 +426,9 @@ G6 und das oberste Gebot „Prüfung").
 ## 5. Setup-Checkliste für ein neues Projekt
 
 **M** = einmalig menschlich (strukturell), **A** = Agent per API.
+Ausführliche Schritt-für-Schritt-Anleitung mit exakten API-Aufrufen und
+benötigten Rechten je Schritt:
+[`SETUP_Redmine_GitLab_Konfiguration.md`](SETUP_Redmine_GitLab_Konfiguration.md).
 
 1. **M:** GitLab-Projekt anlegen (Gruppe, privat).
 2. **M:** Redmine-Projekt anlegen — Identifier = GitLab-Projektname;
