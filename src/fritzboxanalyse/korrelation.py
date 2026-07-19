@@ -49,12 +49,19 @@ class Ampel(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class EinzelVerdikt:
-    """Verdikt für ein einzelnes Delta-Ereignis."""
+    """Verdikt für ein einzelnes Delta-Ereignis.
+
+    ``ausschlaggebend`` ist das Leitungs-Ereignis, das die Einstufung
+    bestimmt hat (``None`` bei „Leitung war stabil" — dort gibt es
+    keins). Transportiert dessen Rohdetails (z. B. Uptime-Vorher/Nachher
+    bei einem Reconnect) für den versierten Leser des Berichts.
+    """
 
     delta_ts: str
     ampel: Ampel
     bezeichnung: str
     klartext: str
+    ausschlaggebend: Ereignis | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,21 +117,55 @@ def _im_fenster(delta_ts: datetime, ereignis_ts: str) -> bool:
     return delta <= KORRELATIONSFENSTER_S
 
 
-def _einzelverdikt(delta_ts: str, fenster: list[Ereignis]) -> EinzelVerdikt:
+_TYPEN_JE_SCHLUESSEL: Final[dict[str, frozenset[EreignisTyp]]] = {
+    "leitung_provider": frozenset({EreignisTyp.RESYNC, EreignisTyp.RECONNECT}),
+    "leitung_grenzwertig": frozenset({EreignisTyp.FEHLERBURST}),
+    "provider_netz": frozenset({EreignisTyp.PING_VERLUST_WAN}),
+    "heimnetz": frozenset({EreignisTyp.PING_VERLUST_LAN}),
+}
+
+
+def _zeitabstand_s(delta_zeit: datetime, ereignis: Ereignis) -> float:
+    return abs((delta_zeit - _als_datetime(ereignis.ts)).total_seconds())
+
+
+def _naechstes(
+    delta_zeit: datetime, kandidaten: list[Ereignis]
+) -> Ereignis | None:
+    """Das zeitlich naechste Ereignis zum Delta-Zeitpunkt (fuer die
+    Berichtsanzeige als 'ausschlaggebendes Ereignis')."""
+    if not kandidaten:
+        return None
+    return min(kandidaten, key=lambda e: _zeitabstand_s(delta_zeit, e))
+
+
+_SCHLUESSEL_PRIORITAET: Final[tuple[str, ...]] = (
+    "leitung_provider",
+    "leitung_grenzwertig",
+    "provider_netz",
+    "heimnetz",
+)
+
+
+def _einzelverdikt(
+    delta_ts: str, delta_zeit: datetime, fenster: list[Ereignis]
+) -> EinzelVerdikt:
     typen = {e.typ for e in fenster}
-    if typen & {EreignisTyp.RESYNC, EreignisTyp.RECONNECT}:
-        schluessel = "leitung_provider"
-    elif EreignisTyp.FEHLERBURST in typen:
-        schluessel = "leitung_grenzwertig"
-    elif EreignisTyp.PING_VERLUST_WAN in typen:
-        schluessel = "provider_netz"
-    elif EreignisTyp.PING_VERLUST_LAN in typen:
-        schluessel = "heimnetz"
+    for schluessel in _SCHLUESSEL_PRIORITAET:
+        if typen & _TYPEN_JE_SCHLUESSEL[schluessel]:
+            break
     else:
         schluessel = "leitung_stabil"
     ampel, bezeichnung, klartext = _REGEL_NACH_SCHLUESSEL[schluessel]
+    passende_typen = _TYPEN_JE_SCHLUESSEL.get(schluessel, frozenset())
+    kandidaten = [e for e in fenster if e.typ in passende_typen]
+    ausschlaggebend = _naechstes(delta_zeit, kandidaten)
     return EinzelVerdikt(
-        delta_ts=delta_ts, ampel=ampel, bezeichnung=bezeichnung, klartext=klartext
+        delta_ts=delta_ts,
+        ampel=ampel,
+        bezeichnung=bezeichnung,
+        klartext=klartext,
+        ausschlaggebend=ausschlaggebend,
     )
 
 
@@ -144,7 +185,7 @@ def korrelieren(ereignisse: list[Ereignis]) -> GesamtVerdikt:
         fenster = [
             e for e in leitungs_ereignisse if _im_fenster(delta_zeit, e.ts)
         ]
-        einzelverdikte.append(_einzelverdikt(delta.ts, fenster))
+        einzelverdikte.append(_einzelverdikt(delta.ts, delta_zeit, fenster))
 
     mehrheitsbild = _mehrheitsbild(einzelverdikte)
     handlungsempfehlung = _handlungsempfehlung(einzelverdikte)
