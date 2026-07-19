@@ -8,6 +8,7 @@ from fritzboxanalyse import konfig
 from fritzboxanalyse.__main__ import zugangsdaten_dialog
 from fritzboxanalyse.fritzbox import (
     FritzboxNichtErreichbar,
+    FritzboxRechteFehlt,
     FritzboxZugangVerweigert,
     FritzboxZugriff,
 )
@@ -96,6 +97,52 @@ def test_dialog_auth_fehler_dann_erfolg(konfiguration: Konfiguration) -> None:
         zaehler["n"] += 1
         if zaehler["n"] == 1:
             raise FritzboxZugangVerweigert("abgelehnt")
+        return FakeZugriff()  # type: ignore[return-value]
+
+    ergebnis = zugangsdaten_dialog(
+        konfiguration,
+        vorheriger_benutzer="",
+        verbinder=verbinder,
+        eingabe=lambda _: "messuser",
+        passwort_eingabe=lambda _: "geheim",
+    )
+    assert ergebnis is not None
+    assert zaehler["n"] == 2
+
+
+def test_dialog_rechtefehler_wird_wie_ablehnung_behandelt(
+    konfiguration: Konfiguration,
+) -> None:
+    """Ticket #22: Benutzer ohne 'FRITZ!Box Einstellungen' darf nicht
+    stillschweigend als gueltig durchgehen - der Dialog fragt erneut."""
+
+    def verbinder(adresse: str, benutzer: str | None, passwort: str) -> FritzboxZugriff:
+        raise FritzboxRechteFehlt("dem Benutzer fehlt das Recht")
+
+    versuche: list[str] = []
+
+    def eingabe(_: str) -> str:
+        versuche.append("x")
+        return "messuser"
+
+    ergebnis = zugangsdaten_dialog(
+        konfiguration,
+        vorheriger_benutzer="",
+        verbinder=verbinder,
+        eingabe=eingabe,
+        passwort_eingabe=lambda _: "geheim",
+    )
+    assert ergebnis is None
+    assert len(versuche) == 3
+
+
+def test_dialog_rechtefehler_dann_erfolg(konfiguration: Konfiguration) -> None:
+    zaehler = {"n": 0}
+
+    def verbinder(adresse: str, benutzer: str | None, passwort: str) -> FritzboxZugriff:
+        zaehler["n"] += 1
+        if zaehler["n"] == 1:
+            raise FritzboxRechteFehlt("dem Benutzer fehlt das Recht")
         return FakeZugriff()  # type: ignore[return-value]
 
     ergebnis = zugangsdaten_dialog(

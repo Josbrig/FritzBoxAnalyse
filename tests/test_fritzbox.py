@@ -3,11 +3,17 @@
 from typing import Any
 
 import pytest
-from fritzconnection.core.exceptions import FritzConnectionException
+from fritzconnection.core.exceptions import (
+    FritzAuthorizationError,
+    FritzConnectionException,
+    FritzSecurityError,
+)
 
 from fritzboxanalyse.fritzbox import (
     FritzboxFehler,
     FritzboxNichtErreichbar,
+    FritzboxRechteFehlt,
+    FritzboxZugangVerweigert,
     FritzboxZugriff,
 )
 
@@ -148,6 +154,41 @@ def test_unplausible_werte_werden_none() -> None:
     }
     zugriff = FritzboxZugriff(FakeVerbindung(antworten))
     assert zugriff.wan_zustand().uptime_s is None
+
+
+def test_auth_pruefen_erkennt_fehlendes_recht() -> None:
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("WANPPPConnection1", "GetStatusInfo")] = {
+        "__raise__": FritzSecurityError("security")
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    with pytest.raises(FritzboxRechteFehlt, match="FRITZ!Box Einstellungen"):
+        zugriff._auth_pruefen("fritz.box", "messuser")
+
+
+def test_auth_pruefen_erkennt_abgelehnte_daten() -> None:
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("WANPPPConnection1", "GetStatusInfo")] = {
+        "__raise__": FritzAuthorizationError("auth")
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    with pytest.raises(FritzboxZugangVerweigert):
+        zugriff._auth_pruefen("fritz.box", "messuser")
+
+
+def test_auth_pruefen_erfolg_wirft_nichts() -> None:
+    zugriff = FritzboxZugriff(FakeVerbindung(DSL_ANTWORTEN))
+    zugriff._auth_pruefen("fritz.box", "messuser")  # keine Exception
+
+
+def test_security_error_bei_laufender_abfrage_ist_rechtefehler() -> None:
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("WANPPPConnection1", "GetStatusInfo")] = {
+        "__raise__": FritzSecurityError("security")
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    with pytest.raises(FritzboxRechteFehlt, match="FRITZ!Box Einstellungen"):
+        zugriff.wan_zustand()
 
 
 def test_keine_zugangsdaten_in_fehlermeldung() -> None:

@@ -28,6 +28,7 @@ from fritzboxanalyse.ereignisse import (
 from fritzboxanalyse.fritzbox import (
     FritzboxMesswerte,
     FritzboxNichtErreichbar,
+    FritzboxRechteFehlt,
     FritzboxZugriff,
 )
 from fritzboxanalyse.konfig import Konfiguration
@@ -236,6 +237,11 @@ class Monitor:
             while self._warten(FRITZBOX_POLL_INTERVALL_S):
                 try:
                     messwerte = self._zugriff.messwerte()
+                except FritzboxRechteFehlt as fehler:
+                    # Dauerhaftes Konfigurationsproblem — deutlich melden,
+                    # nicht als voruebergehende Stoerung verschleiern.
+                    logger.error("%s Bitte Benutzerrecht pruefen.", fehler)
+                    continue
                 except FritzboxNichtErreichbar as fehler:
                     logger.warning("FritzBox-Poll fehlgeschlagen: %s", fehler)
                     continue
