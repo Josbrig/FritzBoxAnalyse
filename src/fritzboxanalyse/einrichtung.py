@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum, auto
 from pathlib import Path
 
+from fritzboxanalyse.autostart import anwenden
 from fritzboxanalyse.fritzbox import (
     FritzboxNichtErreichbar,
     FritzboxRechteFehlt,
@@ -133,6 +134,15 @@ class AssistentZustand:
             self.konfiguration.datenverzeichnis, self._geprueft_benutzer
         )
         logger.info("Zugangsdaten aus dem Assistenten gespeichert.")
+
+    def abschliessen(self) -> None:
+        """Wendet die Autostart-Entscheidung von der Fertig-Seite an.
+
+        Getrennt von :meth:`speichern` (Zugangsdaten), weil die
+        Autostart-Checkbox erst auf der Fertig-Seite gesetzt wird, also
+        nach dem automatischen ``speichern()``-Aufruf beim Seitenwechsel.
+        """
+        anwenden(self.autostart_gewuenscht)
 
     @property
     def hat_dsl(self) -> bool | None:
@@ -268,6 +278,10 @@ class EinrichtungsFenster:
             variable=autostart_var,
             command=autostart_geaendert,
         ).pack()
-        tk.Button(self._inhalt, text="Schliessen", command=self._fenster.destroy).pack(
+        tk.Button(self._inhalt, text="Schliessen", command=self._abschliessen).pack(
             pady=(12, 0)
         )
+
+    def _abschliessen(self) -> None:
+        self._zustand.abschliessen()
+        self._fenster.destroy()
