@@ -21,6 +21,7 @@ from collections.abc import Callable
 from fritzboxanalyse import __version__
 from fritzboxanalyse.fritzbox import (
     FritzboxNichtErreichbar,
+    FritzboxRechteFehlt,
     FritzboxZugangVerweigert,
     FritzboxZugriff,
 )
@@ -72,7 +73,8 @@ def _verbinden_mit_fallback(
     passwort: str,
     verbinder: Verbinder,
 ) -> FritzboxZugriff:
-    """Versucht Hauptadresse, dann Fallback. Auth-Fehler sofort durchreichen."""
+    """Versucht Hauptadresse, dann Fallback. Zugangsdaten-Fehler sofort
+    durchreichen (Adresswechsel behebt sie nicht)."""
     letzter_netzfehler: FritzboxNichtErreichbar | None = None
     for adresse in (
         konfiguration.fritzbox_adresse,
@@ -80,7 +82,7 @@ def _verbinden_mit_fallback(
     ):
         try:
             return verbinder(adresse, benutzer or None, passwort)
-        except FritzboxZugangVerweigert:
+        except (FritzboxZugangVerweigert, FritzboxRechteFehlt):
             raise
         except FritzboxNichtErreichbar as fehler:
             logger.warning("%s", fehler)
@@ -98,9 +100,9 @@ def zugangsdaten_dialog(
     """Fragt Zugangsdaten ab und prueft sie live, bevor sie gespeichert werden.
 
     Liefert (benutzer, passwort, verbundenen Zugriff) oder ``None`` nach
-    :data:`MAX_ANMELDEVERSUCHE` abgelehnten Versuchen. Bei Netzproblemen
-    (Box nicht erreichbar) wird nicht erneut gefragt — das ist kein
-    Zugangsdaten-Problem.
+    :data:`MAX_ANMELDEVERSUCHE` abgelehnten/unberechtigten Versuchen. Bei
+    Netzproblemen (Box nicht erreichbar) wird nicht erneut gefragt — das
+    ist kein Zugangsdaten-Problem.
     """
     for versuch in range(1, MAX_ANMELDEVERSUCHE + 1):
         try:
@@ -120,7 +122,7 @@ def zugangsdaten_dialog(
             zugriff = _verbinden_mit_fallback(
                 konfiguration, benutzer, passwort, verbinder
             )
-        except FritzboxZugangVerweigert as fehler:
+        except (FritzboxZugangVerweigert, FritzboxRechteFehlt) as fehler:
             logger.error(
                 "%s (Versuch %d/%d)", fehler, versuch, MAX_ANMELDEVERSUCHE
             )
@@ -155,6 +157,8 @@ def _anmelden(
                 "Gespeicherte Zugangsdaten wurden abgelehnt (Passwort auf der"
                 " FritzBox geaendert?). Bitte neu eingeben."
             )
+        except FritzboxRechteFehlt as fehler:
+            logger.warning("%s Bitte anderen Benutzer eingeben.", fehler)
         except FritzboxNichtErreichbar:
             logger.error("Keine FritzBox erreichbar - Abbruch.")
             return None

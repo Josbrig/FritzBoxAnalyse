@@ -18,6 +18,7 @@ from fritzconnection import FritzConnection
 from fritzconnection.core.exceptions import (
     FritzAuthorizationError,
     FritzConnectionException,
+    FritzSecurityError,
 )
 
 __all__ = [
@@ -26,6 +27,7 @@ __all__ = [
     "FritzboxFehler",
     "FritzboxMesswerte",
     "FritzboxNichtErreichbar",
+    "FritzboxRechteFehlt",
     "FritzboxZugangVerweigert",
     "FritzboxZugriff",
     "TR064Verbindung",
@@ -49,6 +51,10 @@ class FritzboxNichtErreichbar(FritzboxFehler):
 
 class FritzboxZugangVerweigert(FritzboxFehler):
     """Benutzername/Passwort wurden von der FritzBox abgelehnt."""
+
+
+class FritzboxRechteFehlt(FritzboxFehler):
+    """Login ok, aber dem Benutzer fehlt das Recht 'FRITZ!Box Einstellungen'."""
 
 
 class TR064Verbindung(Protocol):
@@ -160,13 +166,21 @@ class FritzboxZugriff:
                 f"Die FritzBox unter {adresse} hat Benutzername/Passwort"
                 " abgelehnt."
             ) from fehler
+        except FritzSecurityError as fehler:
+            raise FritzboxRechteFehlt(
+                f"Anmeldung an {adresse} akzeptiert, aber dem Benutzer"
+                f" '{benutzer or '(Standard)'}' fehlt das Recht"
+                " 'FRITZ!Box Einstellungen' fuer TR-064-Abfragen."
+            ) from fehler
         except FritzConnectionException as fehler:
             raise FritzboxNichtErreichbar(
                 f"Keine TR-064-Verbindung zu {adresse}"
                 f" (Netz oder Anwendungszugriff pruefen):"
                 f" {type(fehler).__name__}"
             ) from fehler
-        return cls(verbindung)
+        zugriff = cls(verbindung)
+        zugriff._auth_pruefen(adresse, benutzer)
+        return zugriff
 
     @property
     def hat_dsl(self) -> bool:
@@ -178,14 +192,43 @@ class FritzboxZugriff:
             (s for s in kandidaten if s in self._verbindung.services), None
         )
 
+    def _auth_pruefen(self, adresse: str, benutzer: str | None) -> None:
+        """Echter authentifizierter Testabruf: taugen die Rechte fuer TR-064?
+
+        Ohne diesen Test wuerden Zugangsdaten akzeptiert, die zwar den Login
+        bestehen, aber an jeder geschuetzten Action scheitern (Ticket #22).
+        """
+        service = self._wan_service
+        if service is None:  # pragma: no cover - im Konstruktor ausgeschlossen
+            raise FritzboxFehler("Kein WAN-Service verfuegbar.")
+        try:
+            self._verbindung.call_action(service, "GetStatusInfo")
+        except FritzSecurityError as fehler:
+            raise FritzboxRechteFehlt(
+                f"Anmeldung an {adresse} akzeptiert, aber dem Benutzer"
+                f" '{benutzer or '(Standard)'}' fehlt das Recht"
+                " 'FRITZ!Box Einstellungen' fuer TR-064-Abfragen."
+            ) from fehler
+        except FritzAuthorizationError as fehler:
+            raise FritzboxZugangVerweigert(
+                f"Die FritzBox unter {adresse} hat Benutzername/Passwort"
+                " abgelehnt."
+            ) from fehler
+
     def _action(self, service: str, action: str) -> dict[str, Any] | None:
         """Fuehrt eine Action aus; ``None`` bei fehlender Action.
 
         Verbindungsfehler werden als :class:`FritzboxNichtErreichbar`
-        gemeldet, damit der Monitor sie zaehlen/anzeigen kann.
+        gemeldet, ein Rechtefehler als :class:`FritzboxRechteFehlt` — beides
+        kann der Monitor unterscheiden und passend anzeigen.
         """
         try:
             return self._verbindung.call_action(service, action)
+        except FritzSecurityError as fehler:
+            raise FritzboxRechteFehlt(
+                f"TR-064-Abruf {service}/{action} verweigert: dem Benutzer"
+                " fehlt das Recht 'FRITZ!Box Einstellungen'."
+            ) from fehler
         except FritzConnectionException as fehler:
             raise FritzboxNichtErreichbar(
                 f"TR-064-Abruf {service}/{action} fehlgeschlagen:"
