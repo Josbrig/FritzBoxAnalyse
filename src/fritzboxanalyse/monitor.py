@@ -101,6 +101,7 @@ def _ping_einmal(ziel: str) -> float | None:
             capture_output=True,
             timeout=_PING_TIMEOUT_MS / 1000 + 3,
             check=False,
+            creationflags=subprocess.CREATE_NO_WINDOW,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -130,6 +131,7 @@ def _spiel_laeuft(prozessname: str) -> bool:
             capture_output=True,
             timeout=15,
             check=False,
+            creationflags=subprocess.CREATE_NO_WINDOW,
         )
     except (OSError, subprocess.TimeoutExpired):
         logger.warning("tasklist nicht ausfuehrbar - Spiel-Erkennung blind")
