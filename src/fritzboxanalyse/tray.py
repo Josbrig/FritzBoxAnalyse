@@ -1,5 +1,5 @@
 """Tray-Zustandslogik, Hauptfenster und pystray-Anbindung
-(Docs/KONZEPT.md §6.2, §5.4, §6.3; Ticket #47).
+(Docs/KONZEPT.md §6.2, §5.4, §6.3; Ticket #47, #48).
 
 Die Ampel-Logik (:class:`TrayZustand`) ist bewusst frei von GUI-
 Abhaengigkeiten und dadurch ohne Mocks testbar. :class:`HauptFenster`
@@ -13,6 +13,25 @@ reine Fachlogik-Funktion (:func:`bericht_erstellen`, liest Speicher +
 korreliert + erzeugt HTML + schreibt Datei) und eine duenne GUI-Anbindung
 (:func:`_bericht_knopf_gedrueckt`, oeffnet zusaetzlich den Browser) geteilt
 -- derselbe Trennungsansatz wie bei :func:`delta_knopf_gedrueckt`.
+
+**Einloggen-Knopf (Ticket #48):** :class:`LoginZustand` ist die GUI-freie
+Entscheidungslogik des Re-Login-Dialogs (Auswahl gespeichertes Passwort vs.
+neue Eingabe, Live-Test vor dem Speichern) -- analog zu
+:class:`fritzboxanalyse.einrichtung.AssistentZustand`, aber bewusst als
+eigene, schlankere Klasse statt Wiederverwendung von ``AssistentZustand``
+selbst: der Ersteinrichtungs-Assistent ist ein mehrseitiger Wizard
+(Begruessung/Verbindung/Fertig, KONZEPT.md §6.1) mit Autostart-Checkbox und
+Deaktivierung des "Weiter"-Knopfs bis zum ersten Erfolg -- fuer ein
+Re-Login mitten im Betrieb (schon verbunden, nur neu/anders anmelden) ist
+davon nur der Verbindungstest-Schritt relevant. Eine eigene, kleinere
+Klasse vermeidet, ``AssistentZustand`` um Re-Login-Sonderfaelle zu
+erweitern, die fuer die Ersteinrichtung sinnlos waeren (z. B. "gespeichertes
+Passwort verwenden" gibt es dort nicht, weil beim ersten Start per
+Definition noch keins existiert). Die zugrundeliegende Fachlogik
+(``verbinden_mit_fallback``, ``passwort_speichern``, ``passwort_lesen``,
+``zugangsdaten_bekannt``) wird unveraendert wiederverwendet, nicht
+dupliziert. :class:`LoginDialog` ist die duenne tkinter-Huelle dazu, analog
+:class:`~fritzboxanalyse.einrichtung.EinrichtungsFenster`.
 """
 
 import logging
@@ -24,12 +43,22 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
+from tkinter import messagebox
 from typing import Final
 
 import pystray
 from PIL import Image, ImageDraw
 
 from fritzboxanalyse.bericht import erzeuge_bericht, schreibe_bericht
+from fritzboxanalyse.fritzbox import (
+    FritzboxNichtErreichbar,
+    FritzboxRechteFehlt,
+    FritzboxVerbinder,
+    FritzboxZugangVerweigert,
+    FritzboxZugriff,
+    verbinden_mit_fallback,
+)
+from fritzboxanalyse.konfig import Konfiguration, passwort_lesen
 from fritzboxanalyse.korrelation import korrelieren
 from fritzboxanalyse.speicher import EreignisTyp, Messung, Sitzung, Speicher
 
@@ -40,6 +69,9 @@ __all__ = [
     "MESSUNG_QUELLEN_METRIKEN",
     "Ampel",
     "HauptFenster",
+    "LoginDialog",
+    "LoginErgebnis",
+    "LoginZustand",
     "TrayIcon",
     "TrayZustand",
     "bericht_erstellen",
@@ -422,6 +454,196 @@ aufrufen"), aber nirgends aufgerufen wurde -- siehe Ticket-Text #47 Punkt 5.
 """
 
 
+@dataclass(frozen=True, slots=True)
+class LoginErgebnis:
+    """Ergebnis eines Login-Versuchs -- Erfolg (mit Zugriff) oder Fehlertext.
+
+    Struktur bewusst analog zu
+    :class:`fritzboxanalyse.einrichtung.VerbindungsErgebnis` (dasselbe
+    Vokabular fuer Aufrufer, die beide kennen), aber mit dem verbundenen
+    ``FritzboxZugriff`` im Erfolgsfall, da :class:`HauptFenster` ihn fuer
+    den Monitor-Neustart braucht (anders als der Assistent, der nach dem
+    Test nur speichert).
+    """
+
+    erfolgreich: bool
+    benutzer: str | None = None
+    zugriff: FritzboxZugriff | None = None
+    fehlertext: str | None = None
+
+
+@dataclass(slots=True)
+class LoginZustand:
+    """GUI-freie Logik des Re-Login-Dialogs (Ticket #48, Akzeptanzkriterium (c)).
+
+    Zwei Wege, beide mit echtem Live-Test VOR dem Speichern (wie
+    ``AssistentZustand.verbindung_testen``):
+
+    - :meth:`mit_gespeichertem_passwort` -- fuer den Fall, dass der
+      Benutzername gleich bleibt, aber die vorherige Verbindung
+      fehlgeschlagen war (z. B. FritzBox war kurz nicht erreichbar).
+      Speichert nichts neu (das Passwort liegt ja schon im Credential
+      Manager).
+    - :meth:`mit_neuen_zugangsdaten` -- Benutzername+Passwort frei
+      eingebbar; bei Erfolg wird sofort gespeichert (``passwort_speichern``/
+      ``benutzer_speichern``), analog zum Assistenten und zum
+      Konsolen-Anmeldefluss (``__main__.py::zugangsdaten_dialog``) --
+      dieselbe Kernidee "nur live getestete Zugangsdaten werden
+      gespeichert", nicht dieselbe Klasse (siehe Moduldocstring fuer die
+      Begruendung, warum kein direktes ``AssistentZustand``-Reuse).
+
+    Wirft nie -- jeder Fehlerpfad (leeres Passwort, kein gespeichertes
+    Passwort vorhanden, alle drei FritzBox-Fehlerarten) liefert ein
+    :class:`LoginErgebnis` mit ``erfolgreich=False`` und einem fuer den
+    Nutzer verstaendlichen Text ohne Zugangsdaten darin (Sicherheitsvorgabe
+    CLAUDE.md/KONZEPT.md §4).
+    """
+
+    konfiguration: Konfiguration
+    verbinder: FritzboxVerbinder = FritzboxZugriff.verbinden
+    passwort_lesen_fn: Callable[[str], str | None] = passwort_lesen
+
+    def mit_gespeichertem_passwort(self) -> LoginErgebnis:
+        """Loggt mit dem aktuell im Credential Manager hinterlegten Passwort ein."""
+        benutzer = self.konfiguration.fritzbox_benutzer
+        passwort = self.passwort_lesen_fn(benutzer)
+        if not passwort:
+            return LoginErgebnis(
+                False,
+                fehlertext="Fuer diesen Benutzer ist kein Passwort gespeichert -"
+                " bitte neue Zugangsdaten eingeben.",
+            )
+        return self._testen(benutzer, passwort)
+
+    def mit_neuen_zugangsdaten(self, benutzer: str, passwort: str) -> LoginErgebnis:
+        """Testet neue Zugangsdaten live und speichert sie nur bei Erfolg."""
+        if not passwort:
+            return LoginErgebnis(False, fehlertext="Bitte ein Passwort eingeben.")
+        ergebnis = self._testen(benutzer, passwort)
+        if ergebnis.erfolgreich:
+            # Lokaler Import (statt Modulebene) vermeidet einen Zirkelimport
+            # mit konfig.py, das umgekehrt nichts aus tray.py braucht --
+            # passwort_speichern/benutzer_speichern werden nur hier im
+            # Erfolgsfall gebraucht, alle anderen Aufrufer dieses Moduls
+            # brauchen sie nicht.
+            from fritzboxanalyse.konfig import benutzer_speichern, passwort_speichern
+
+            passwort_speichern(benutzer, passwort)
+            benutzer_speichern(self.konfiguration.datenverzeichnis, benutzer)
+            logger.info("Login-Dialog: neue Zugangsdaten gespeichert (Benutzer %s)",
+                        benutzer)
+        return ergebnis
+
+    def _testen(self, benutzer: str, passwort: str) -> LoginErgebnis:
+        try:
+            zugriff = verbinden_mit_fallback(
+                self.konfiguration.fritzbox_adresse,
+                self.konfiguration.fritzbox_fallback_adresse,
+                benutzer,
+                passwort,
+                self.verbinder,
+            )
+        except FritzboxZugangVerweigert:
+            return LoginErgebnis(
+                False, fehlertext="Benutzername oder Passwort wurden abgelehnt."
+            )
+        except FritzboxRechteFehlt:
+            return LoginErgebnis(
+                False,
+                fehlertext="Dieser Benutzer darf die FritzBox-Einstellungen"
+                " nicht lesen. Bitte das Recht 'FRITZ!Box Einstellungen'"
+                " pruefen.",
+            )
+        except FritzboxNichtErreichbar:
+            return LoginErgebnis(
+                False,
+                fehlertext="Die FritzBox wurde nicht gefunden. Ist der"
+                " Anwendungszugriff in der FritzBox erlaubt?",
+            )
+        return LoginErgebnis(True, benutzer=benutzer, zugriff=zugriff)
+
+
+class LoginDialog:
+    """Duenner tkinter-Dialog um :class:`LoginZustand` (Ticket #48,
+    Akzeptanzkriterien (b)+(c)).
+
+    Modales Toplevel-Fenster mit echter Auswahl zwischen "gespeichertes
+    Passwort verwenden" und "neue Zugangsdaten eingeben" -- als zwei
+    getrennte Knoepfe statt Radiobutton+Bestaetigen, weil beide Wege
+    unterschiedliche Eingabefelder brauchen (keiner bzw. Benutzer+Passwort)
+    und ein Radiobutton hier nur einen zusaetzlichen Klick ohne Zusatznutzen
+    waere. Bewusst ungetestet (GUI-Loop) wie
+    :class:`~fritzboxanalyse.einrichtung.EinrichtungsFenster` -- die
+    Entscheidungslogik liegt vollstaendig in :class:`LoginZustand` und ist
+    dort getestet.
+
+    ``bei_erfolg`` wird mit dem :class:`LoginErgebnis` aufgerufen, sobald
+    ein Login-Versuch gelingt; der Dialog schliesst sich danach selbst.
+    Fehlschlaege bleiben im Dialog sichtbar (Fehlermeldung im Fenster,
+    Akzeptanzkriterium (e)) und schliessen ihn nicht -- der Nutzer kann
+    direkt einen weiteren Versuch starten, ohne den Knopf im Hauptfenster
+    erneut zu klicken.
+    """
+
+    def __init__(
+        self,
+        elternfenster: tk.Tk,
+        zustand: LoginZustand,
+        bei_erfolg: Callable[[LoginErgebnis], None],
+    ) -> None:
+        self._zustand = zustand
+        self._bei_erfolg = bei_erfolg
+        self._fenster = tk.Toplevel(elternfenster)
+        self._fenster.title("Neu einloggen")
+        self._fenster.transient(elternfenster)
+        self._fenster.grab_set()
+        rahmen = tk.Frame(self._fenster, padx=20, pady=16)
+        rahmen.pack()
+        aktueller_benutzer = zustand.konfiguration.fritzbox_benutzer or "(Standard)"
+        tk.Label(
+            rahmen, text=f"Aktueller Benutzer: {aktueller_benutzer}"
+        ).pack(pady=(0, 8))
+        self._status_label = tk.Label(rahmen, wraplength=320, fg="#c62828")
+        self._status_label.pack(pady=(0, 8))
+        tk.Button(
+            rahmen,
+            text="Mit gespeichertem Passwort einloggen",
+            command=self._gespeichertes_passwort_versuchen,
+        ).pack(fill="x", pady=(0, 12))
+        tk.Label(rahmen, text="Oder neue Zugangsdaten eingeben:").pack()
+        tk.Label(rahmen, text="Benutzername (optional)").pack()
+        self._benutzer_feld = tk.Entry(rahmen)
+        self._benutzer_feld.insert(0, zustand.konfiguration.fritzbox_benutzer)
+        self._benutzer_feld.pack()
+        tk.Label(rahmen, text="Passwort").pack()
+        self._passwort_feld = tk.Entry(rahmen, show="*")
+        self._passwort_feld.pack()
+        tk.Button(
+            rahmen,
+            text="Mit neuen Zugangsdaten einloggen",
+            command=self._neue_zugangsdaten_versuchen,
+        ).pack(pady=(8, 0))
+        tk.Button(rahmen, text="Abbrechen", command=self._fenster.destroy).pack(
+            pady=(12, 0)
+        )
+
+    def _gespeichertes_passwort_versuchen(self) -> None:
+        self._auswerten(self._zustand.mit_gespeichertem_passwort())
+
+    def _neue_zugangsdaten_versuchen(self) -> None:
+        ergebnis = self._zustand.mit_neuen_zugangsdaten(
+            self._benutzer_feld.get(), self._passwort_feld.get()
+        )
+        self._auswerten(ergebnis)
+
+    def _auswerten(self, ergebnis: LoginErgebnis) -> None:
+        if ergebnis.erfolgreich:
+            self._fenster.destroy()
+            self._bei_erfolg(ergebnis)
+            return
+        self._status_label.config(text=ergebnis.fehlertext or "")
+
+
 class HauptFenster:
     """Dauerhaftes tkinter-Hauptfenster -- primaere Bedienoberflaeche seit
     Ticket #47 (KONZEPT.md §6.2, Akzeptanzkriterien (a)+(b)).
@@ -441,18 +663,65 @@ class HauptFenster:
     das normale Windows-Minimieren-Symbol -- das Fenster bleibt dann ganz
     regulaer ueber die Taskleiste/Alt-Tab erreichbar (Akzeptanzkriterium
     (a)), ohne dass diese Klasse dafuer eigene Logik braucht.
+
+    **Einloggen-Knopf (Ticket #48, Architekturentscheidung):**
+    ``HauptFenster`` kennt weder ``Monitor`` noch dessen Konstruktion --
+    das bliebe sonst doppelt gepflegt (schon in ``gui.py::
+    _hauptfenster_mit_monitor_zeigen``) und wuerde einen Importpfad
+    ``tray.py -> monitor.py`` erzwingen, den es bisher bewusst nicht gibt
+    (``monitor.py`` kennt ``tray.py`` nur ueber die generischen Hook-
+    Callbacks, siehe ``Monitor``-Klassendocstring "um einen Zirkelimport zu
+    vermeiden"). Stattdessen bekommt ``HauptFenster`` einen einzigen
+    injizierbaren Callback ``bei_erfolgreichem_login``: Er wird NACH einem
+    erfolgreichen Live-Test (also nachdem ``LoginZustand`` bereits die neue
+    ``FritzboxZugriff``-Verbindung aufgebaut und geprueft hat) mit
+    (Benutzername, ``FritzboxZugriff``) aufgerufen und liefert den neuen
+    ``TrayZustand`` zurueck, den das Hauptfenster ab sofort anzeigt. Die
+    eigentliche Umschaltung (alten Monitor stoppen, neuen ``Monitor`` mit
+    neuem ``TrayZustand`` starten -- siehe Klassendocstring-Abschnitt
+    "TrayZustand-Handling" fuer die Begruendung, warum ein NEUER TrayZustand
+    entsteht statt der alte weiterverwendet zu werden) bleibt vollstaendig
+    in ``gui.py``, dem bestehenden Ort der Monitor-Orchestrierung. Diese
+    Trennung haelt ``HauptFenster`` bei seiner bisherigen Rolle (reine
+    GUI-Verdrahtung von ``TrayZustand``/``Speicher``-Fachlogik) und macht
+    den neuen Codepfad ohne echtes tkinter/TR-064 testbar (Fake-Callback).
+
+    **TrayZustand-Handling bei Neu-Login (Ticket #48, Punkt 5):** Bei
+    erfolgreichem Login mit ANDEREN Zugangsdaten wird ein NEUER
+    ``TrayZustand`` erzeugt (nicht der bestehende weiterverwendet).
+    Begruendung: Die Ampel-Historie (``_letzte_auffaelligkeit``,
+    ``_letzter_erfolgreicher_poll``) gehoert fachlich zur bisherigen
+    Verbindung/Session -- nach einem Zugangsdatenwechsel (z. B. anderer
+    FritzBox-Benutzer, ggf. sogar anderes Geraet ueber die Fallback-Adresse)
+    waere eine "gelb wegen einer Auffaelligkeit von VOR dem Login-Wechsel"-
+    Anzeige irrefuehrend. Bei ``mit_gespeichertem_passwort()`` (Punkt 3a
+    des Tickets, selber Benutzer, nur erneuter Verbindungsversuch) ist ein
+    Zustandsreset ebenfalls unschaedlich (kein Informationsverlust, der dem
+    Nutzer fehlen wuerde) und wird aus Konsistenzgruenden identisch
+    behandelt -- eine Sonderunterscheidung "nur bei echtem Benutzerwechsel
+    zuruecksetzen" haette keinen Mehrwert, aber mehr Faelle zu testen.
     """
 
     def __init__(
         self,
         zustand: TrayZustand,
         db_pfad: Path,
+        konfiguration: Konfiguration | None = None,
+        bei_erfolgreichem_login: (
+            Callable[[str, FritzboxZugriff], TrayZustand] | None
+        ) = None,
         bei_beenden: Callable[[], None] | None = None,
     ) -> None:
-        """``bei_beenden`` wird beim Schliessen aufgerufen (z. B. Monitor/
+        """``konfiguration``/``bei_erfolgreichem_login`` aktivieren den
+        Einloggen-Knopf (Ticket #48) -- ohne sie (Standard ``None``) bleibt
+        er ausgeblendet, z. B. fuer Tests, die nur die Ampel-/Delta-/
+        Bericht-Logik pruefen wollen, ohne eine ``Konfiguration`` zu bauen.
+        ``bei_beenden`` wird beim Schliessen aufgerufen (z. B. Monitor/
         Tray-Icon stoppen), bevor das Fenster tatsaechlich zerstoert wird."""
         self._zustand = zustand
         self._db_pfad = db_pfad
+        self._konfiguration = konfiguration
+        self._bei_erfolgreichem_login = bei_erfolgreichem_login
         self._bei_beenden = bei_beenden
         self._fenster = tk.Tk()
         self._fenster.title("LeitungsWaechter")
@@ -463,6 +732,16 @@ class HauptFenster:
             rahmen, text=self._zustand.status_satz(), wraplength=320, padx=0, pady=12
         )
         self._status_label.pack()
+        self._benutzer_label = tk.Label(rahmen, text=self._benutzer_text(), fg="#555")
+        self._benutzer_label.pack(pady=(0, 12))
+        if konfiguration is not None and bei_erfolgreichem_login is not None:
+            tk.Button(
+                rahmen,
+                text="Einloggen...",
+                command=self._login_dialog_oeffnen,
+                padx=12,
+                pady=4,
+            ).pack(pady=(0, 12))
         tk.Button(
             rahmen,
             text="Delta-Fehler jetzt!",
@@ -487,6 +766,76 @@ class HauptFenster:
     def ausfuehren(self) -> None:
         """Startet den blockierenden tkinter-Loop (bis 'Beenden'/Fenster-X)."""
         self._fenster.mainloop()
+
+    def _benutzer_text(self) -> str:
+        """Text fuer das Benutzer-Label (Akzeptanzkriterium (a))."""
+        if self._konfiguration is None:
+            return ""
+        benutzer = self._konfiguration.fritzbox_benutzer
+        return f"Verbunden als: {benutzer or '(Standardbenutzer)'}"
+
+    def _login_dialog_oeffnen(self) -> None:
+        """Oeffnet den Re-Login-Dialog (Akzeptanzkriterium (b))."""
+        if self._konfiguration is None or self._bei_erfolgreichem_login is None:
+            return  # pragma: no cover - durch Button-Erzeugung ausgeschlossen
+        LoginDialog(
+            self._fenster,
+            LoginZustand(self._konfiguration),
+            bei_erfolg=self._login_erfolgreich,
+        )
+
+    def _login_erfolgreich(self, ergebnis: LoginErgebnis) -> None:
+        """Reihenfolge-kritisch (Ticket #48 Punkt 6): ``LoginZustand`` hat die
+        neue Verbindung bereits erfolgreich aufgebaut und geprueft, BEVOR
+        diese Methode ueberhaupt aufgerufen wird -- das Umschalten
+        (``bei_erfolgreichem_login``, stoppt in ``gui.py`` den alten
+        Monitor und startet den neuen) geschieht deshalb erst, nachdem der
+        neue Zugriff feststeht. Bei einem fehlgeschlagenen Versuch bleibt
+        der Dialog offen und diese Methode wird nie aufgerufen (siehe
+        ``LoginDialog._auswerten``) -- der alte Monitor/Zustand bleibt so
+        unangetastet (Akzeptanzkriterium (e)).
+        """
+        if (
+            self._konfiguration is None
+            or self._bei_erfolgreichem_login is None
+            or ergebnis.benutzer is None
+            or ergebnis.zugriff is None
+        ):
+            return  # pragma: no cover - durch _login_dialog_oeffnen ausgeschlossen
+        try:
+            neuer_zustand = self._bei_erfolgreichem_login(
+                ergebnis.benutzer, ergebnis.zugriff
+            )
+        except Exception:
+            logger.exception(
+                "Umschalten auf neue Zugangsdaten fehlgeschlagen -"
+                " Programmzustand kann inkonsistent sein."
+            )
+            messagebox.showerror(
+                "Einloggen fehlgeschlagen",
+                "Die neue Verbindung wurde hergestellt, aber die Umschaltung"
+                " des Hintergrund-Monitors ist fehlgeschlagen. Bitte das"
+                " Programm neu starten.",
+            )
+            return
+        self._zustand = neuer_zustand
+        # fritzbox_benutzer stammt aus der frisch neu geladenen Konfiguration
+        # (gui.py laedt sie nach dem Speichern neu, siehe dortige
+        # Begruendung), nicht aus dem alten self._konfiguration-Objekt --
+        # Konfiguration ist ein frozen dataclass, "aktualisieren" bedeutet
+        # hier bewusst: komplett ersetzen, nicht mutieren.
+        self._konfiguration = Konfiguration(
+            fritzbox_adresse=self._konfiguration.fritzbox_adresse,
+            fritzbox_fallback_adresse=self._konfiguration.fritzbox_fallback_adresse,
+            fritzbox_benutzer=ergebnis.benutzer,
+            spiel_prozessname=self._konfiguration.spiel_prozessname,
+            ping_ziele_wan=self._konfiguration.ping_ziele_wan,
+            datenverzeichnis=self._konfiguration.datenverzeichnis,
+        )
+        self._benutzer_label.config(text=self._benutzer_text())
+        self._status_label.config(text=self._zustand.status_satz())
+        logger.info("Login-Knopf: erfolgreich auf Benutzer %s umgeschaltet.",
+                    ergebnis.benutzer)
 
     def _aktualisieren_periodisch(self) -> None:
         """Aktualisiert den Ampel-Satz und plant den naechsten Aufruf erneut.

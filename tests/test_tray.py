@@ -1,17 +1,25 @@
 """Tests der Tray-Ampellogik (GUI-frei, injizierte Zeit), des Delta-Knopfs,
-des Bericht-Knopfs (Ticket #31) und der fehlertoleranten Tray-Icon-Bindung
-(Ticket #47)."""
+des Bericht-Knopfs (Ticket #31), der fehlertoleranten Tray-Icon-Bindung
+(Ticket #47) und der GUI-freien Re-Login-Logik (Ticket #48)."""
 
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
+from fritzboxanalyse.fritzbox import (
+    FritzboxNichtErreichbar,
+    FritzboxRechteFehlt,
+    FritzboxZugangVerweigert,
+    FritzboxZugriff,
+)
+from fritzboxanalyse.konfig import Konfiguration
 from fritzboxanalyse.speicher import EreignisTyp, Speicher
 from fritzboxanalyse.tray import (  # noqa: PLC2701 (Testzugriff auf _bericht_knopf_gedrueckt)
     AUFFAELLIGKEIT_FENSTER_S,
     NICHT_ERREICHBAR_SCHWELLE_S,
     Ampel,
+    LoginZustand,
     TrayIcon,
     TrayZustand,
     _bericht_knopf_gedrueckt,
@@ -355,3 +363,153 @@ def test_stoppen_faengt_exception_aus_stop_ab(
     with caplog.at_level("ERROR"):
         tray.stoppen()  # darf nicht nach aussen werfen
     assert "Tray-Icon-Stopp fehlgeschlagen" in caplog.text
+
+
+# -- LoginZustand (Ticket #48, Einloggen-Knopf) ------------------------------
+#
+# Testkonzept 4.4 Stufe 1: reine Fachlogik, kein tkinter, kein echtes
+# TR-064 -- der injizierbare ``verbinder`` (dieselbe Rolle wie
+# ``FritzboxVerbinder`` bei ``verbinden_mit_fallback``/``AssistentZustand``)
+# faengt sowohl den Erfolgsfall als auch alle drei Fehlerarten ab, analog zu
+# test_einrichtung.py.
+
+
+class _FakeZugriff:
+    hat_dsl = True
+
+
+def _fallback_ok(*_a: object, **_k: object) -> FritzboxZugriff:
+    return _FakeZugriff()  # type: ignore[return-value]
+
+
+def _fallback_scheitert(fehler: Exception) -> object:
+    def verbinder(*_a: object, **_k: object) -> FritzboxZugriff:
+        raise fehler
+
+    return verbinder
+
+
+@pytest.fixture
+def login_konfiguration(tmp_path: Path) -> Konfiguration:
+    return Konfiguration(
+        fritzbox_adresse="fritz.box",
+        fritzbox_fallback_adresse="192.168.178.1",
+        fritzbox_benutzer="messuser",
+        spiel_prozessname="TheDivision2.exe",
+        ping_ziele_wan=("1.1.1.1", "9.9.9.9"),
+        datenverzeichnis=tmp_path,
+    )
+
+
+def test_mit_gespeichertem_passwort_erfolgreich(
+    login_konfiguration: Konfiguration,
+) -> None:
+    zustand = LoginZustand(
+        login_konfiguration,
+        verbinder=_fallback_ok,  # type: ignore[arg-type]
+        passwort_lesen_fn=lambda benutzer: "geheim",
+    )
+    ergebnis = zustand.mit_gespeichertem_passwort()
+    assert ergebnis.erfolgreich is True
+    assert ergebnis.benutzer == "messuser"
+    assert isinstance(ergebnis.zugriff, _FakeZugriff)
+
+
+def test_mit_gespeichertem_passwort_ohne_eintrag_liefert_fehlertext(
+    login_konfiguration: Konfiguration,
+) -> None:
+    zustand = LoginZustand(
+        login_konfiguration,
+        verbinder=_fallback_ok,  # type: ignore[arg-type]
+        passwort_lesen_fn=lambda benutzer: None,
+    )
+    ergebnis = zustand.mit_gespeichertem_passwort()
+    assert ergebnis.erfolgreich is False
+    assert "kein Passwort gespeichert" in (ergebnis.fehlertext or "")
+
+
+@pytest.mark.parametrize(
+    ("fehler", "erwarteter_text"),
+    [
+        (FritzboxZugangVerweigert("abgelehnt"), "abgelehnt"),
+        (FritzboxRechteFehlt("kein Recht"), "Einstellungen"),
+        (FritzboxNichtErreichbar("kein Netz"), "nicht gefunden"),
+    ],
+)
+def test_mit_gespeichertem_passwort_fehlerarten(
+    login_konfiguration: Konfiguration, fehler: Exception, erwarteter_text: str
+) -> None:
+    zustand = LoginZustand(
+        login_konfiguration,
+        verbinder=_fallback_scheitert(fehler),  # type: ignore[arg-type]
+        passwort_lesen_fn=lambda benutzer: "geheim",
+    )
+    ergebnis = zustand.mit_gespeichertem_passwort()
+    assert ergebnis.erfolgreich is False
+    assert erwarteter_text in (ergebnis.fehlertext or "")
+    # Sicherheitsvorgabe (CLAUDE.md/KONZEPT.md §4): kein Passwort im Fehlertext.
+    assert "geheim" not in (ergebnis.fehlertext or "")
+
+
+def test_mit_neuen_zugangsdaten_leeres_passwort_ohne_netzzugriff(
+    login_konfiguration: Konfiguration,
+) -> None:
+    aufrufe: list[str] = []
+
+    def verbinder(*_a: object, **_k: object) -> FritzboxZugriff:
+        aufrufe.append("aufgerufen")
+        return _FakeZugriff()  # type: ignore[return-value]
+
+    zustand = LoginZustand(login_konfiguration, verbinder=verbinder)  # type: ignore[arg-type]
+    ergebnis = zustand.mit_neuen_zugangsdaten("user", "")
+    assert ergebnis.erfolgreich is False
+    assert "Passwort" in (ergebnis.fehlertext or "")
+    assert aufrufe == []  # kein Netzzugriff bei leerem Passwort
+
+
+def test_mit_neuen_zugangsdaten_erfolgreich_speichert(
+    login_konfiguration: Konfiguration, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gespeichert: dict[str, str] = {}
+    monkeypatch.setattr(
+        "fritzboxanalyse.konfig.passwort_speichern",
+        lambda b, p: gespeichert.update(benutzer=b, passwort=p),
+    )
+    zustand = LoginZustand(login_konfiguration, verbinder=_fallback_ok)  # type: ignore[arg-type]
+    ergebnis = zustand.mit_neuen_zugangsdaten("neuer_benutzer", "neuesgeheim")
+    assert ergebnis.erfolgreich is True
+    assert ergebnis.benutzer == "neuer_benutzer"
+    assert gespeichert == {"benutzer": "neuer_benutzer", "passwort": "neuesgeheim"}
+    inhalt = (login_konfiguration.datenverzeichnis / "konfig.ini").read_text(
+        encoding="utf-8"
+    )
+    assert "benutzer = neuer_benutzer" in inhalt
+
+
+@pytest.mark.parametrize(
+    "fehler",
+    [
+        FritzboxZugangVerweigert("abgelehnt"),
+        FritzboxRechteFehlt("kein Recht"),
+        FritzboxNichtErreichbar("kein Netz"),
+    ],
+)
+def test_mit_neuen_zugangsdaten_fehlerfall_speichert_nicht(
+    login_konfiguration: Konfiguration,
+    monkeypatch: pytest.MonkeyPatch,
+    fehler: Exception,
+) -> None:
+    aufrufe: list[str] = []
+    monkeypatch.setattr(
+        "fritzboxanalyse.konfig.passwort_speichern",
+        lambda b, p: aufrufe.append("gespeichert"),
+    )
+    zustand = LoginZustand(
+        login_konfiguration, verbinder=_fallback_scheitert(fehler)  # type: ignore[arg-type]
+    )
+    ergebnis = zustand.mit_neuen_zugangsdaten("user", "falsch")
+    assert ergebnis.erfolgreich is False
+    assert aufrufe == []  # kein Speichern bei fehlgeschlagenem Live-Test
+    # Konfig-Datei darf nicht durch benutzer_speichern() veraendert worden sein.
+    ini_pfad = login_konfiguration.datenverzeichnis / "konfig.ini"
+    assert not ini_pfad.is_file()
