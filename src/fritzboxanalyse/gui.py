@@ -50,12 +50,25 @@ je tatsaechlich zu messen. Das ist Teil der in diesem Ticket verlangten
 Verdrahtung ("GUI-Hauptprogramm als Einstiegspunkt"), nicht eine inhaltliche
 Erweiterung von ``monitor.py``/``tray.py`` selbst (deren Fachlogik
 unveraendert bleibt).
+
+**Einzelinstanz-Schutz (Ticket #46):** ``main()`` prueft ganz am Anfang
+-- vor ``konfiguration_laden()`` und jedem FritzBox-Zugriff -- ueber
+:func:`fritzboxanalyse.einzelinstanz.instanz_pruefen`, ob bereits eine
+andere Instanz laeuft (systemweiter Named Mutex, siehe dortiger
+Moduldocstring fuer die Begruendung gegen Lock-Datei/pywin32). Bei
+erkanntem Doppelstart zeigt ``_doppelstart_melden()`` eine
+``tkinter.messagebox``-Rueckmeldung und der Prozess beendet sich mit
+``EXIT_CODE_DOPPELSTART`` (3), ohne dass Konfiguration geladen oder
+Messwerte erzeugt werden.
 """
 
 import logging
 import sys
+import tkinter
+from tkinter import messagebox
 
 from fritzboxanalyse.einrichtung import EinrichtungsFenster, standard_screenshots_dir
+from fritzboxanalyse.einzelinstanz import instanz_pruefen
 from fritzboxanalyse.fritzbox import (
     FritzboxNichtErreichbar,
     FritzboxRechteFehlt,
@@ -76,6 +89,38 @@ from fritzboxanalyse.tray import TrayIcon, TrayZustand
 __all__ = ["main", "verbinden_mit_gespeicherten_zugangsdaten"]
 
 logger = logging.getLogger(__name__)
+
+# Exit-Code fuer den erkannten Doppelstart-Abbruch (Ticket #46) -- bewusst
+# ungleich den bestehenden Codes 0 (Erfolg), 1 (Konfigurationsfehler), 2
+# (kein FritzBox-Zugriff), damit der Fall eindeutig von aussen (z. B. per
+# Prozessbeobachtung/Testskript) unterscheidbar bleibt.
+EXIT_CODE_DOPPELSTART = 3
+
+
+def _doppelstart_melden() -> None:
+    """Zeigt die Doppelstart-Rueckmeldung an (Akzeptanzkriterium (b)).
+
+    ``wurzel.withdraw()`` versteckt nur das (ungenutzte) Root-Fenster --
+    der eigentliche ``messagebox.showinfo``-Dialog bleibt ein eigenes,
+    sichtbares Win32-Fenster (Klasse ``#32770``). Real per Win32-
+    ``EnumWindows``/``GetClassName``/``IsWindowVisible`` verifiziert
+    (Ticket #46): das Root-Fenster (Klasse ``TkTopLevel``) ist wie
+    beabsichtigt unsichtbar, der Dialog selbst ``IsWindowVisible() ==
+    True``. Zusaetzliche Versuche, den Dialog per ``-topmost``/
+    ``focus_force``/fester ``geometry`` in den Vordergrund zu zwingen,
+    wurden verworfen -- ein realer Testlauf zeigte, dass diese Kombination
+    den modalen Dialog sofort (ohne Nutzerinteraktion) wieder schliesst,
+    statt ihn zu blockieren.
+    """
+    wurzel = tkinter.Tk()
+    wurzel.withdraw()
+    messagebox.showinfo(
+        "LeitungsWaechter laeuft bereits",
+        "LeitungsWaechter laeuft bereits im Hintergrund.\n\n"
+        "Bitte pruefen Sie den Tray-Symbolbereich (unten rechts neben der"
+        " Uhr, ggf. im ausklappbaren Bereich fuer versteckte Symbole).",
+    )
+    wurzel.destroy()
 
 
 def _assistent_zeigen(konfiguration: Konfiguration) -> None:
@@ -149,6 +194,12 @@ def main() -> int:
         level=logging.INFO,
         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
     )
+    # Einzelinstanz-Schutz (Ticket #46): ganz am Anfang, vor jedem
+    # Konfigurations-Laden oder FritzBox-Zugriff -- eine erkannte zweite
+    # Instanz darf keinerlei Nebenwirkung (Messwerte, TR-064-Last) erzeugen.
+    if instanz_pruefen():
+        _doppelstart_melden()
+        return EXIT_CODE_DOPPELSTART
     try:
         konfiguration = konfiguration_laden()
     except KonfigFehler as fehler:

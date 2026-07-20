@@ -115,6 +115,7 @@ def test_main_zeigt_assistent_wenn_zugangsdaten_unbekannt(
     konfiguration: Konfiguration, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     aufrufe: list[str] = []
+    monkeypatch.setattr(gui, "instanz_pruefen", lambda: False)
     monkeypatch.setattr(gui, "konfiguration_laden", lambda: konfiguration)
     monkeypatch.setattr(gui, "zugangsdaten_bekannt", lambda k: False)
     monkeypatch.setattr(
@@ -137,6 +138,7 @@ def test_main_ueberspringt_assistent_wenn_zugangsdaten_bekannt(
     konfiguration: Konfiguration, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     aufrufe: list[str] = []
+    monkeypatch.setattr(gui, "instanz_pruefen", lambda: False)
     monkeypatch.setattr(gui, "konfiguration_laden", lambda: konfiguration)
     monkeypatch.setattr(gui, "zugangsdaten_bekannt", lambda k: True)
     monkeypatch.setattr(
@@ -158,6 +160,7 @@ def test_main_ueberspringt_assistent_wenn_zugangsdaten_bekannt(
 def test_main_bricht_ab_wenn_keine_verbindung_zustandekommt(
     konfiguration: Konfiguration, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(gui, "instanz_pruefen", lambda: False)
     monkeypatch.setattr(gui, "konfiguration_laden", lambda: konfiguration)
     monkeypatch.setattr(gui, "zugangsdaten_bekannt", lambda k: True)
     monkeypatch.setattr(
@@ -165,3 +168,54 @@ def test_main_bricht_ab_wenn_keine_verbindung_zustandekommt(
     )
     code = gui.main()
     assert code == 2
+
+
+# -- main(): Einzelinstanz-Schutz (Ticket #46) -------------------------------
+
+
+def test_main_meldet_doppelstart_und_beendet_sich_ohne_konfiguration_zu_laden(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Bei erkanntem Doppelstart darf main() keine Nebenwirkung erzeugen.
+
+    Insbesondere darf konfiguration_laden() nicht aufgerufen werden --
+    Akzeptanzkriterium (c) aus Ticket #46 verlangt, dass die zweite Instanz
+    die erste in keiner Weise stoert (kein Konfigurations-Zugriff, keine
+    FritzBox-Verbindung, keine Messwerte).
+    """
+    aufrufe: list[str] = []
+    monkeypatch.setattr(gui, "instanz_pruefen", lambda: True)
+    monkeypatch.setattr(
+        gui, "_doppelstart_melden", lambda: aufrufe.append("meldung")
+    )
+    monkeypatch.setattr(
+        gui,
+        "konfiguration_laden",
+        lambda: aufrufe.append("konfiguration_laden"),  # type: ignore[func-returns-value]
+    )
+    code = gui.main()
+    assert code == gui.EXIT_CODE_DOPPELSTART
+    assert aufrufe == ["meldung"]
+
+
+def test_main_laeuft_normal_wenn_keine_zweite_instanz_erkannt(
+    konfiguration: Konfiguration, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    aufrufe: list[str] = []
+    monkeypatch.setattr(gui, "instanz_pruefen", lambda: False)
+    monkeypatch.setattr(
+        gui, "_doppelstart_melden", lambda: aufrufe.append("meldung")
+    )
+    monkeypatch.setattr(gui, "konfiguration_laden", lambda: konfiguration)
+    monkeypatch.setattr(gui, "zugangsdaten_bekannt", lambda k: True)
+    monkeypatch.setattr(
+        gui,
+        "verbinden_mit_gespeicherten_zugangsdaten",
+        lambda k: FakeZugriff(),  # type: ignore[return-value]
+    )
+    monkeypatch.setattr(
+        gui, "_tray_mit_monitor_zeigen", lambda k, z: aufrufe.append("tray")
+    )
+    code = gui.main()
+    assert code == 0
+    assert aufrufe == ["tray"]
