@@ -177,6 +177,20 @@ def verbinden_mit_gespeicherten_zugangsdaten(
         return None
 
 
+def _monitor_starten(
+    konfiguration: Konfiguration, zugriff: FritzboxZugriff, zustand: TrayZustand
+) -> Monitor:
+    """Baut einen neuen, bereits gestarteten :class:`Monitor` fuer ``zustand``."""
+    monitor = Monitor(
+        konfiguration,
+        zugriff,
+        bei_poll_erfolg=zustand.poll_erfolgreich,
+        bei_ereignis=zustand.ereignis_gemeldet,
+    )
+    monitor.starten()
+    return monitor
+
+
 def _hauptfenster_mit_monitor_zeigen(
     konfiguration: Konfiguration, zugriff: FritzboxZugriff
 ) -> None:
@@ -199,25 +213,59 @@ def _hauptfenster_mit_monitor_zeigen(
     Schliessen des Hauptfensters ueber dessen ``bei_beenden``-Hook sauber
     gestoppt -- ``finally`` bleibt zusaetzlich als Netz fuer den Fall, dass
     ``ausfuehren()`` selbst mit einer Exception endet.
+
+    **Einloggen-Knopf (Ticket #48):** ``_laufender_monitor`` ist eine
+    Ein-Element-Liste statt einer einfachen Variable, damit der innere
+    Callback ``_login_umschalten`` sie per Closure mutieren kann (eine
+    Klasse waere hier Overengineering fuer einen einzigen veraenderlichen
+    Verweis). ``HauptFenster`` ruft ``_login_umschalten`` erst NACH einem
+    bereits erfolgreichen, live-getesteten Verbindungsaufbau auf (siehe
+    ``LoginZustand``/``HauptFenster._login_erfolgreich`` in tray.py) -- die
+    dort verlangte Reihenfolge "neue Verbindung zuerst, dann alten Monitor
+    stoppen" (Ticket #48 Punkt 6) ist hier dadurch automatisch erfuellt:
+    diese Funktion bekommt den neuen ``zugriff`` bereits fertig aufgebaut
+    uebergeben und stoppt den alten Monitor erst, nachdem der neue Monitor
+    schon steht. Ein neuer ``TrayZustand`` wird bewusst erzeugt (Begruendung
+    siehe ``HauptFenster``-Klassendocstring, Abschnitt
+    "TrayZustand-Handling").
     """
     zustand = TrayZustand()
-    monitor = Monitor(
-        konfiguration,
-        zugriff,
-        bei_poll_erfolg=zustand.poll_erfolgreich,
-        bei_ereignis=zustand.ereignis_gemeldet,
-    )
-    monitor.starten()
+    monitor = _monitor_starten(konfiguration, zugriff, zustand)
     tray = TrayIcon(zustand, konfiguration.db_pfad)
+    _laufender_monitor = [monitor]
+
+    def _login_umschalten(benutzer: str, neuer_zugriff: FritzboxZugriff) -> TrayZustand:
+        # Aktuelle Konfiguration (mit neuem Benutzernamen) frisch laden statt
+        # nur das benutzer-Feld lokal zu ersetzen -- konsistent mit dem
+        # bestehenden Muster nach dem Assistenten (siehe main(), Kommentar
+        # "Assistent speichert Zugangsdaten bei Erfolg selbst").
+        neue_konfiguration = konfiguration_laden()
+        neuer_zustand = TrayZustand()
+        neuer_monitor = _monitor_starten(
+            neue_konfiguration, neuer_zugriff, neuer_zustand
+        )
+        # Erst NACHDEM der neue Monitor erfolgreich steht, den alten stoppen
+        # -- Ticket #48 Punkt 6 ("nie umgekehrt, sonst Totalausfall bei
+        # fehlgeschlagenem Login"). An dieser Stelle ist ein Fehlschlag
+        # aber bereits ausgeschlossen: HauptFenster ruft diesen Callback
+        # erst nach erfolgreichem Live-Test auf (siehe Docstring oben).
+        _laufender_monitor[0].stoppen()
+        _laufender_monitor[0] = neuer_monitor
+        logger.info("Monitor nach Login-Wechsel neu gestartet (Benutzer %s)", benutzer)
+        return neuer_zustand
 
     def _aufraeumen() -> None:
         tray.stoppen()
-        monitor.stoppen()
+        _laufender_monitor[0].stoppen()
 
     try:
         tray.versuchen_zu_starten()
         hauptfenster = HauptFenster(
-            zustand, konfiguration.db_pfad, bei_beenden=_aufraeumen
+            zustand,
+            konfiguration.db_pfad,
+            konfiguration=konfiguration,
+            bei_erfolgreichem_login=_login_umschalten,
+            bei_beenden=_aufraeumen,
         )
         hauptfenster.ausfuehren()
     finally:
