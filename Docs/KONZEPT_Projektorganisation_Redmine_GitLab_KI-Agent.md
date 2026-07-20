@@ -1,6 +1,6 @@
 # Konzept: Autonome Projektbearbeitung mit Redmine + GitLab durch einen KI-Agenten
 
-**Status:** ENTWURF v2.5 — wird am Projekt FritzBoxAnalyse erprobt; nach
+**Status:** ENTWURF v2.6 — wird am Projekt FritzBoxAnalyse erprobt; nach
 Bewährung Übernahme ins DokuWiki.
 **Datum:** 2026-07-18 (v2: Autonomie-Leitprinzip; v2.1: Vollrechte für die
 Agentenrolle umgesetzt, Rollenwechsel-Selbstreview ergänzt) / 2026-07-19
@@ -23,7 +23,15 @@ Regeln G13 (Traceability in beide Richtungen — auch von GitLab-Branch/MR/
 Commit zurück zum Redmine-Ticket, nicht nur umgekehrt wie bisher bei G12)
 und G14 (Zeitschätzung `estimated_hours` beim Anlegen jedes Tickets,
 realer Aufwand als Textvermerk in der Abschlussnotiz statt über die für
-die KI-Agent-Rolle gesperrte native Zeitbuchung))
+die KI-Agent-Rolle gesperrte native Zeitbuchung); v2.6, selber Tag: zweite
+Retrospektive nach M3/M4 (Tickets #29–#48) — neue Regel G15
+(fokus-neutrale GUI-Realtests, nach einem realen `SetForegroundWindow`-
+Vorfall), Testkonzept (4.4) um eine vierte Stufe „GUI-Realtest,
+fokus-neutral" samt konkreter tkinter-Testmethode erweitert, neuer
+Lessons-Learned-Unterabschnitt mit fünf bewährten und vier zu
+korrigierenden Mustern, darunter ein durch Nutzerfeedback ausgelöster
+Architekturwechsel (Ticket #47: immer ein Hauptfenster statt reiner
+Tray-Abhängigkeit) und die Unterscheidung Testartefakt vs. echter Bug)
 **Erprobungsumgebung:** Redmine-Projekt `fritzboxanalyse` (ID 2) +
 GitLab-Projekt `tools/fritzboxanalyse` (ID 123) auf gitserver.
 **Zielgruppe:** KI-Agenten ab Claude Sonnet 5 (bzw. jeweilige
@@ -130,6 +138,113 @@ Meilensteine unter diesem Konzept.
   eigener Branch, eigener MR), aber das Muster „Realtest deckt Bug auf →
   sofort eigenes Fehler-Ticket, nicht im laufenden Ticket mit erledigen"
   stand nirgends explizit. → in 4.4 festgehalten.
+
+### Zweite Retrospektive (nach M3/M4, 2026-07-20)
+
+Datengrundlage: Tickets #29–#48 (M3 Korrelation+Bericht, M4 EXE-Build),
+darunter drei rein aus Realtests entstandene Zusatztickets (#44, #45,
+#46/#47/#48 als zusammenhängende Kette) und ein Ticket, das durch direktes
+Nutzerfeedback auf ein bereits gemergtes Ticket entstand.
+
+#### Hat sich bewährt (unverändert weiterführen)
+
+- **Parallele Hintergrund-Agenten mit knapper, vollständiger Auftragskapselung
+  funktionieren zuverlässig über mehrere Tickets hinweg** (#30–#48 liefen
+  überwiegend als eigenständige Agent-Läufe). Voraussetzung: der Auftrag
+  enthält Ticket-Text, Datei-Fundstellen, Regelverweise (G-Nummern) und
+  eine explizite Randbedingung „bei echter Rückfrage: Ticket auf
+  Rückfrage, sonst eigenständig entscheiden" — dann kommt kaum
+  Rückkopplungsbedarf zum koordinierenden Agenten auf.
+- **Ein durch Realtest entdecktes Architektur-Loch wird wie ein
+  Realtest-Bug behandelt (4.4), nicht heimlich mitgeflickt:** Ticket #32
+  (Nuitka-Build) deckte auf, dass Assistent und Tray nie zu einem
+  laufenden GUI-Programm verdrahtet waren (nur die Konsolenversion
+  startete). Statt das im laufenden Build-Ticket zu reparieren, entstand
+  sofort Ticket #44 mit `blocks`-Relation zum abhängigen Ticket #33 (der
+  Smoke-Test brauchte genau diese Verdrahtung) — dieselbe Disziplin wie
+  bei reinen Bugs, jetzt auch für fehlende Funktionalität bestätigt.
+- **Root-Cause-Eingrenzung durch systematisches Ausschlussverfahren
+  verhindert sinnlose Fixes gegen ein Nicht-Problem:** Beim „Tray-Icon
+  erscheint nicht"-Befund (→ Ticket #34/Bericht) wurde in klaren Schritten
+  eingegrenzt: Direktstart ohne Nuitka zeigt denselben Fehler (nicht
+  build-spezifisch) → ein Projekt-unabhängiges pystray-Minimalbeispiel
+  zeigt denselben Fehler (nicht code-spezifisch) → `explorer.exe`-Neustart
+  ändert nichts (naheliegende Hypothese widerlegt, nicht nur angenommen)
+  → direkter Win32-API-Test (`Shell_NotifyIcon` liefert `FALSE`) bestätigt
+  einen echten Systemzustand außerhalb des Codes. Ergebnis: **kein**
+  Fehler-Ticket gegen den eigenen Code angelegt, weil keins nötig war —
+  stattdessen ein Befund-Bericht. Die Reihenfolge „unwahrscheinlichste
+  eigene Ursache zuletzt ausschließen, externe Systemursache erst danach
+  behaupten" ist derselbe Grundgedanke wie G11, hier erstmals bei einem
+  Darstellungs- statt einem Redmine/GitLab-Verhalten angewendet.
+- **Nutzerfeedback auf ein Symptom kann zu Recht eine Architekturregel
+  statt nur einen Bugfix auslösen:** Aus der Beobachtung „Tray-Icon ist
+  auf diesem System nicht sichtbar" entstand nicht nur ein Befund-Bericht,
+  sondern (Ticket #47, direkte Vorgabe Jörg) die Grundsatzentscheidung
+  „es muss immer ein Fenster geben, das Tray-Icon wird optional" — weil
+  die Tragweite über das Einzelsymptom hinausging (mögliches Risiko auch
+  auf dem Zielsystem in Eckernförde, Laien-Nutzer ohne Fernwartung). Die
+  Unterscheidung „ist das nur mein Symptom oder ein grundsätzliches
+  Robustheitsproblem" lohnt sich als bewusste Zwischenfrage, bevor ein
+  Ticket geschrieben wird.
+- **Folgeticket mit `precedes`-Beziehung statt gleichzeitiger Bearbeitung
+  verhindert Merge-Konflikte durch parallele Agenten auf denselben
+  Dateien:** Ticket #47 (Architekturänderung an `gui.py`/`tray.py`) wurde
+  bewusst erst gestartet, nachdem #46 (kleinerer Fix an denselben Dateien)
+  bereits gemergt war — mit `precedes`-Relation von vornherein gesetzt,
+  statt beide Agent-Läufe gleichzeitig laufen zu lassen und hinterher zu
+  koordinieren.
+
+#### Muss angepasst werden (Vorfälle in dieser Session, konkret)
+
+- **Ein Subagent kann durch ein Session-/Nutzungslimit mitten in der
+  Arbeit abbrechen — der Zwischenstand blieb aber vollständig
+  rekonstruierbar.** Bei Ticket #48 endete der bearbeitende Agent mit
+  `status: failed` (API-Nutzungslimit) exakt während des abschließenden
+  Realtests. Branch war angelegt, Code lag vollständig, aber uncommitted,
+  im Arbeitsverzeichnis; Tests liefen bereits grün. Der koordinierende
+  Agent konnte den Stand vollständig übernehmen (Diff gegenlesen, G10-
+  Review nachholen, Realtest fortsetzen, committen/mergen/Ticket
+  abschließen), **weil nichts nur im Kontext des abgebrochenen Agenten
+  existierte** — alles war entweder im Dateisystem oder in der Git-
+  Historie sichtbar. → Lehre: Zwischenstände dürfen sich nie auf
+  „der Agent hat es sich schon gemerkt" verlassen; solange Branch +
+  Working-Tree-Diff + (ggf.) eine Zwischennotiz im Ticket den Stand
+  vollständig tragen, ist ein Abbruch verkraftbar und kein Datenverlust.
+- **Automatisierte GUI-Realtests dürfen den Fokus/die Eingabe des
+  arbeitenden Menschen nicht stören.** Beim Realtest von Ticket #48 wurde
+  zunächst `SetForegroundWindow` genutzt, um ein Testfenster für die
+  Win32-Verifikation in den Vordergrund zu holen — das riss dem Nutzer
+  sein gerade sichtbares Arbeitsfenster weg. Sofort korrigiert auf eine
+  fokus-neutrale Methode (Tk-Widget-`.invoke()` direkt im GUI-Thread des
+  zu testenden Programms aufgerufen, kein Cursor-/Fokuswechsel). → Neue
+  Ergänzung zu G6/4.4 unten: reale GUI-Tests dürfen die aktive
+  Nutzer-Sitzung nicht sichtbar stören; wo ein Fenster testbedingt kurz
+  entstehen muss, ohne Fokusraub arbeiten.
+- **`SendMessage`/`PostMessage` mit `BM_CLICK` bzw. `WM_LBUTTONDOWN/UP`
+  gegen Fensterkoordinaten funktioniert bei tkinter-Widgets unter Windows
+  nicht zuverlässig** (getestet an `tk.Button` in Ticket #48) — Tcl/Tk
+  verarbeitet Eingaben über eine eigene Ereignisschleife, native
+  Win32-Button-Notifications kommen dort nicht an. Funktionierender Ersatz
+  für tkinter-GUI-Realtests: das Ziel-Widget-Objekt direkt ansprechen
+  (`widget.invoke()` für Buttons, `widget.insert()`/`.delete()` für
+  Entry-Felder), im GUI-Thread über `fenster.after(0, fn)` ausgeführt und
+  per `threading.Event` synchron abgewartet, da tkinter nicht thread-sicher
+  von außen aufgerufen werden darf.
+- **Testartefakte können wie echte Bugs aussehen, wenn mehrere eigene
+  Testläufe unkoordiniert parallel laufen.** Bei der Verifikation von
+  Ticket #48 erzeugten zwei nacheinander gestartete, nicht sauber beendete
+  eigene Testskript-Läufe (einer davon nach dem Fokus-Vorfall abrupt per
+  `Stop-Process -Force` beendet) zeitweise doppelte Messwerte in der
+  lokalen Entwicklungsdatenbank — auf den ersten Blick ein Verdacht gegen
+  die neu geschriebene Umschalt-Logik selbst. Erst eine genaue
+  Zeitstempel-/`rowid`-Analyse (Reihenfolge der Einträge, Deckung mit den
+  bekannten Startzeiten der eigenen Testläufe) klärte, dass es sich um ein
+  Test-Artefakt handelte, nicht um einen Fehler im geprüften Code. → Lehre:
+  vor einem Bug-Ticket aus einem Realtest-Befund prüfen, ob der Testaufbau
+  selbst (parallele/nicht sauber beendete eigene Prozesse) die Ursache sein
+  könnte — dieselbe Grundregel wie G11, hier auf die eigene Testumgebung
+  statt auf Redmine/GitLab-Zustand angewendet.
 
 ---
 
@@ -507,6 +622,19 @@ neue Info) — solche Tickets haben in der nächsten Session Vorrang.
     und realem Aufwand gehören — analog zu G8 — bei Tragweite über ein
     Einzelticket hinaus ins Redmine-Wiki (z. B. „Tickets mit
     TR-064-Realtest dauern im Schnitt Faktor X länger als geschätzt").
+- **G15 — Reale GUI-Tests dürfen die aktive Nutzer-Sitzung nicht stören
+  (Vorfall 2026-07-20, siehe 0a):** Automatisierte Verifikation gegen ein
+  echtes GUI-Fenster (Pflicht bei GUI-Tickets, siehe 4.4 Stufe 4) darf dem
+  Menschen, der parallel am selben System arbeitet, nicht sichtbar in die
+  Quere kommen. Konkret verboten: `SetForegroundWindow` oder andere Wege,
+  ein Testfenster gewaltsam vor die aktuell sichtbare Arbeit des Nutzers
+  zu holen; echte Cursor-Bewegung/Maus-Klicks (`SetCursorPos`+
+  `mouse_event`) auf Bildschirmkoordinaten, die zufällig über anderen
+  Fenstern liegen können. Stattdessen: Ziel-Widgets direkt ansprechen
+  (siehe 4.4 für das konkrete tkinter-Verfahren), Fensterinteraktion ohne
+  Fokuswechsel. Ein Testfenster darf technisch bedingt kurz entstehen
+  (z. B. `tk.Tk()` erzeugt zwangsläufig ein reales Fenster), aber ohne den
+  Fokus/die Eingabesitzung des Menschen zu übernehmen.
 
 ### 4.4 Testkonzept: Erzeugen, Ausführen, Beurteilen
 
@@ -537,6 +665,25 @@ Ticket braucht, hängt vom Akzeptanzkriterium ab, nicht von Bequemlichkeit:
    genügen **nicht** als Endnachweis für Systemkontakt-Code — das war in
    M1/M2 durchgehend so (Tickets #12, #15, #16, #18, #21, #22) und bleibt
    Pflicht.
+4. **GUI-Realtest, fokus-neutral (neu, aus M3/M4 abgeleitet, siehe 0a und
+   G15).** Für Tickets mit tkinter-Oberfläche (Hauptfenster, Dialoge)
+   reicht ein Realtest gegen das echte System (Stufe 3) allein nicht, weil
+   die Bedienbarkeit selbst geprüft werden muss — aber echte Maus-/
+   Fokus-Simulation (`SetForegroundWindow`, `SetCursorPos`+`mouse_event`,
+   `PostMessage`/`SendMessage` mit `BM_CLICK` oder
+   `WM_LBUTTONDOWN`/`WM_LBUTTONUP`) ist gegen tkinter-Widgets sowohl
+   unzuverlässig (Tcl/Tk-Ereignisschleife reagiert nicht zuverlässig auf
+   native Win32-Button-Notifications, real getestet in Ticket #48) als
+   auch riskant (G15 — kann dem parallel arbeitenden Menschen den Fokus
+   rauben). Stattdessen: das zu testende Programm im Hintergrund-Thread
+   starten (`threading.Thread(target=<einstiegsfunktion>, daemon=True)`),
+   das erzeugte Widget-Objekt referenzieren (z. B. per Hook auf
+   `__init__`), Interaktionen über `fenster.after(0, fn)` in den GUI-Thread
+   einschleusen und per `threading.Event` synchron abwarten (tkinter ist
+   nicht thread-sicher für Aufrufe von außen). Buttons per `.invoke()`
+   auslösen, Entry-Felder per `.insert()`/`.delete()` befüllen — das löst
+   exakt denselben Code-Pfad wie ein echter Klick aus, ohne Cursor/Fokus
+   zu bewegen.
 
 **Umgang mit Bugs, die ein Realtest aufdeckt (Regel, aus #21/#22
 abgeleitet):** Ein Realtest deckt einen Fehler auf, der nicht Teil des
@@ -547,6 +694,16 @@ Fehler-Fix gemerged ist; danach wird der Realtest wiederholt, nicht nur
 angenommen, dass der Fix wirkt. Beleg: #15 (Endverifikation) deckte über
 den ersten Reallauf #21 und #22 auf, beide separat abgearbeitet, danach
 erst #15 final erfolgreich wiederholt.
+
+**Vor dem Bug-Ticket prüfen: eigener Testaufbau als Ursache ausschließen
+(neu, aus Ticket #48 abgeleitet, siehe 0a).** Bevor ein während eines
+Realtests beobachteter Fehlerbefund zu einem Bug-Ticket wird, erst prüfen,
+ob der eigene Testaufbau die Ursache sein könnte — insbesondere mehrere
+parallel oder nicht sauber beendete eigene Testläufe/-prozesse
+(Zeitstempel-/`rowid`-Reihenfolge der betroffenen Daten gegen die
+bekannten eigenen Start-/Stoppzeiten prüfen). Derselbe Grundgedanke wie
+G11 (eigene Daten vor externer Ursache), hier auf die eigene
+Testumgebung statt auf Redmine/GitLab-Zustand angewendet.
 
 **Was nicht zählt:** ein Testlauf, dessen Ausgabe nicht tatsächlich
 eingesehen wurde (Exit-Code allein genügt nicht — Windows-`ping` liefert
@@ -650,11 +807,6 @@ GitLab:   https://gitserver.example.invalid        Header: PRIVATE-TOKEN
 - **Lücke 5/6 aus Abschnitt 6** (Branch-Schutz vs. G3-Konvention,
   stille Redmine-Ablehnungen) — beobachten, ob G3/G11 als reine
   Selbstdisziplin ausreichen oder ob technische Absicherung nötig wird.
-- **Testkonzept (4.4)** wurde aus der Erfahrung von M1+M2 abgeleitet
-  (Systemkontakt-lastig: TR-064, Registry, Konsolenprogramme). Prüfen, ob
-  es für M3 (Korrelation/Bericht — HTML/SVG-Erzeugung, kein Systemkontakt)
-  unverändert passt oder eine vierte Stufe braucht (z. B. visuelle/
-  strukturelle Prüfung generierter Artefakte).
 - **G10-Selbstreview** lief bisher immer solo (keine zweite
   Agenteninstanz verfügbar). Sobald eine zweite Identität eingerichtet
   ist, prüfen, ob echte Rollenwechsel-Reviews den Unterschied machen, den
@@ -664,6 +816,26 @@ GitLab:   https://gitserver.example.invalid        Header: PRIVATE-TOKEN
   (Token-Bezug, `--ssl-no-revoke`, Testbefehle) — relevant, sobald ein
   Agent dieses Repo ohne vorherigen Redmine-Kontext öffnet. Bisher nicht
   dringend, da alle Sessions bislang über Redmine gestartet sind.
+- **Subagenten-Abbruch durch Session-/Nutzungslimits (neu v2.6, 0a):** In
+  dieser Session einmal beobachtet (Ticket #48) und folgenlos überstanden,
+  weil der Zwischenstand vollständig im Working Tree lag.
+  Beobachten, ob sich daraus ein Muster ergibt, das eine explizite Regel
+  braucht (z. B. „Zwischenstand alle N Schritte committen, nicht erst am
+  Ticket-Ende" als Sicherheitsnetz) oder ob Einzelfallbehandlung durch den
+  koordinierenden Agenten ausreicht.
+- **G15 (fokus-neutrale GUI-Tests) ist neu und bisher nur an einem
+  Ticket (#48) erprobt** — beobachten, ob die beschriebene
+  `after()`+`Event`-Methode auch bei komplexeren GUI-Abläufen (mehrere
+  verschachtelte Dialoge, Tray-Icon-Interaktion) trägt oder erweitert
+  werden muss.
+- **Tray-Icon-Sichtbarkeitsproblem (Ticket #34, `Shell_NotifyIcon`
+  liefert `FALSE`) ist bisher nur auf dem Entwicklungssystem ENTWICKLUNGSRECHNER
+  beobachtet, Ursache nicht abschließend geklärt** (siehe
+  `Docs/Bericht_2026-07-20_Tray-Icon-Systembefund.md`). Beim Feldtest in
+  Eckernförde (M5) beobachten, ob derselbe Effekt dort auftritt — falls
+  ja, wäre das ein eigenständiges neues Fehler-Ticket wert (das
+  Hauptfenster aus Ticket #47 fängt die Bedienbarkeit zwar auf, aber die
+  Ursache selbst bliebe ungeklärt).
 
 ---
 
@@ -703,4 +875,24 @@ der MR-Beschreibung. Neue Regel G14 — Zeitschätzung beim Anlegen
 nutzbar) und realer Aufwand als Textvermerk in der Abschlussnotiz (native
 Zeitbuchung `time_entries` bleibt für die Rolle mit 403 gesperrt, real
 erneut bestätigt 2026-07-20), damit aus der Differenz zwischen Schätzung
-und Realität gelernt werden kann.*
+und Realität gelernt werden kann. v2.6 (2026-07-20, selber Tag): zweite
+Retrospektive nach den Tickets #29–#48 (M3 Korrelation+Bericht, M4
+EXE-Build). Neue Regel G15 — reale GUI-Tests dürfen die aktive
+Nutzer-Sitzung nicht stören (Anlass: ein `SetForegroundWindow`-Aufruf beim
+Realtest von Ticket #48 riss dem Nutzer sein sichtbares Arbeitsfenster
+weg; korrigiert auf eine fokus-neutrale tkinter-Testmethode). Testkonzept
+(4.4) um Stufe 4 „GUI-Realtest, fokus-neutral" ergänzt (`.invoke()`/
+`after()`/`threading.Event` statt `SendMessage`/`PostMessage`, die gegen
+tkinter-Widgets nachweislich nicht zuverlässig wirken) sowie um die Regel
+„vor einem Bug-Ticket aus einem Realtest-Befund den eigenen Testaufbau als
+Ursache ausschließen" (G11-Grundgedanke auf die Testumgebung übertragen,
+Anlass: Testartefakt durch eigene parallele Testläufe bei Ticket #48 sah
+zunächst wie ein Produktivfehler aus). Neuer Lessons-Learned-Abschnitt
+(0a) mit fünf bewährten Mustern (u. a. Architektur-Lücken wie Realtest-Bugs
+behandeln, Root-Cause-Eingrenzung durch Ausschlussverfahren statt Raten,
+Nutzerfeedback kann zu Recht eine Architekturregel statt nur einen Bugfix
+auslösen — konkret am Übergang von Ticket #34 zu #47 belegt) und vier zu
+korrigierenden Mustern (Subagenten-Abbruch durch Session-Limit blieb ohne
+Datenverlust, weil der Zwischenstand vollständig im Working Tree lag;
+Fokus-Störung bei GUI-Tests; `SendMessage`/`BM_CLICK` wirkungslos gegen
+tkinter; Testartefakte vs. echte Bugs).*
