@@ -120,6 +120,24 @@ def test_leeres_passwort_wird_abgelehnt() -> None:
         konfig.passwort_speichern("messuser", "")
 
 
+def test_zugangsdaten_bekannt_ohne_passwort(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(konfig.keyring, "get_password", lambda dienst, nutzer: None)
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    assert konfig.zugangsdaten_bekannt(k) is False
+
+
+def test_zugangsdaten_bekannt_mit_passwort(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        konfig.keyring, "get_password", lambda dienst, nutzer: "geheim"
+    )
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    assert konfig.zugangsdaten_bekannt(k) is True
+
+
 # -- Regressionstests Reallauf-Abstuerze (Ticket #21) ------------------------
 
 

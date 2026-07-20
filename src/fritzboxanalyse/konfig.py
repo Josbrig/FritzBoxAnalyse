@@ -23,6 +23,7 @@ __all__ = [
     "passwort_lesen",
     "passwort_loeschen",
     "passwort_speichern",
+    "zugangsdaten_bekannt",
 ]
 
 logger = logging.getLogger(__name__)
@@ -145,6 +146,22 @@ def passwort_lesen(benutzer: str) -> str | None:
         raise KonfigFehler(
             f"Credential Manager nicht verfuegbar: {type(fehler).__name__}"
         ) from fehler
+
+
+def zugangsdaten_bekannt(konfiguration: Konfiguration) -> bool:
+    """Ob fuer den konfigurierten Benutzer bereits ein Passwort hinterlegt ist.
+
+    Gemeinsame Kernpruefung fuer Konsolen-Anmeldefluss (``__main__.py``)
+    und GUI-Einstiegspunkt (``gui.py``, Ticket #44) -- entscheidet dort
+    ueber "direkt einloggen" vs. "Zugangsdaten-Dialog/Assistent zeigen",
+    ohne die Pruefung ``passwort_lesen(...) is not None`` an zwei Stellen
+    zu pflegen (Lessons-Learned "Kernfunktions-Wiederverwendung statt
+    Duplikation", Docs/KONZEPT_Projektorganisation_Redmine_GitLab_KI-Agent.md
+    Abschnitt 0a). Prueft nur auf Vorhandensein, nicht auf Gueltigkeit --
+    ein abgelehntes Passwort wird weiterhin erst beim tatsaechlichen
+    Verbindungsversuch erkannt.
+    """
+    return passwort_lesen(konfiguration.fritzbox_benutzer) is not None
 
 
 def passwort_speichern(benutzer: str, passwort: str) -> None:
