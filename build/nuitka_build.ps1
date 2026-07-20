@@ -6,11 +6,22 @@
 .DESCRIPTION
     Baut eine interpreter-freie, einzelne .exe aus src/fritzboxanalyse nach
     Docs/KONZEPT.md Abschnitt 7 und dem python-Regelwerk Abschnitt 18
-    (Ticket #32). Liest die Versionsnummer aus pyproject.toml (nicht hart
-    codiert), bettet die Fehlschlag-Hilfe-Screenshots als Datenverzeichnis
-    ein (siehe src/fritzboxanalyse/einrichtung.py::standard_screenshots_dir)
-    und dokumentiert am Ende die SHA256-Checksumme der erzeugten Binary
+    (Ticket #32, Einstiegspunkt seit Ticket #44: gui.py statt __main__.py).
+    Liest die Versionsnummer aus pyproject.toml (nicht hart codiert), bettet
+    die Fehlschlag-Hilfe-Screenshots als Datenverzeichnis ein (siehe
+    src/fritzboxanalyse/einrichtung.py::standard_screenshots_dir) und
+    dokumentiert am Ende die SHA256-Checksumme der erzeugten Binary
     (python-Regelwerk 18.10).
+
+    Einstiegspunkt gui.py (Ticket #44) statt der bisherigen Konsolenversion
+    __main__.py: gui.py zeigt bei fehlenden Zugangsdaten den Einrichtungs-
+    assistenten, danach (bzw. sofort bei bekannten Zugangsdaten) das
+    Tray-Icon mit laufendem Hintergrund-Monitor -- die vom Endnutzer
+    (Laie in Eckernfoerde) tatsaechlich zu bedienende Programmform.
+    --windows-console-mode=disable unterdrueckt das Konsolenfenster, das
+    Nuitkas Standardmodus 'force' sonst zusaetzlich zu Assistent/Tray
+    oeffnen wuerde (verifiziert per `nuitka --help`, python-Regelwerk 18.3
+    verlangt Recherche statt Raten bei Nuitka-Flags).
 
     Nuitka-Plugins/Flags folgen aus einer echten Recherche im installierten
     Nuitka-Paket (nicht geraten):
@@ -49,7 +60,7 @@ $ErrorActionPreference = "Stop"
 
 $ProjektWurzel = Resolve-Path (Join-Path $PSScriptRoot "..")
 $PyprojectPfad = Join-Path $ProjektWurzel "pyproject.toml"
-$EinstiegPfad = Join-Path $ProjektWurzel "src\fritzboxanalyse\__main__.py"
+$EinstiegPfad = Join-Path $ProjektWurzel "src\fritzboxanalyse\gui.py"
 $ScreenshotsQuelle = Join-Path $ProjektWurzel "Docs\screenshots"
 
 if (-not (Test-Path $VenvPython)) {
@@ -78,6 +89,9 @@ Write-Host "Baue $AusgabeName.exe ..." -ForegroundColor Cyan
 
 # --standalone --onefile: interpreter-freies Einzel-Binary (python-Regelwerk 18.2/18.3).
 # --enable-plugin=tk-inter: Pflicht, tkinter wird in einrichtung.py/tray.py genutzt.
+# --windows-console-mode=disable: kein Konsolenfenster (GUI-Programm, Ticket #44) --
+#   Nuitkas Default 'force' wuerde sonst zusaetzlich zu Assistent/Tray ein
+#   Konsolenfenster oeffnen, das fuer den Laien-Nutzer nur verwirrt.
 # --include-data-dir bettet die Fehlschlag-Hilfe-Screenshots als Unterverzeichnis
 #   "screenshots" neben dem Modul-Code ein -- genau das Verzeichnis, das
 #   einrichtung.py::standard_screenshots_dir() im kompilierten Binary erwartet
@@ -86,6 +100,7 @@ Write-Host "Baue $AusgabeName.exe ..." -ForegroundColor Cyan
     --standalone `
     --onefile `
     --enable-plugin=tk-inter `
+    --windows-console-mode=disable `
     --output-filename="$AusgabeName.exe" `
     --output-dir="$OutputDir" `
     --include-data-dir="$ScreenshotsQuelle=screenshots" `
