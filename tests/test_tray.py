@@ -1,14 +1,18 @@
-"""Tests der Tray-Ampellogik (GUI-frei, injizierte Zeit), des Delta-Knopfs
-und des Bericht-Knopfs (Ticket #31)."""
+"""Tests der Tray-Ampellogik (GUI-frei, injizierte Zeit), des Delta-Knopfs,
+des Bericht-Knopfs (Ticket #31) und der fehlertoleranten Tray-Icon-Bindung
+(Ticket #47)."""
 
 from datetime import UTC, datetime
 from pathlib import Path
+
+import pytest
 
 from fritzboxanalyse.speicher import EreignisTyp, Speicher
 from fritzboxanalyse.tray import (  # noqa: PLC2701 (Testzugriff auf _bericht_knopf_gedrueckt)
     AUFFAELLIGKEIT_FENSTER_S,
     NICHT_ERREICHBAR_SCHWELLE_S,
     Ampel,
+    TrayIcon,
     TrayZustand,
     _bericht_knopf_gedrueckt,
     bericht_erstellen,
@@ -241,3 +245,113 @@ def test_bericht_knopf_gedrueckt_fehler_wird_nicht_propagiert(
         kaputter_pfad, ziel_verzeichnis=lambda: tmp_path, oeffnen=oeffner
     )
     assert oeffner.aufgerufen_mit == []
+
+
+# -- TrayIcon.versuchen_zu_starten()/stoppen() (Ticket #47) -----------------
+#
+# TrayIcon selbst ist laut Klassendocstring bewusst GUI-Loop-ungetestet
+# (echtes pystray.Icon.run_detached() braucht eine echte Windows-Shell) --
+# getestet wird hier ausschliesslich die Fehlertoleranz-Huelle
+# (Akzeptanzkriterium (c)/(d)): Exceptions aus run_detached()/stop() duerfen
+# nie durchschlagen, und aktualisieren()/stoppen() muessen wirkungslos
+# bleiben, solange kein Start je gelang -- ueber ein injiziertes pystray-
+# Icon-Fake, analog zum Fake-Verbindungsmuster aus Testkonzept 4.4 Stufe 2.
+
+
+class _FakePystrayIconErfolg:
+    """Simuliert ein pystray.Icon, dessen run_detached()/stop() gelingen."""
+
+    def __init__(self) -> None:
+        self.icon = None
+        self.title = ""
+        self.run_detached_aufrufe = 0
+        self.stop_aufrufe = 0
+
+    def run_detached(self) -> None:
+        self.run_detached_aufrufe += 1
+
+    def stop(self) -> None:
+        self.stop_aufrufe += 1
+
+
+class _FakePystrayIconFehlschlag:
+    """Simuliert ein pystray.Icon, dessen run_detached() eine Exception wirft."""
+
+    def run_detached(self) -> None:
+        raise RuntimeError("Shell_NotifyIcon-Fehlschlag simuliert")
+
+
+def _tray_icon_mit_fake(fake: object) -> TrayIcon:
+    """Erzeugt ein TrayIcon und ersetzt sein pystray.Icon durch ``fake``.
+
+    Der echte Konstruktor legt bereits ein ``pystray.Icon`` an (harmlos,
+    erzeugt kein sichtbares Fenster) -- fuer die Tests wird nur die
+    ``_icon``-Referenz danach ausgetauscht, damit run_detached()/stop()
+    nie echten Windows-Code erreichen.
+    """
+    tray = TrayIcon(TrayZustand(), Path("unbenutzt.sqlite"))
+    tray._icon = fake  # type: ignore[assignment]  # bewusster Testzugriff
+    return tray
+
+
+def test_versuchen_zu_starten_liefert_true_bei_erfolg() -> None:
+    tray = _tray_icon_mit_fake(_FakePystrayIconErfolg())
+    assert tray.versuchen_zu_starten() is True
+
+
+def test_versuchen_zu_starten_liefert_false_bei_exception(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    tray = _tray_icon_mit_fake(_FakePystrayIconFehlschlag())
+    with caplog.at_level("ERROR"):
+        ergebnis = tray.versuchen_zu_starten()
+    assert ergebnis is False
+    assert "Tray-Icon konnte nicht gestartet werden" in caplog.text
+
+
+def test_aktualisieren_ohne_erfolgreichen_start_ist_wirkungslos() -> None:
+    fake = _FakePystrayIconFehlschlag()
+    tray = _tray_icon_mit_fake(fake)
+    tray.versuchen_zu_starten()  # schlaegt fehl, _gestartet bleibt False
+    tray.aktualisieren()  # darf nicht auf fake.icon/.title zugreifen (fehlt)
+
+
+def test_aktualisieren_nach_erfolgreichem_start_setzt_icon_und_titel() -> None:
+    fake = _FakePystrayIconErfolg()
+    tray = _tray_icon_mit_fake(fake)
+    tray.versuchen_zu_starten()
+    tray.aktualisieren()
+    assert fake.icon is not None
+    assert "LeitungsWaechter" in fake.title
+
+
+def test_stoppen_ohne_erfolgreichen_start_ruft_kein_stop_auf() -> None:
+    fake = _FakePystrayIconErfolg()
+    tray = _tray_icon_mit_fake(fake)
+    tray.stoppen()  # nie gestartet -> darf fake.stop() nicht aufrufen
+    assert fake.stop_aufrufe == 0
+
+
+def test_stoppen_nach_erfolgreichem_start_ruft_stop_auf() -> None:
+    fake = _FakePystrayIconErfolg()
+    tray = _tray_icon_mit_fake(fake)
+    tray.versuchen_zu_starten()
+    tray.stoppen()
+    assert fake.stop_aufrufe == 1
+
+
+def test_stoppen_faengt_exception_aus_stop_ab(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class _FakeStopWirftFehler:
+        def run_detached(self) -> None:
+            pass
+
+        def stop(self) -> None:
+            raise RuntimeError("stop() simuliert fehlgeschlagen")
+
+    tray = _tray_icon_mit_fake(_FakeStopWirftFehler())
+    tray.versuchen_zu_starten()
+    with caplog.at_level("ERROR"):
+        tray.stoppen()  # darf nicht nach aussen werfen
+    assert "Tray-Icon-Stopp fehlgeschlagen" in caplog.text

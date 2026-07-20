@@ -127,7 +127,7 @@ def test_main_zeigt_assistent_wenn_zugangsdaten_unbekannt(
         lambda k: FakeZugriff(),  # type: ignore[return-value]
     )
     monkeypatch.setattr(
-        gui, "_tray_mit_monitor_zeigen", lambda k, z: aufrufe.append("tray")
+        gui, "_hauptfenster_mit_monitor_zeigen", lambda k, z: aufrufe.append("tray")
     )
     code = gui.main()
     assert code == 0
@@ -150,7 +150,7 @@ def test_main_ueberspringt_assistent_wenn_zugangsdaten_bekannt(
         lambda k: FakeZugriff(),  # type: ignore[return-value]
     )
     monkeypatch.setattr(
-        gui, "_tray_mit_monitor_zeigen", lambda k, z: aufrufe.append("tray")
+        gui, "_hauptfenster_mit_monitor_zeigen", lambda k, z: aufrufe.append("tray")
     )
     code = gui.main()
     assert code == 0
@@ -214,7 +214,7 @@ def test_main_laeuft_normal_wenn_keine_zweite_instanz_erkannt(
         lambda k: FakeZugriff(),  # type: ignore[return-value]
     )
     monkeypatch.setattr(
-        gui, "_tray_mit_monitor_zeigen", lambda k, z: aufrufe.append("tray")
+        gui, "_hauptfenster_mit_monitor_zeigen", lambda k, z: aufrufe.append("tray")
     )
     code = gui.main()
     assert code == 0

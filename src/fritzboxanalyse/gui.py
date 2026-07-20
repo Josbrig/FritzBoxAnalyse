@@ -1,16 +1,21 @@
-"""GUI-Einstiegspunkt: Assistent + Tray als laufendes Programm (Ticket #44).
+"""GUI-Einstiegspunkt: Assistent + Hauptfenster + optionales Tray (Ticket #44,
+seit Ticket #47 mit dauerhaftem Hauptfenster als primaerer Oberflaeche).
 
 Docs/KONZEPT.md §6.1/§6.2 beschreiben die vom Nutzer (Laie in Eckernfoerde)
 tatsaechlich zu bedienende Programmform: beim ersten Start ohne bekannte
 Zugangsdaten der Einrichtungsassistent (:class:`fritzboxanalyse.einrichtung.
-EinrichtungsFenster`), danach bzw. bei bereits bekannten Zugangsdaten direkt
-das Tray-Icon (:class:`fritzboxanalyse.tray.TrayIcon`) mit laufendem
-Hintergrund-Monitor (:class:`fritzboxanalyse.monitor.Monitor`). ``__main__.py``
-bleibt bewusst unveraendert der Konsoleneinstieg aus Meilenstein 1 (siehe
-dessen Moduldocstring "Konsoleneinstieg der Kern-Messung") -- ein eigener
-Einstiegspunkt vermeidet, dieses bereits dokumentierte, getestete Modul mit
-einer zweiten Bedeutung zu ueberladen, und gibt Nuitka (build/nuitka_build.ps1)
-ein eindeutiges Ziel fuer den GUI-Modus.
+EinrichtungsFenster`), danach bzw. bei bereits bekannten Zugangsdaten das
+dauerhafte Hauptfenster (:class:`fritzboxanalyse.tray.HauptFenster`, Ticket
+#47) mit laufendem Hintergrund-Monitor (:class:`fritzboxanalyse.monitor.
+Monitor`) und einem zusaetzlichen, optionalen Tray-Icon
+(:class:`fritzboxanalyse.tray.TrayIcon`) -- siehe Ticket #47 fuer die
+Begruendung, warum das Tray-Icon nicht mehr die primaere/einzige
+Bedienoberflaeche ist. ``__main__.py`` bleibt bewusst unveraendert der
+Konsoleneinstieg aus Meilenstein 1 (siehe dessen Moduldocstring
+"Konsoleneinstieg der Kern-Messung") -- ein eigener Einstiegspunkt vermeidet,
+dieses bereits dokumentierte, getestete Modul mit einer zweiten Bedeutung zu
+ueberladen, und gibt Nuitka (build/nuitka_build.ps1) ein eindeutiges Ziel
+fuer den GUI-Modus.
 
 **Wiederverwendung statt Duplikation:** Die Frage "kennen wir schon ein
 Passwort?" nutzt dieselbe Kernfunktion wie der Konsolen-Anmeldefluss
@@ -23,24 +28,27 @@ Assistent (Ticket #16). Der interaktive Zugangsdaten-Dialog
 **nicht** wiederverwendet -- sein GUI-Aequivalent ist der bereits
 vorhandene :class:`~fritzboxanalyse.einrichtung.EinrichtungsFenster`.
 
-**Ablauf der beiden GUI-Frameworks (bewusste Entscheidung, kein Parallel-
-betrieb):** tkinter (``Tk.mainloop()``) und pystray (``Icon.run()``) sind
-beides *blockierende* Event-Loops desselben Prozesses. Ein echter
-Parallelbetrieb (z. B. tkinter-Mainloop in einem Thread, pystray-Loop im
-Hauptthread) ist fuer dieses Ticket nicht noetig, weil KONZEPT.md §6.1/§6.2
-den Ablauf ohnehin als Abfolge beschreibt, nicht als Nebeneinander: der
-Assistent laeuft **nur einmalig bei der Ersteinrichtung** und schliesst sich
-danach selbst (``EinrichtungsFenster._abschliessen`` ruft ``self._fenster.
-destroy()``, was ``mainloop()`` beendet und die Kontrolle an den Aufrufer
-zurueckgibt); danach beginnt der eigentliche Dauerbetrieb im Tray. Die beiden
-Loops laufen deshalb rein sequenziell im selben Thread -- Assistent zuerst
-(und nur, wenn noetig), Tray danach. ``TrayIcon`` oeffnet sein Statusfenster
-ohnehin nur kurzzeitig on-demand (``_statusfenster_oeffnen``, ebenfalls ein
-eigenes ``mainloop()``, blockierend bis Schliessen) -- dasselbe Sequenz-
-prinzip, bereits so in Ticket #17 entschieden und hier nur uebernommen, nicht
-neu erfunden. Der Monitor selbst laeuft in eigenen Hintergrund-Threads
-(``Monitor.starten()``, nicht blockierend) und ist von dieser Sequenzfrage
-unabhaengig.
+**Ablauf der beiden GUI-Frameworks seit Ticket #47 (echter Parallelbetrieb,
+Architekturaenderung):** Vor Ticket #47 liefen tkinter und pystray rein
+sequenziell im selben Thread (Assistent zuerst und nur einmalig, danach
+blockierender pystray-Loop) -- dokumentiert war das damals als bewusster
+Verzicht auf Parallelbetrieb. Jörgs Grundsatzanforderung in #47 ("immer ein
+sichtbares Hauptfenster, Tray-Icon nur optional") macht genau diesen
+Parallelbetrieb noetig: das tkinter-Hauptfenster (:class:`~fritzboxanalyse.
+tray.HauptFenster`) muss dauerhaft im Hauptthread laufen, *waehrend* das
+optionale Tray-Icon (falls es gelingt) gleichzeitig existiert. Die
+Recherche im venv-Quellcode (``.venv/Lib/site-packages/pystray/_win32.py``)
+ergab: ``pystray.Icon.run_detached()`` startet unter Windows einen
+vollstaendig eigenstaendigen Hintergrund-Thread mit eigenem verstecktem
+Fenster und eigener nativer Nachrichtenschleife -- keine Kopplung an
+tkinter's Mainloop noetig (Details siehe :class:`~fritzboxanalyse.tray.
+TrayIcon`-Docstring). Der Ablauf ist daher: Assistent zuerst (unveraendert,
+nur einmalig bei Ersteinrichtung), danach Monitor starten, danach Tray-Icon
+*fehlertolerant* per ``run_detached()`` versuchen (schlaegt es fehl oder
+bleibt es unsichtbar, wird das geloggt, siehe Ticket #34, aber nicht weiter
+verfolgt), und zuletzt das Hauptfenster blockierend im Hauptthread
+ausfuehren (``HauptFenster.ausfuehren()``) -- das ist jetzt der
+Programm-Dauerbetrieb, nicht mehr der Tray-Loop.
 
 **Monitor-Anbindung:** ``TrayZustand.poll_erfolgreich``/``ereignis_gemeldet``
 sind laut ihren eigenen Docstrings genau fuer diesen Zweck vorgesehen ("z. B.
@@ -84,7 +92,7 @@ from fritzboxanalyse.konfig import (
     zugangsdaten_bekannt,
 )
 from fritzboxanalyse.monitor import Monitor
-from fritzboxanalyse.tray import TrayIcon, TrayZustand
+from fritzboxanalyse.tray import HauptFenster, TrayIcon, TrayZustand
 
 __all__ = ["main", "verbinden_mit_gespeicherten_zugangsdaten"]
 
@@ -169,10 +177,29 @@ def verbinden_mit_gespeicherten_zugangsdaten(
         return None
 
 
-def _tray_mit_monitor_zeigen(
+def _hauptfenster_mit_monitor_zeigen(
     konfiguration: Konfiguration, zugriff: FritzboxZugriff
 ) -> None:
-    """Startet den Monitor im Hintergrund und zeigt das Tray-Icon (blockierend)."""
+    """Startet Monitor + optionales Tray-Icon, zeigt das Hauptfenster (blockierend).
+
+    Architekturaenderung Ticket #47 (Nachfolger von
+    ``_tray_mit_monitor_zeigen``, KONZEPT.md §6.2): das dauerhafte
+    :class:`~fritzboxanalyse.tray.HauptFenster` ist jetzt die primaere,
+    immer vorhandene Bedienoberflaeche (Akzeptanzkriterium (a)+(b)) --
+    ``HauptFenster.ausfuehren()`` blockiert im Hauptthread bis "Beenden"/
+    Fenster-X, nicht mehr ``TrayIcon.ausfuehren()``. Das Tray-Icon wird
+    weiterhin erzeugt und per ``versuchen_zu_starten()`` fehlertolerant
+    gestartet (Akzeptanzkriterium (c)+(d); siehe ``TrayIcon``-Docstring fuer
+    die Begruendung des dafuer noetigen echten Parallelbetriebs ueber
+    ``run_detached()``) -- gelingt das nicht, laeuft das Hauptfenster
+    unveraendert weiter, ohne dass der Aufrufer hier etwas Besonderes tun
+    muss (``versuchen_zu_starten()`` wirft nie).
+
+    Sowohl Monitor als auch (falls gestartet) Tray-Icon werden beim
+    Schliessen des Hauptfensters ueber dessen ``bei_beenden``-Hook sauber
+    gestoppt -- ``finally`` bleibt zusaetzlich als Netz fuer den Fall, dass
+    ``ausfuehren()`` selbst mit einer Exception endet.
+    """
     zustand = TrayZustand()
     monitor = Monitor(
         konfiguration,
@@ -181,11 +208,20 @@ def _tray_mit_monitor_zeigen(
         bei_ereignis=zustand.ereignis_gemeldet,
     )
     monitor.starten()
-    try:
-        icon = TrayIcon(zustand, konfiguration.db_pfad)
-        icon.ausfuehren()
-    finally:
+    tray = TrayIcon(zustand, konfiguration.db_pfad)
+
+    def _aufraeumen() -> None:
+        tray.stoppen()
         monitor.stoppen()
+
+    try:
+        tray.versuchen_zu_starten()
+        hauptfenster = HauptFenster(
+            zustand, konfiguration.db_pfad, bei_beenden=_aufraeumen
+        )
+        hauptfenster.ausfuehren()
+    finally:
+        _aufraeumen()
 
 
 def main() -> int:
@@ -227,7 +263,7 @@ def main() -> int:
         "ja" if zugriff.hat_dsl else "nein (reduzierter Modus)",
         konfiguration.db_pfad,
     )
-    _tray_mit_monitor_zeigen(konfiguration, zugriff)
+    _hauptfenster_mit_monitor_zeigen(konfiguration, zugriff)
     return 0
 
 
