@@ -76,8 +76,17 @@ def _standard_zugriff() -> RegistryZugriff:
 def _programmkommando() -> str:
     """Kommando fuer den Run-Eintrag — funktioniert im Quellcode wie im
     Nuitka-Binary (python-Regelwerk §18.5: ``sys.executable``, kein
-    ``__file__``-Pfad-Raten)."""
-    if getattr(sys, "frozen", False) or "__compiled__" in dir():
+    ``__file__``-Pfad-Raten).
+
+    ``__compiled__`` ist ein Modul-Attribut, das Nuitka nur in
+    ``globals()`` setzt — ``dir()`` ohne Argument liefert innerhalb einer
+    Funktion den lokalen Namensraum, nicht den Modulnamensraum, und faende
+    ``__compiled__`` dort nie (real gegen einen Nuitka-Testbuild verifiziert
+    2026-07-20 im Rahmen von Ticket #32: der urspruengliche ``dir()``-Check
+    schlug im kompilierten Binary fehl und fiel still auf den
+    Quellcode-Zweig zurueck). Deshalb ``globals()`` statt ``dir()``.
+    """
+    if getattr(sys, "frozen", False) or "__compiled__" in globals():
         return f'"{sys.executable}"'
     return f'"{sys.executable}" -m fritzboxanalyse'
 

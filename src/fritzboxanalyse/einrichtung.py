@@ -12,6 +12,7 @@ Entscheidungslogik.
 """
 
 import logging
+import sys
 import tkinter as tk
 from dataclasses import dataclass, field
 from enum import StrEnum, auto
@@ -37,9 +38,35 @@ __all__ = [
     "AssistentZustand",
     "EinrichtungsFenster",
     "VerbindungsErgebnis",
+    "standard_screenshots_dir",
 ]
 
 logger = logging.getLogger(__name__)
+
+
+def standard_screenshots_dir() -> Path:
+    """Verzeichnis der Fehlschlag-Hilfe-Screenshots.
+
+    Funktioniert im Quellcode wie im Nuitka-Onefile-Binary (python-Regelwerk
+    §18.5, dasselbe ``sys.executable``-Muster wie
+    :func:`fritzboxanalyse.autostart._programmkommando`, real gegen einen
+    Nuitka-Testbuild verifiziert 2026-07-20 im Rahmen von Ticket #32): Im
+    ``--onefile``-Binary wird die .exe zur Laufzeit in ein temporaeres
+    Verzeichnis entpackt, und sowohl ``sys.executable`` als auch
+    ``__file__`` zeigen dann auf dieses Extraktionsverzeichnis (nicht auf
+    den urspruenglichen Installationsort der .exe) -- ueber
+    ``--include-data-dir`` eingebettete Dateien landen ebenfalls dort. Die
+    Screenshots werden im Build (``build/nuitka_build.ps1``) daher als
+    Unterverzeichnis ``screenshots`` neben den Modul-Code eingebettet.
+
+    ``globals()`` statt ``dir()`` fuer den ``__compiled__``-Check: ``dir()``
+    ohne Argument liefert innerhalb einer Funktion den lokalen, nicht den
+    Modul-Namensraum, und faende das von Nuitka gesetzte Modulattribut nie
+    (real verifiziert, siehe dieselbe Korrektur in ``autostart.py``).
+    """
+    if getattr(sys, "frozen", False) or "__compiled__" in globals():
+        return Path(sys.executable).resolve().parent / "screenshots"
+    return Path(__file__).resolve().parent.parent.parent / "Docs" / "screenshots"
 
 
 class AssistentSeite(StrEnum):
