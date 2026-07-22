@@ -5,7 +5,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from xml.etree import ElementTree
 
-from fritzboxanalyse.bericht import erzeuge_bericht, maskiere_ip, schreibe_bericht
+from fritzboxanalyse.bericht import (
+    erzeuge_bericht,
+    maskiere_ip,
+    schreibe_bericht,
+    ueberwachungsluecken_finden,
+)
 from fritzboxanalyse.korrelation import Ampel, EinzelVerdikt, GesamtVerdikt
 from fritzboxanalyse.speicher import Ereignis, EreignisTyp, Messung, Sitzung
 
@@ -355,6 +360,161 @@ def test_zeitstrahl_ohne_leitungsereignisse_ist_gueltig() -> None:
 def test_zeitstrahl_offene_sitzung_ohne_ende() -> None:
     sitzungen = [Sitzung(id=1, start="2026-07-19T20:00:00+00:00", ende=None)]
     html_text = erzeuge_bericht(LEERES_VERDIKT, sitzungen, {})
+    svg_treffer = re.search(r"<svg.*?</svg>", html_text, re.DOTALL)
+    assert svg_treffer is not None
+    ElementTree.fromstring(svg_treffer.group(0))  # noqa: S314
+
+
+# -- Ueberwachungsluecken-Erkennung (Ticket #52/#56) -------------------------
+
+
+def _poll_erfolg_messung(ts: str, wert: float = 1.0) -> Messung:
+    return Messung(ts=ts, quelle="fritzbox", metrik="poll_erfolg", wert=wert)
+
+
+def test_ueberwachungsluecken_finden_ohne_luecke() -> None:
+    werte = [
+        _poll_erfolg_messung("2026-07-22T10:00:00+00:00"),
+        _poll_erfolg_messung("2026-07-22T10:00:10+00:00"),
+        _poll_erfolg_messung("2026-07-22T10:00:20+00:00"),
+    ]
+    assert ueberwachungsluecken_finden(werte) == []
+
+
+def test_ueberwachungsluecken_finden_eine_luecke() -> None:
+    werte = [
+        _poll_erfolg_messung("2026-07-22T10:00:00+00:00"),
+        _poll_erfolg_messung("2026-07-22T10:00:10+00:00"),
+        _poll_erfolg_messung("2026-07-22T10:05:00+00:00"),
+    ]
+    luecken = ueberwachungsluecken_finden(werte)
+    assert len(luecken) == 1
+    beginn, ende = luecken[0]
+    assert beginn == datetime(2026, 7, 22, 10, 0, 10, tzinfo=UTC)
+    assert ende == datetime(2026, 7, 22, 10, 5, 0, tzinfo=UTC)
+
+
+def test_ueberwachungsluecken_finden_mehrere_luecken() -> None:
+    werte = [
+        _poll_erfolg_messung("2026-07-22T10:00:00+00:00"),
+        _poll_erfolg_messung("2026-07-22T10:05:00+00:00"),
+        _poll_erfolg_messung("2026-07-22T10:05:10+00:00"),
+        _poll_erfolg_messung("2026-07-22T10:10:00+00:00"),
+    ]
+    assert len(ueberwachungsluecken_finden(werte)) == 2
+
+
+def test_ueberwachungsluecken_finden_leere_liste() -> None:
+    assert ueberwachungsluecken_finden([]) == []
+
+
+def test_ueberwachungsluecken_finden_einzelner_messwert() -> None:
+    einzelmessung = [_poll_erfolg_messung("2026-07-22T10:00:00+00:00")]
+    assert ueberwachungsluecken_finden(einzelmessung) == []
+
+
+def test_ueberwachungsluecken_finden_sortiert_defensiv() -> None:
+    # Unsortierte Eingabe (entgegen der dokumentierten Erwartung) darf keine
+    # falsche Luecke erzeugen, sondern muss trotzdem korrekt erkennen.
+    werte = [
+        _poll_erfolg_messung("2026-07-22T10:05:00+00:00"),
+        _poll_erfolg_messung("2026-07-22T10:00:00+00:00"),
+        _poll_erfolg_messung("2026-07-22T10:00:10+00:00"),
+    ]
+    luecken = ueberwachungsluecken_finden(werte)
+    assert len(luecken) == 1
+
+
+def test_ueberwachungsluecken_unterhalb_schwelle_zaehlen_nicht() -> None:
+    # Schwelle ist 2x FRITZBOX_POLL_INTERVALL_S (20s) -- ein einzelner,
+    # leicht verzoegerter Poll (hier 15s statt 10s) ist keine Luecke.
+    werte = [
+        _poll_erfolg_messung("2026-07-22T10:00:00+00:00"),
+        _poll_erfolg_messung("2026-07-22T10:00:15+00:00"),
+    ]
+    assert ueberwachungsluecken_finden(werte) == []
+
+
+# -- Ueberwachungsluecken im Bericht (Zeitstrahl + Text) ----------------------
+
+
+def test_bericht_ohne_poll_erfolg_zeigt_keinen_luecken_abschnitt() -> None:
+    sitzungen = [
+        Sitzung(
+            id=1,
+            start="2026-07-19T20:00:00+00:00",
+            ende="2026-07-19T22:00:00+00:00",
+        )
+    ]
+    html_text = erzeuge_bericht(LEERES_VERDIKT, sitzungen, {})
+    assert "Überwachungslücken" not in html_text
+
+
+def test_bericht_mit_luecke_zeigt_luecken_abschnitt_und_marker() -> None:
+    sitzungen = [
+        Sitzung(
+            id=1,
+            start="2026-07-19T20:00:00+00:00",
+            ende="2026-07-19T22:00:00+00:00",
+        )
+    ]
+    poll_erfolg = [
+        _poll_erfolg_messung("2026-07-19T20:00:00+00:00"),
+        _poll_erfolg_messung("2026-07-19T21:00:00+00:00"),
+    ]
+    html_text = erzeuge_bericht(
+        LEERES_VERDIKT, sitzungen, {}, poll_erfolg_messungen=poll_erfolg
+    )
+    assert "Überwachungslücken" in html_text
+    assert "19.07.2026 20:00" in html_text
+    assert "19.07.2026 21:00" in html_text
+    svg_treffer = re.search(r"<svg.*?</svg>", html_text, re.DOTALL)
+    assert svg_treffer is not None
+    ElementTree.fromstring(svg_treffer.group(0))  # noqa: S314
+
+
+# -- Verbindungsqualitaets-Graph (Ergaenzung Jörg 2026-07-21) ----------------
+
+
+def test_bericht_ohne_qualitaet_messungen_kein_qualitaetsgraph() -> None:
+    sitzungen = [
+        Sitzung(
+            id=1,
+            start="2026-07-19T20:00:00+00:00",
+            ende="2026-07-19T22:00:00+00:00",
+        )
+    ]
+    html_text = erzeuge_bericht(LEERES_VERDIKT, sitzungen, {})
+    assert "Verbindungsqualitaet" not in html_text
+    assert "<polyline" not in html_text
+
+
+def test_bericht_mit_qualitaet_messungen_zeigt_polyline() -> None:
+    sitzungen = [
+        Sitzung(
+            id=1,
+            start="2026-07-19T20:00:00+00:00",
+            ende="2026-07-19T22:00:00+00:00",
+        )
+    ]
+    qualitaet = [
+        Messung(
+            ts="2026-07-19T20:00:00+00:00",
+            quelle="ping:fritz.box",
+            metrik="rtt_ms",
+            wert=5.0,
+        ),
+        Messung(
+            ts="2026-07-19T21:00:00+00:00",
+            quelle="ping:fritz.box",
+            metrik="rtt_ms",
+            wert=8.0,
+        ),
+    ]
+    html_text = erzeuge_bericht(
+        LEERES_VERDIKT, sitzungen, {}, qualitaet_messungen=qualitaet
+    )
+    assert "<polyline" in html_text
     svg_treffer = re.search(r"<svg.*?</svg>", html_text, re.DOTALL)
     assert svg_treffer is not None
     ElementTree.fromstring(svg_treffer.group(0))  # noqa: S314
