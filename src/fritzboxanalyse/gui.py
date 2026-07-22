@@ -92,6 +92,7 @@ from fritzboxanalyse.konfig import (
     zugangsdaten_bekannt,
 )
 from fritzboxanalyse.monitor import Monitor
+from fritzboxanalyse.speicher import datenbank_zuruecksetzen
 from fritzboxanalyse.tray import HauptFenster, TrayIcon, TrayZustand
 
 __all__ = ["main", "verbinden_mit_gespeicherten_zugangsdaten"]
@@ -254,6 +255,37 @@ def _hauptfenster_mit_monitor_zeigen(
         logger.info("Monitor nach Login-Wechsel neu gestartet (Benutzer %s)", benutzer)
         return neuer_zustand
 
+    def _reset_durchfuehren() -> TrayZustand:
+        """Stoppt den Monitor, loescht die Datenbank, startet neu (Ticket #58).
+
+        Anders als beim Login-Umschalten (``_login_umschalten``) gibt es
+        hier keinen neuen, bereits verifizierten Verbindungsaufbau, der
+        vorgezogen werden koennte -- ``zugriff`` (aus dem umschliessenden
+        Scope) bleibt unveraendert derselbe, die Downtime-Quelle ist der
+        Reset selbst. Reihenfolge daher zwingend: erst stoppen (kein
+        Thread darf noch auf die Datei zugreifen, siehe
+        ``speicher.py::datenbank_zuruecksetzen``-Docstring), dann loeschen,
+        dann neu starten.
+
+        **G10-Selbstreview-Fund:** Schlaegt ``datenbank_zuruecksetzen()``
+        fehl (z. B. Datei durch einen Virenscanner kurz gesperrt), darf der
+        Monitor nicht im gestoppten Zustand haengen bleiben -- das waere ein
+        stiller Totalausfall der Ueberwachung, den der Nutzer ausser einer
+        Fehlermeldung nicht bemerken wuerde. Der ``finally``-Block startet
+        den Monitor deshalb in jedem Fall neu, auch wenn der Loeschversuch
+        scheitert (dann eben mit den unveraenderten Altdaten weiter).
+        """
+        _laufender_monitor[0].stoppen()
+        try:
+            datenbank_zuruecksetzen(konfiguration.db_pfad)
+        finally:
+            neuer_zustand = TrayZustand()
+            _laufender_monitor[0] = _monitor_starten(
+                konfiguration, zugriff, neuer_zustand
+            )
+        logger.info("Datenbank zurueckgesetzt, Monitor neu gestartet.")
+        return neuer_zustand
+
     def _aufraeumen() -> None:
         tray.stoppen()
         _laufender_monitor[0].stoppen()
@@ -266,6 +298,7 @@ def _hauptfenster_mit_monitor_zeigen(
             konfiguration=konfiguration,
             bei_erfolgreichem_login=_login_umschalten,
             bei_beenden=_aufraeumen,
+            bei_reset_angefordert=_reset_durchfuehren,
         )
         hauptfenster.ausfuehren()
     finally:

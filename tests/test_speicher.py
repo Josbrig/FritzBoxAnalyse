@@ -8,6 +8,7 @@ from fritzboxanalyse.speicher import (
     EreignisTyp,
     Speicher,
     SpeicherFehler,
+    datenbank_zuruecksetzen,
 )
 
 T0 = "2026-07-18T20:00:00+00:00"
@@ -124,3 +125,51 @@ def test_unlesbarer_pfad_meldet_speicherfehler(tmp_path: Path) -> None:
         Speicher(datei / "daten.sqlite"),
     ):
         pass
+
+
+# -- datenbank_zuruecksetzen (Ticket #58) ------------------------------------
+
+
+def test_datenbank_zuruecksetzen_loescht_dateien(db_pfad: Path) -> None:
+    with Speicher(db_pfad) as sp:
+        sp.ereignis_schreiben(EreignisTyp.RECONNECT, ts=T0)
+    assert db_pfad.is_file()
+
+    datenbank_zuruecksetzen(db_pfad)
+
+    assert not db_pfad.exists()
+
+
+def test_datenbank_zuruecksetzen_loescht_wal_und_shm(db_pfad: Path) -> None:
+    with Speicher(db_pfad) as sp:
+        sp.ereignis_schreiben(EreignisTyp.RECONNECT, ts=T0)
+    # WAL-Begleitdateien kuenstlich anlegen, um zu verifizieren, dass sie
+    # mit entfernt werden (im Normalbetrieb legt SQLite selbst an/raeumt
+    # per Checkpoint auf, daher hier explizit nachgestellt).
+    wal = db_pfad.with_name(db_pfad.name + "-wal")
+    shm = db_pfad.with_name(db_pfad.name + "-shm")
+    wal.write_bytes(b"")
+    shm.write_bytes(b"")
+
+    datenbank_zuruecksetzen(db_pfad)
+
+    assert not wal.exists()
+    assert not shm.exists()
+
+
+def test_datenbank_zuruecksetzen_ohne_vorhandene_datei_kein_fehler(
+    db_pfad: Path,
+) -> None:
+    assert not db_pfad.exists()
+    datenbank_zuruecksetzen(db_pfad)  # darf nicht werfen
+
+
+def test_datenbank_nach_reset_neu_nutzbar(db_pfad: Path) -> None:
+    with Speicher(db_pfad) as sp:
+        sp.ereignis_schreiben(EreignisTyp.RECONNECT, ts=T0)
+
+    datenbank_zuruecksetzen(db_pfad)
+
+    with Speicher(db_pfad) as sp:
+        ereignisse = sp.ereignisse_lesen(T_TAG_ANFANG, T_TAG_ENDE)
+    assert ereignisse == []

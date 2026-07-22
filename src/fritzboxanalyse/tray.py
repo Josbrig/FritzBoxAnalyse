@@ -909,18 +909,29 @@ class HauptFenster:
             Callable[[str, FritzboxZugriff], TrayZustand] | None
         ) = None,
         bei_beenden: Callable[[], None] | None = None,
+        bei_reset_angefordert: Callable[[], TrayZustand] | None = None,
     ) -> None:
         """``konfiguration``/``bei_erfolgreichem_login`` aktivieren den
         Einloggen-Knopf (Ticket #48) -- ohne sie (Standard ``None``) bleibt
         er ausgeblendet, z. B. fuer Tests, die nur die Ampel-/Delta-/
         Bericht-Logik pruefen wollen, ohne eine ``Konfiguration`` zu bauen.
         ``bei_beenden`` wird beim Schliessen aufgerufen (z. B. Monitor/
-        Tray-Icon stoppen), bevor das Fenster tatsaechlich zerstoert wird."""
+        Tray-Icon stoppen), bevor das Fenster tatsaechlich zerstoert wird.
+
+        ``bei_reset_angefordert`` aktiviert den Reset-Knopf (Ticket #58,
+        analog ``bei_erfolgreichem_login``): ``HauptFenster`` kennt
+        ``Monitor`` bewusst nicht direkt (Architekturentscheidung Ticket
+        #48), daher wird der eigentliche Stopp-Reset-Neustart-Ablauf ueber
+        diesen injizierten Callback in ``gui.py`` erledigt -- diese Klasse
+        zeigt nur den Bestaetigungsdialog und ruft den Callback danach auf.
+        Ohne ``bei_reset_angefordert`` (Standard ``None``) bleibt der Knopf
+        ausgeblendet, z. B. fuer Tests ohne Monitor-Anbindung."""
         self._zustand = zustand
         self._db_pfad = db_pfad
         self._konfiguration = konfiguration
         self._bei_erfolgreichem_login = bei_erfolgreichem_login
         self._bei_beenden = bei_beenden
+        self._bei_reset_angefordert = bei_reset_angefordert
         self._fenster = tk.Tk()
         self._fenster.title("LeitungsWaechter")
         self._fenster.protocol("WM_DELETE_WINDOW", self._beenden)
@@ -964,6 +975,14 @@ class HauptFenster:
             padx=12,
             pady=8,
         ).pack(pady=(0, 12))
+        if bei_reset_angefordert is not None:
+            tk.Button(
+                rahmen,
+                text="Datenbank zuruecksetzen...",
+                command=self._reset_anfordern,
+                padx=12,
+                pady=4,
+            ).pack(pady=(0, 12))
         tk.Button(
             rahmen, text="Beenden", command=self._beenden, padx=12, pady=4
         ).pack()
@@ -1163,3 +1182,42 @@ class HauptFenster:
             except Exception:
                 logger.exception("Aufraeumen beim Beenden fehlgeschlagen (ignoriert).")
         self._fenster.destroy()
+
+    def _reset_anfordern(self) -> None:
+        """Bestaetigungsdialog + Ausloesen des Resets (Ticket #58).
+
+        Unumkehrbarer Datenverlust -- Sicherheitsabfrage ist zwingend
+        (Grundsatz "nichts uebersteuern ohne Bestaetigung" gilt auch fuer
+        destruktive Nutzeraktionen im eigenen Programm, nicht nur fuer
+        Agenten-Aktionen). Bei Bestaetigung: der eigentliche Stopp-Reset-
+        Neustart-Ablauf liegt im injizierten Callback (siehe ``__init__``-
+        Docstring); diese Methode uebernimmt danach nur den neuen
+        ``TrayZustand`` und leert die Live-Ereignisliste (die sonst
+        weiterhin alte, jetzt geloeschte Ereignisse zeigen wuerde).
+        """
+        if self._bei_reset_angefordert is None:
+            return  # pragma: no cover - durch Button-Erzeugung ausgeschlossen
+        bestaetigt = messagebox.askyesno(
+            "Datenbank zuruecksetzen",
+            "Alle bisher aufgezeichneten Messungen, Ereignisse und"
+            " Spielsitzungen werden unwiderruflich geloescht.\n\n"
+            "Wirklich fortfahren?",
+            icon="warning",
+        )
+        if not bestaetigt:
+            return
+        try:
+            neuer_zustand = self._bei_reset_angefordert()
+        except Exception:
+            logger.exception("Datenbank-Reset fehlgeschlagen.")
+            messagebox.showerror(
+                "Reset fehlgeschlagen",
+                "Die Datenbank konnte nicht zurueckgesetzt werden. Bitte"
+                " das Programm neu starten und es erneut versuchen.",
+            )
+            return
+        self._zustand = neuer_zustand
+        self._ereignisliste.delete(0, "end")
+        self._ereignisliste_letzter_bekannter = None
+        self._status_label.config(text=self._zustand.status_satz())
+        logger.info("Reset-Knopf: Datenbank erfolgreich zurueckgesetzt.")
