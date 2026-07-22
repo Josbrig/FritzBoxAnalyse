@@ -1,9 +1,10 @@
 """Poll-Schleifen der Konsolenversion (Docs/KONZEPT.md §5, Meilenstein 1).
 
-Drei Threads: FritzBox-Poll (10 s), Ping-Monitor (2 s, drei Ziele),
-Spiel-Erkennung (30 s). Jeder Thread haelt seine eigene SQLite-Verbindung
-(WAL-Modus erlaubt parallele Schreiber); beendet wird ueber ein
-gemeinsames Stop-Event.
+Zwei durchgehende Threads (FritzBox-Poll 10 s, Ping-Monitor 2 s, drei Ziele)
+plus ein optionaler dritter Thread fuer den Anwendungs-Marker (30 s, nur
+aktiv, wenn ein Prozessname konfiguriert ist). Jeder Thread haelt seine
+eigene SQLite-Verbindung (WAL-Modus erlaubt parallele Schreiber); beendet
+wird ueber ein gemeinsames Stop-Event.
 
 Ping laeuft ueber ``ping.exe`` (keine Adminrechte noetig, §5.2). Das
 Parsing ist lokalisierungsfest: eine gueltige Echo-Antwort wird am
@@ -24,7 +25,7 @@ from pathlib import Path
 from fritzboxanalyse.ereignisse import (
     FritzboxEreignisPruefer,
     PingEreignisPruefer,
-    ist_delta_verdacht,
+    ist_stoerungsverdacht,
 )
 from fritzboxanalyse.fritzbox import (
     FritzboxMesswerte,
@@ -39,7 +40,7 @@ __all__ = [
     "FRITZBOX_POLL_INTERVALL_S",
     "dekodiere_konsolenausgabe",
     "PING_INTERVALL_S",
-    "SPIEL_POLL_INTERVALL_S",
+    "ANWENDUNG_POLL_INTERVALL_S",
     "Monitor",
     "parse_ping_ausgabe",
     "prozess_laeuft_in_tasklist",
@@ -49,7 +50,7 @@ logger = logging.getLogger(__name__)
 
 FRITZBOX_POLL_INTERVALL_S = 10.0
 PING_INTERVALL_S = 2.0
-SPIEL_POLL_INTERVALL_S = 30.0
+ANWENDUNG_POLL_INTERVALL_S = 30.0
 _PING_TIMEOUT_MS = 1800
 
 _RTT_MUSTER = re.compile(r"[=<]\s*(\d+)\s*ms", re.IGNORECASE)
@@ -117,7 +118,7 @@ def prozess_laeuft_in_tasklist(csv_ausgabe: str, prozessname: str) -> bool:
     )
 
 
-def _spiel_laeuft(prozessname: str) -> bool:
+def _anwendung_laeuft(prozessname: str) -> bool:
     try:
         ergebnis = subprocess.run(  # noqa: S603 - feste Argumentliste, shell=False
             [
@@ -134,7 +135,7 @@ def _spiel_laeuft(prozessname: str) -> bool:
             creationflags=subprocess.CREATE_NO_WINDOW,
         )
     except (OSError, subprocess.TimeoutExpired):
-        logger.warning("tasklist nicht ausfuehrbar - Spiel-Erkennung blind")
+        logger.warning("tasklist nicht ausfuehrbar - Anwendungs-Marker blind")
         return False
     return prozess_laeuft_in_tasklist(
         dekodiere_konsolenausgabe(ergebnis.stdout), prozessname
@@ -143,7 +144,7 @@ def _spiel_laeuft(prozessname: str) -> bool:
 
 @dataclass(slots=True)
 class _SitzungsZustand:
-    """Threadsicher geteilter Zustand 'laeuft gerade eine Spielsitzung?'."""
+    """Threadsicher geteilter Zustand 'laeuft gerade ein markierter Zeitraum?'."""
 
     lock: threading.Lock
     sitzung_id: int | None = None
@@ -202,13 +203,26 @@ class Monitor:
                 target=self._fritzbox_schleife, name="fritzbox", daemon=True
             ),
             threading.Thread(target=self._ping_schleife, name="ping", daemon=True),
-            threading.Thread(target=self._spiel_schleife, name="spiel", daemon=True),
         ]
+        # Anwendungs-Marker (§5.3) ist optional: ohne konfigurierten
+        # Prozessnamen entfaellt der Thread ersatzlos, die durchgehende
+        # Leitungsueberwachung (FritzBox/Ping) ist davon unberuehrt.
+        if self._konfiguration.anwendungs_prozessname:
+            self._threads.append(
+                threading.Thread(
+                    target=self._anwendungs_schleife,
+                    name="anwendungsmarker",
+                    daemon=True,
+                )
+            )
         for thread in self._threads:
             thread.start()
-        logger.info("Monitor gestartet (FritzBox %s s, Ping %s s, Spiel %s s)",
-                    FRITZBOX_POLL_INTERVALL_S, PING_INTERVALL_S,
-                    SPIEL_POLL_INTERVALL_S)
+        logger.info(
+            "Monitor gestartet (FritzBox %s s, Ping %s s, Anwendungs-Marker: %s)",
+            FRITZBOX_POLL_INTERVALL_S,
+            PING_INTERVALL_S,
+            self._konfiguration.anwendungs_prozessname or "aus",
+        )
 
     def stoppen(self) -> None:
         """Stoppt alle Threads und wartet auf deren Ende."""
@@ -238,12 +252,17 @@ class Monitor:
         speicher.ereignis_schreiben(typ, details)
         logger.warning("EREIGNIS %s: %s", typ.value, details)
         self._hook_aufrufen(self._bei_ereignis, typ)
-        if ist_delta_verdacht(typ) and self._sitzung.aktiv:
+        # Automatischer Stoerungsverdacht: entsteht durchgehend, unabhaengig
+        # von einem markierten Nutzungszeitraum -- die Leitungsueberwachung
+        # ist die Primaerfunktion (Docs/KONZEPT.md §5.4). Der optionale
+        # Anwendungs-Marker (§5.3) dient nur der Kontext-Hervorhebung im
+        # Bericht, nicht mehr als Voraussetzung fuer den Verdacht.
+        if ist_stoerungsverdacht(typ):
             speicher.ereignis_schreiben(
-                EreignisTyp.DELTA_VERDACHT, {"ausloeser": typ.value}
+                EreignisTyp.STOERUNG_VERMUTET, {"ausloeser": typ.value}
             )
-            logger.warning("DELTA-VERDACHT (Ausloeser: %s)", typ.value)
-            self._hook_aufrufen(self._bei_ereignis, EreignisTyp.DELTA_VERDACHT)
+            logger.warning("STOERUNGSVERDACHT (Ausloeser: %s)", typ.value)
+            self._hook_aufrufen(self._bei_ereignis, EreignisTyp.STOERUNG_VERMUTET)
 
     @staticmethod
     def _hook_aufrufen(
@@ -335,17 +354,19 @@ class Monitor:
                             speicher, ereignis.typ, ereignis.details
                         )
 
-    def _spiel_schleife(self) -> None:
-        prozessname = self._konfiguration.spiel_prozessname
+    def _anwendungs_schleife(self) -> None:
+        prozessname = self._konfiguration.anwendungs_prozessname
         with Speicher(self._konfiguration.db_pfad) as speicher:
-            while self._warten(SPIEL_POLL_INTERVALL_S):
-                laeuft = _spiel_laeuft(prozessname)
+            while self._warten(ANWENDUNG_POLL_INTERVALL_S):
+                laeuft = _anwendung_laeuft(prozessname)
                 with self._sitzung.lock:
                     aktiv = self._sitzung.sitzung_id is not None
                     if laeuft and not aktiv:
                         self._sitzung.sitzung_id = speicher.sitzung_starten()
-                        logger.info("Spielsitzung gestartet (%s)", prozessname)
+                        logger.info(
+                            "Anwendungs-Nutzungszeitraum gestartet (%s)", prozessname
+                        )
                     elif not laeuft and aktiv and self._sitzung.sitzung_id:
                         speicher.sitzung_beenden(self._sitzung.sitzung_id)
                         self._sitzung.sitzung_id = None
-                        logger.info("Spielsitzung beendet")
+                        logger.info("Anwendungs-Nutzungszeitraum beendet")

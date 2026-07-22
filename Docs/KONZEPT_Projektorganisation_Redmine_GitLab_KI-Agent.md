@@ -57,7 +57,7 @@ Dabei werden zwei Arten von „menschlichem Zutun" strikt unterschieden:
 | Art | Beispiel | Behandlung |
 |---|---|---|
 | **Prozess-Gate** (Freigabe, Review-Pflicht, Merge durch Menschen) | „Jörg merged den MR" | **Wird eliminiert** — der Agent verifiziert selbst und merged selbst (Abschnitt 4) |
-| **Physischer Arbeitsschritt** (reale Welt, Hardware, Standortwechsel) | Feldtest in Eckernförde, Test auf fremder Hardware, Screenshots einer echten FritzBox-Oberfläche | **Bleibt Mensch-Ticket** — wird als eigenes Ticket an Jörg zugewiesen; der Agent arbeitet parallel an allem anderen weiter und blockiert nicht |
+| **Physischer Arbeitsschritt** (reale Welt, Hardware, Standortwechsel) | Feldtest an einem realen Zielanschluss, Test auf fremder Hardware, Screenshots einer echten FritzBox-Oberfläche | **Bleibt Mensch-Ticket** — wird als eigenes Ticket an Jörg zugewiesen; der Agent arbeitet parallel an allem anderen weiter und blockiert nicht |
 
 Einmalige **Struktur-Schritte beim Projekt-Setup** (Konten, Tokens,
 Projektanlage) sind derzeit ebenfalls menschlich (Rechte der Agentenrolle,
@@ -183,7 +183,7 @@ Nutzerfeedback auf ein bereits gemergtes Ticket entstand.
   sondern (Ticket #47, direkte Vorgabe Jörg) die Grundsatzentscheidung
   „es muss immer ein Fenster geben, das Tray-Icon wird optional" — weil
   die Tragweite über das Einzelsymptom hinausging (mögliches Risiko auch
-  auf dem Zielsystem in Eckernförde, Laien-Nutzer ohne Fernwartung). Die
+  auf dem realen Zielsystem, Laien-Nutzer ohne Fernwartung). Die
   Unterscheidung „ist das nur mein Symptom oder ein grundsätzliches
   Robustheitsproblem" lohnt sich als bewusste Zwischenfrage, bevor ein
   Ticket geschrieben wird.
@@ -832,7 +832,7 @@ GitLab:   https://gitserver.example.invalid        Header: PRIVATE-TOKEN
   liefert `FALSE`) ist bisher nur auf dem Entwicklungssystem ENTWICKLUNGSRECHNER
   beobachtet, Ursache nicht abschließend geklärt** (siehe
   `Docs/Bericht_2026-07-20_Tray-Icon-Systembefund.md`). Beim Feldtest in
-  Eckernförde (M5) beobachten, ob derselbe Effekt dort auftritt — falls
+  am realen Zielanschluss (M5) beobachten, ob derselbe Effekt dort auftritt — falls
   ja, wäre das ein eigenständiges neues Fehler-Ticket wert (das
   Hauptfenster aus Ticket #47 fängt die Bedienbarkeit zwar auf, aber die
   Ursache selbst bliebe ungeklärt).

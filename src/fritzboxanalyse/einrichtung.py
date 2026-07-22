@@ -215,9 +215,9 @@ class EinrichtungsFenster:
             wraplength=360,
             justify="left",
             text=(
-                "LeitungsWaechter beobachtet deine Internetverbindung,"
-                " waehrend du spielst, und findet heraus, woran die"
-                " Verbindungsabbrueche liegen."
+                "LeitungsWaechter beobachtet deine Internetverbindung"
+                " durchgehend und findet heraus, woran Verbindungsprobleme"
+                " liegen und wo sie entstehen."
             ),
         ).pack(pady=(0, 16))
         tk.Button(self._inhalt, text="Los geht's", command=self._weiter).pack()

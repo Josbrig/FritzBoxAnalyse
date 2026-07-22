@@ -1,8 +1,8 @@
 """Korrelation und Verdikt (Docs/KONZEPT.md §5.5).
 
-Reine Logik ohne IO: nimmt Delta-Ereignisse und Leitungs-Ereignisse
+Reine Logik ohne IO: nimmt Vorfall-Marker und Leitungs-Ereignisse
 entgegen (Typen aus :mod:`fritzboxanalyse.speicher`), liefert je
-Delta-Ereignis ein :class:`EinzelVerdikt` und aggregiert alle zu einem
+Vorfall-Marker ein :class:`EinzelVerdikt` und aggregiert alle zu einem
 :class:`GesamtVerdikt`.
 
 **Implementierungsentscheidung** (im Konzept nicht explizit
@@ -28,14 +28,14 @@ __all__ = [
 ]
 
 KORRELATIONSFENSTER_S: Final[float] = 120.0
-"""Zeitfenster um ein Delta-Ereignis, in dem Leitungs-Ereignisse zaehlen."""
+"""Zeitfenster um einen Vorfall-Marker, in dem Leitungs-Ereignisse zaehlen."""
 
 HANDLUNGSEMPFEHLUNG_SCHWELLE: Final[int] = 3
 """Ab so vielen gleichlautenden Einzel-Verdikten gibt es eine konkrete
 Handlungsempfehlung (KONZEPT.md §5.5)."""
 
-_DELTA_TYPEN: Final[frozenset[EreignisTyp]] = frozenset(
-    {EreignisTyp.DELTA_MANUELL, EreignisTyp.DELTA_VERDACHT}
+_STOERUNGS_TYPEN: Final[frozenset[EreignisTyp]] = frozenset(
+    {EreignisTyp.STOERUNG_MANUELL, EreignisTyp.STOERUNG_VERMUTET}
 )
 
 
@@ -49,7 +49,7 @@ class Ampel(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class EinzelVerdikt:
-    """Verdikt für ein einzelnes Delta-Ereignis.
+    """Verdikt für einen einzelnen Vorfall-Marker.
 
     ``ausschlaggebend`` ist das Leitungs-Ereignis, das die Einstufung
     bestimmt hat (``None`` bei „Leitung war stabil" — dort gibt es
@@ -57,7 +57,7 @@ class EinzelVerdikt:
     bei einem Reconnect) für den versierten Leser des Berichts.
     """
 
-    delta_ts: str
+    vorfall_ts: str
     ampel: Ampel
     bezeichnung: str
     klartext: str
@@ -100,9 +100,9 @@ _REGEL_NACH_SCHLUESSEL: Final[dict[str, tuple[Ampel, str, str]]] = {
     "leitung_stabil": (
         Ampel.GRUEN,
         "Leitung war stabil",
-        "Die Verbindung war zu diesem Zeitpunkt in Ordnung. Die Ursache"
-        " liegt weiter hinten (Spiel/NAT) – zeig diesen Bericht deinen"
-        " Mitspielern.",
+        "Die Verbindung war zu diesem Zeitpunkt nachweislich in Ordnung."
+        " Die Ursache liegt außerhalb der eigenen Leitung (NAT oder"
+        " Gegenstelle) – dieser Bericht belegt das gegenüber Dritten.",
     ),
 }
 
@@ -112,9 +112,9 @@ def _als_datetime(ts: str) -> datetime:
     return wert if wert.tzinfo is not None else wert.replace(tzinfo=UTC)
 
 
-def _im_fenster(delta_ts: datetime, ereignis_ts: str) -> bool:
-    delta = abs((delta_ts - _als_datetime(ereignis_ts)).total_seconds())
-    return delta <= KORRELATIONSFENSTER_S
+def _im_fenster(vorfall_ts: datetime, ereignis_ts: str) -> bool:
+    abstand = abs((vorfall_ts - _als_datetime(ereignis_ts)).total_seconds())
+    return abstand <= KORRELATIONSFENSTER_S
 
 
 _TYPEN_JE_SCHLUESSEL: Final[dict[str, frozenset[EreignisTyp]]] = {
@@ -125,18 +125,18 @@ _TYPEN_JE_SCHLUESSEL: Final[dict[str, frozenset[EreignisTyp]]] = {
 }
 
 
-def _zeitabstand_s(delta_zeit: datetime, ereignis: Ereignis) -> float:
-    return abs((delta_zeit - _als_datetime(ereignis.ts)).total_seconds())
+def _zeitabstand_s(vorfall_zeit: datetime, ereignis: Ereignis) -> float:
+    return abs((vorfall_zeit - _als_datetime(ereignis.ts)).total_seconds())
 
 
 def _naechstes(
-    delta_zeit: datetime, kandidaten: list[Ereignis]
+    vorfall_zeit: datetime, kandidaten: list[Ereignis]
 ) -> Ereignis | None:
-    """Das zeitlich naechste Ereignis zum Delta-Zeitpunkt (fuer die
+    """Das zeitlich naechste Ereignis zum Vorfall-Zeitpunkt (fuer die
     Berichtsanzeige als 'ausschlaggebendes Ereignis')."""
     if not kandidaten:
         return None
-    return min(kandidaten, key=lambda e: _zeitabstand_s(delta_zeit, e))
+    return min(kandidaten, key=lambda e: _zeitabstand_s(vorfall_zeit, e))
 
 
 _SCHLUESSEL_PRIORITAET: Final[tuple[str, ...]] = (
@@ -148,7 +148,7 @@ _SCHLUESSEL_PRIORITAET: Final[tuple[str, ...]] = (
 
 
 def _einzelverdikt(
-    delta_ts: str, delta_zeit: datetime, fenster: list[Ereignis]
+    vorfall_ts: str, vorfall_zeit: datetime, fenster: list[Ereignis]
 ) -> EinzelVerdikt:
     typen = {e.typ for e in fenster}
     for schluessel in _SCHLUESSEL_PRIORITAET:
@@ -159,9 +159,9 @@ def _einzelverdikt(
     ampel, bezeichnung, klartext = _REGEL_NACH_SCHLUESSEL[schluessel]
     passende_typen = _TYPEN_JE_SCHLUESSEL.get(schluessel, frozenset())
     kandidaten = [e for e in fenster if e.typ in passende_typen]
-    ausschlaggebend = _naechstes(delta_zeit, kandidaten)
+    ausschlaggebend = _naechstes(vorfall_zeit, kandidaten)
     return EinzelVerdikt(
-        delta_ts=delta_ts,
+        vorfall_ts=vorfall_ts,
         ampel=ampel,
         bezeichnung=bezeichnung,
         klartext=klartext,
@@ -172,20 +172,20 @@ def _einzelverdikt(
 def korrelieren(ereignisse: list[Ereignis]) -> GesamtVerdikt:
     """Bildet Einzel- und Gesamt-Verdikt aus einer gemeinsamen Ereignisliste.
 
-    ``ereignisse`` enthält sowohl Delta- als auch Leitungs-Ereignisse
+    ``ereignisse`` enthält sowohl Vorfall-Marker als auch Leitungs-Ereignisse
     (typischerweise das Ergebnis von
     ``Speicher.ereignisse_lesen`` für einen Auswertungszeitraum).
     """
-    delta_ereignisse = [e for e in ereignisse if e.typ in _DELTA_TYPEN]
-    leitungs_ereignisse = [e for e in ereignisse if e.typ not in _DELTA_TYPEN]
+    stoerungs_marker = [e for e in ereignisse if e.typ in _STOERUNGS_TYPEN]
+    leitungs_ereignisse = [e for e in ereignisse if e.typ not in _STOERUNGS_TYPEN]
 
     einzelverdikte: list[EinzelVerdikt] = []
-    for delta in sorted(delta_ereignisse, key=lambda e: e.ts):
-        delta_zeit = _als_datetime(delta.ts)
+    for marker in sorted(stoerungs_marker, key=lambda e: e.ts):
+        vorfall_zeit = _als_datetime(marker.ts)
         fenster = [
-            e for e in leitungs_ereignisse if _im_fenster(delta_zeit, e.ts)
+            e for e in leitungs_ereignisse if _im_fenster(vorfall_zeit, e.ts)
         ]
-        einzelverdikte.append(_einzelverdikt(delta.ts, delta_zeit, fenster))
+        einzelverdikte.append(_einzelverdikt(marker.ts, vorfall_zeit, fenster))
 
     mehrheitsbild = _mehrheitsbild(einzelverdikte)
     handlungsempfehlung = _handlungsempfehlung(einzelverdikte)

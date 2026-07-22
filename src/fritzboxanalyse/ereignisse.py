@@ -19,16 +19,16 @@ from fritzboxanalyse.speicher import EreignisTyp
 
 __all__ = [
     "CRC_BURST_SCHWELLE",
-    "DELTA_VERDACHT_TYPEN",
     "LATENZ_FAKTOR",
     "LATENZ_MEDIAN_FENSTER_S",
     "LATENZ_MIN_STICHPROBEN",
     "PING_VERLUST_SCHWELLE",
+    "STOERUNGSVERDACHT_TYPEN",
     "ZAEHLER_RUECKSPRUNG_MAX",
     "AbgeleitetesEreignis",
     "FritzboxEreignisPruefer",
     "PingEreignisPruefer",
-    "ist_delta_verdacht",
+    "ist_stoerungsverdacht",
 ]
 
 # -- Zentrale Schwellwerte (Docs/KONZEPT.md §5.1/§5.2; Nachjustierung in M5) --
@@ -51,14 +51,14 @@ LATENZ_MEDIAN_FENSTER_S: Final[float] = 300.0
 LATENZ_MIN_STICHPROBEN: Final[int] = 10
 """Mindestanzahl RTT-Stichproben, bevor Latenzspitzen bewertet werden."""
 
-DELTA_VERDACHT_TYPEN: Final[frozenset[EreignisTyp]] = frozenset(
+STOERUNGSVERDACHT_TYPEN: Final[frozenset[EreignisTyp]] = frozenset(
     {
         EreignisTyp.RECONNECT,
         EreignisTyp.PING_VERLUST_WAN,
         EreignisTyp.PING_VERLUST_LAN,
     }
 )
-"""Ereignistypen, die waehrend einer Spielsitzung einen Delta-Verdacht ausloesen
+"""Ereignistypen, die einen automatischen Stoerungsverdacht ausloesen
 (Docs/KONZEPT.md §5.4: "Ping-Ausfall oder Reconnect")."""
 
 
@@ -70,9 +70,9 @@ class AbgeleitetesEreignis:
     details: dict[str, str | int | float]
 
 
-def ist_delta_verdacht(typ: EreignisTyp) -> bool:
-    """Ob dieser Ereignistyp in einer Spielsitzung Delta-Verdacht ausloest."""
-    return typ in DELTA_VERDACHT_TYPEN
+def ist_stoerungsverdacht(typ: EreignisTyp) -> bool:
+    """Ob dieser Ereignistyp einen automatischen Stoerungsverdacht ausloest."""
+    return typ in STOERUNGSVERDACHT_TYPEN
 
 
 @dataclass(slots=True)

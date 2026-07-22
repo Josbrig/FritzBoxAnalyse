@@ -108,12 +108,45 @@ def test_zugriff_ohne_with_block(db_pfad: Path) -> None:
 
 def test_daten_ueberleben_neuoeffnung(db_pfad: Path) -> None:
     with Speicher(db_pfad) as sp:
-        sp.ereignis_schreiben(EreignisTyp.DELTA_MANUELL, ts="2026-07-18T20:30:00+00:00")
+        sp.ereignis_schreiben(
+            EreignisTyp.STOERUNG_MANUELL, ts="2026-07-18T20:30:00+00:00"
+        )
     with Speicher(db_pfad) as sp:
         ereignisse = sp.ereignisse_lesen(
             T_TAG_ANFANG, T_TAG_ENDE
         )
-    assert [e.typ for e in ereignisse] == [EreignisTyp.DELTA_MANUELL]
+    assert [e.typ for e in ereignisse] == [EreignisTyp.STOERUNG_MANUELL]
+
+
+def test_ereignisse_lesen_erkennt_historische_delta_typen_abwaertskompatibel(
+    db_pfad: Path,
+) -> None:
+    # Vor der Umbenennung (delta_manuell/delta_verdacht -> stoerung_manuell/
+    # stoerung_vermutet) geschriebene Datensaetze muessen weiterhin korrekt
+    # eingelesen werden, damit bereits aufgezeichnete Vorfaelle nach einem
+    # Tool-Update nicht "verschwinden".
+    import sqlite3
+
+    with Speicher(db_pfad):
+        pass  # Schema anlegen
+    roh = sqlite3.connect(db_pfad)
+    roh.execute(
+        "INSERT INTO ereignis (ts, typ, details_json) VALUES (?, ?, ?)",
+        (T0, "delta_manuell", "{}"),
+    )
+    roh.execute(
+        "INSERT INTO ereignis (ts, typ, details_json) VALUES (?, ?, ?)",
+        ("2026-07-18T20:05:00+00:00", "delta_verdacht", "{}"),
+    )
+    roh.commit()
+    roh.close()
+
+    with Speicher(db_pfad) as sp:
+        ereignisse = sp.ereignisse_lesen(T_TAG_ANFANG, T_TAG_ENDE)
+    assert [e.typ for e in ereignisse] == [
+        EreignisTyp.STOERUNG_MANUELL,
+        EreignisTyp.STOERUNG_VERMUTET,
+    ]
 
 
 def test_unlesbarer_pfad_meldet_speicherfehler(tmp_path: Path) -> None:

@@ -30,7 +30,7 @@ Antwort von 192.168.178.20: Zielhost nicht erreichbar.
 
 PING_DE_TIMEOUT = "Zeitueberschreitung der Anforderung.\n"
 
-TASKLIST_MIT_SPIEL = '"TheDivision2.exe","4711","Console","1","2.096.128 K"\n'
+TASKLIST_MIT_PROZESS = '"Beispielanwendung.exe","4711","Console","1","2.096.128 K"\n'
 TASKLIST_LEER_DE = (
     "INFO: Es werden keine Aufgaben mit den angegebenen Kriterien ausgefuehrt.\n"
 )
@@ -57,16 +57,16 @@ def test_ping_timeout_ist_verlust() -> None:
     assert parse_ping_ausgabe(PING_DE_TIMEOUT) is None
 
 
-def test_tasklist_findet_spiel() -> None:
-    assert prozess_laeuft_in_tasklist(TASKLIST_MIT_SPIEL, "TheDivision2.exe")
+def test_tasklist_findet_prozess() -> None:
+    assert prozess_laeuft_in_tasklist(TASKLIST_MIT_PROZESS, "Beispielanwendung.exe")
 
 
 def test_tasklist_gross_klein_egal() -> None:
-    assert prozess_laeuft_in_tasklist(TASKLIST_MIT_SPIEL, "thedivision2.EXE")
+    assert prozess_laeuft_in_tasklist(TASKLIST_MIT_PROZESS, "BEISPIELANWENDUNG.exe")
 
 
-def test_tasklist_leer_ist_kein_spiel() -> None:
-    assert not prozess_laeuft_in_tasklist(TASKLIST_LEER_DE, "TheDivision2.exe")
+def test_tasklist_leer_ist_kein_prozess() -> None:
+    assert not prozess_laeuft_in_tasklist(TASKLIST_LEER_DE, "Beispielanwendung.exe")
 
 
 def test_konfiguration_legt_standard_ini_an(tmp_path: Path) -> None:
@@ -74,20 +74,36 @@ def test_konfiguration_legt_standard_ini_an(tmp_path: Path) -> None:
     assert (tmp_path / "konfig.ini").is_file()
     assert k.fritzbox_adresse == "fritz.box"
     assert k.fritzbox_fallback_adresse == "192.168.178.1"
-    assert k.spiel_prozessname == "TheDivision2.exe"
+    # Kein Anwendungs-Marker (§5.3) vorausgewaehlt -- die Leitungs-
+    # ueberwachung ist die Primaerfunktion, unabhaengig von einer Anwendung.
+    assert k.anwendungs_prozessname == ""
     assert k.db_pfad == tmp_path / "daten.sqlite"
 
 
 def test_konfiguration_liest_vorhandene_ini(tmp_path: Path) -> None:
     (tmp_path / "konfig.ini").write_text(
         "[fritzbox]\nadresse = 192.168.10.1\nbenutzer = messuser\n"
-        "[spiel]\nprozessname = Anders.exe\n",
+        "[anwendung]\nprozessname = Anders.exe\n",
         encoding="utf-8",
     )
     k = konfiguration_laden(datenverzeichnis=tmp_path)
     assert k.fritzbox_adresse == "192.168.10.1"
     assert k.fritzbox_benutzer == "messuser"
-    assert k.spiel_prozessname == "Anders.exe"
+    assert k.anwendungs_prozessname == "Anders.exe"
+
+
+def test_konfiguration_liest_alte_spiel_sektion_abwaertskompatibel(
+    tmp_path: Path,
+) -> None:
+    # Aeltere Installationen kennen noch die Sektion "spiel" statt
+    # "anwendung" -- muss weiterhin gelesen werden koennen.
+    (tmp_path / "konfig.ini").write_text(
+        "[fritzbox]\nadresse = 192.168.10.1\n"
+        "[spiel]\nprozessname = Altbestand.exe\n",
+        encoding="utf-8",
+    )
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    assert k.anwendungs_prozessname == "Altbestand.exe"
 
 
 def test_defekte_ini_meldet_konfigfehler(tmp_path: Path) -> None:

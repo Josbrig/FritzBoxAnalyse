@@ -71,12 +71,12 @@ der Konzept-Leitlinie (KONZEPT.md §3.2 lehnt die fragile Lua-/Session-API
 bewusst ab).
 
 **Entscheidung: nicht umsetzen.** Stattdessen die **ehrliche Ausweisung** der
-Lücke im Bericht (bereits als Anforderung in A/C verankert): steht in Eckernförde
+Lücke im Bericht (bereits als Anforderung in A/C verankert): steht am jeweiligen Anschluss
 eine Kabel-Box, ist die Leitungsdiagnose auf WAN-Status + Ping beschränkt, und
 der Bericht sagt das klar („kein DSL-Detail verfügbar — Kabelanschluss"), damit
 „wenig Detail" nicht als „Leitung ok" missverstanden wird.
 
-**Bedingter Wiederaufgriff:** nur falls (a) in Eckernförde tatsächlich Kabel
+**Bedingter Wiederaufgriff:** nur falls (a) am Anschluss tatsächlich Kabel
 steht (#8) **und** (b) AVM in einer künftigen FritzOS-Version DOCSIS-Werte über
 TR-064 freigibt. Beides ist zu prüfen, bevor hier erneut Aufwand investiert wird.
 
@@ -111,7 +111,7 @@ integrieren.
 
 **Erreicht (nach A+B+C+D):** das Tool deckt die gesamte Verbindungskette
 [A]-[F] mit lesenden Primärmethoden ab, trennt die konkurrierenden Ursachen des
-Delta-Musters sauber, löst bei Verdacht gezielte Tiefenanalysen aus, respektiert
+Vorfall-Musters sauber, löst bei Verdacht gezielte Tiefenanalysen aus, respektiert
 durchgängig die Trennung lesend/aktivierend und die Ansagepflicht für externe
 Dienste, und weist seine eigenen Grenzen im Bericht ehrlich aus.
 
@@ -122,7 +122,7 @@ Dienste, und weist seine eigenen Grenzen im Bericht ehrlich aus.
   Dienste sichtbar (§1) — bewusst an den Menschen delegiert.
 - **Aktive Konfigurationseingriffe** an der FritzBox bleiben außerhalb des Tools
   (§3) — es diagnostiziert und empfiehlt, es ändert nicht.
-- **Übertragbarkeit auf Eckernförde** hängt weiter an den [MENSCH]-Tickets
+- **Übertragbarkeit auf den Zielanschluss** hängt weiter an den [MENSCH]-Tickets
   (#8 Anschlusstyp/Endgerät, #35/#36 Feldtest) — der reale Testaufbau (7590,
   DSL, Dual-Stack) ist nicht automatisch repräsentativ.
 

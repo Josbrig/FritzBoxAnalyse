@@ -28,7 +28,7 @@ def konfiguration(tmp_path: Path) -> Konfiguration:
         fritzbox_adresse="fritz.box",
         fritzbox_fallback_adresse="192.168.178.1",
         fritzbox_benutzer="messuser",
-        spiel_prozessname="TheDivision2.exe",
+        anwendungs_prozessname="Beispielanwendung.exe",
         ping_ziele_wan=("1.1.1.1", "9.9.9.9"),
         datenverzeichnis=tmp_path,
     )

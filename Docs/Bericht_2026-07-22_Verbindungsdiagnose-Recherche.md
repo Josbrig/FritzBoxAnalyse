@@ -13,7 +13,7 @@ erkannt, lokalisiert und benannt werden können.
 
 1. **Webrecherche** über alle sechs Verbindungsabschnitte (Windows-Diagnose,
    Heimnetz/WLAN/Powerline, FritzBox-TR-064, Provider/Backbone/BGP,
-   NAT/Gaming-Gegenstelle, Quer-Ursachen wie PMTUD/DFS/IPv6-Fallback).
+   NAT/P2P-Gegenstelle, Quer-Ursachen wie PMTUD/DFS/IPv6-Fallback).
 2. **Reale Sondierung der laufenden FritzBox 7590** (192.168.178.1, FritzOS
    8.25) über den vorhandenen TR-064-Zugang — kein blindes Übernehmen von
    Foren-Wissen, sondern Prüfung, welche Services/Actions/Felder die konkrete
@@ -43,7 +43,7 @@ erkannt, lokalisiert und benannt werden können.
 - **CG-NAT ist für diesen Anschluss ausgeschlossen** (Befund, nicht Vermutung):
   `X_AVM_DE_GetDsliteStatus = False`, echtes Dual-Stack mit nativem IPv4. Die
   zweite große Hypothese aus §1 (NAT-Ebene) betrifft diesen Testaufbau also
-  nicht — für Eckernförde bleibt sie offen.
+  nicht — für den jeweiligen Anschluss bleibt sie offen.
 
 - **Weitere nutzbare Diagnosequellen real bestätigt:** Live-Online-Monitor mit
   sekundengenauer Durchsatz-/QoS-Historie (`X_AVM-DE_GetOnlineMonitor`),
@@ -63,7 +63,7 @@ Früchte für eigene Tickets wären:
 ## Abgrenzung / Ehrlichkeit
 
 - Der reale Testaufbau (7590, DSL, Dual-Stack, kein Powerline) ist **nicht**
-  automatisch auf Eckernförde übertragbar — Anschlusstyp/Endgerät dort sind
+  automatisch auf den Zielanschluss übertragbar — Anschlusstyp/Endgerät dort sind
   weiter offen (Ticket #8, [MENSCH]).
 - **DOCSIS-Kabeldiagnose** ist über TR-064 praktisch nicht erreichbar — die
   größte ehrlich benannte Lücke, falls dort eine Kabel-Box steht.

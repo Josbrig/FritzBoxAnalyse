@@ -17,7 +17,7 @@
     __main__.py: gui.py zeigt bei fehlenden Zugangsdaten den Einrichtungs-
     assistenten, danach (bzw. sofort bei bekannten Zugangsdaten) das
     Tray-Icon mit laufendem Hintergrund-Monitor -- die vom Endnutzer
-    (Laie in Eckernfoerde) tatsaechlich zu bedienende Programmform.
+    (Laie am Zielrechner) tatsaechlich zu bedienende Programmform.
     --windows-console-mode=disable unterdrueckt das Konsolenfenster, das
     Nuitkas Standardmodus 'force' sonst zusaetzlich zu Assistent/Tray
     oeffnen wuerde (verifiziert per `nuitka --help`, python-Regelwerk 18.3

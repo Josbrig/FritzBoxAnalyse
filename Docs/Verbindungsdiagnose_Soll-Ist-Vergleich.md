@@ -85,17 +85,17 @@ C situativ / D grenzwertig.
 
 | Methode (Konzept §) | Status | Machbarkeit | Anmerkung zum Ist-Stand |
 |---|---|---|---|
-| Mehrere Referenzziele vergleichen (§7.1) | 🟡 teilweise | A | 3 Ping-Ziele vorhanden, aber kein Ziel **nah am Spielserver**; Server-vs-Pfad-Trennung fehlt. |
+| Mehrere Referenzziele vergleichen (§7.1) | 🟡 teilweise | A | 3 Ping-Ziele vorhanden, aber kein Ziel **nah am fraglichen Zielhost**; Server-vs-Pfad-Trennung fehlt. |
 | TCP-Port-Reachability des Ziels (§7.2) | ❌ offen | B | `Test-NetConnection -Port`; „Host pingbar, Dienst tot". |
 | NAT-Typ via STUN (§7.3) | ❌ offen | B | Zweite Projekt-Hypothese (NAT-Ebene). Externe Server → **Ansagepflicht**. |
 | Portfreigaben/UPnP-Mappings auslesen (§7.3) | ❌ offen | B | `GetPortMappingNumberOfEntries`/`GetGenericPortMappingEntry` (real belegt vorhanden), lokal/lesend. |
-| Server-Status über offizielle Quellen (§7.4) | ❌ offen | C | Ubisoft-Statusseite → externe Anfrage, Ansagepflicht. |
+| Server-Status über offizielle Quellen (§7.4) | ❌ offen | C | Betreiber-Statusseite → externe Anfrage, Ansagepflicht. |
 
 ## 7. Abschnitt-übergreifende / nicht offensichtliche Ursachen
 
 | Methode (Konzept §) | Status | Machbarkeit | Anmerkung zum Ist-Stand |
 |---|---|---|---|
-| IPv6-PMTUD-Blackhole (§8.1) | ❌ offen | B | `ping -f -l <size>` IPv4 vs. IPv6; passt auffällig zum Delta-Muster. |
+| IPv6-PMTUD-Blackhole (§8.1) | ❌ offen | B | `ping -f -l <size>` IPv4 vs. IPv6; passt auffällig zum Vorfall-Muster. |
 | Happy-Eyeballs-/IPv6-Fallback (§8.2) | ❌ offen | C | Getrennte v4/v6-Reachability zum selben Ziel. Box läuft real Dual-Stack. |
 | WLAN-DFS-Radar-Zwangswechsel (§8.3) | ❌ offen | C | Box-Kanal überwachen (`X_AVM-DE_GetWLANExtInfo`). |
 | Doppel-NAT im Heimnetz (§8.4) | ❌ offen | B | Hop-Zählung im Heimnetz. |

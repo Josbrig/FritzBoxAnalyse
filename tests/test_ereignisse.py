@@ -6,7 +6,7 @@ from fritzboxanalyse.ereignisse import (
     AbgeleitetesEreignis,
     FritzboxEreignisPruefer,
     PingEreignisPruefer,
-    ist_delta_verdacht,
+    ist_stoerungsverdacht,
 )
 from fritzboxanalyse.fritzbox import (
     DslFehlerzaehler,
@@ -210,9 +210,9 @@ def test_keine_latenzbewertung_ohne_basis() -> None:
 # -- Delta-Verdacht ----------------------------------------------------------
 
 
-def test_delta_verdacht_typen() -> None:
-    assert ist_delta_verdacht(EreignisTyp.RECONNECT)
-    assert ist_delta_verdacht(EreignisTyp.PING_VERLUST_WAN)
-    assert ist_delta_verdacht(EreignisTyp.PING_VERLUST_LAN)
-    assert not ist_delta_verdacht(EreignisTyp.FEHLERBURST)
-    assert not ist_delta_verdacht(EreignisTyp.LATENZSPITZE)
+def test_stoerung_vermutet_typen() -> None:
+    assert ist_stoerungsverdacht(EreignisTyp.RECONNECT)
+    assert ist_stoerungsverdacht(EreignisTyp.PING_VERLUST_WAN)
+    assert ist_stoerungsverdacht(EreignisTyp.PING_VERLUST_LAN)
+    assert not ist_stoerungsverdacht(EreignisTyp.FEHLERBURST)
+    assert not ist_stoerungsverdacht(EreignisTyp.LATENZSPITZE)

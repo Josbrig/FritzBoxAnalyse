@@ -1,10 +1,13 @@
-# FritzBox-Analyse (Arbeitstitel: LeitungsWächter)
+# FritzBox-Leitungsdiagnose (Arbeitstitel: LeitungsWächter)
 
-Beobachtet die Internetverbindung einer FritzBox (TR-064, rein lesend) und
-korreliert Delta-03-Verbindungsabbrüche in *The Division 2* mit
-Leitungsereignissen (Reconnect, Resync, Fehler-Bursts, Ping-Ausfälle).
-Ergebnis ist ein selbsterklärender HTML-Bericht mit klarem Verdikt:
-Leitung/Provider — oder höhere Ebene (NAT/DS-Lite/Heimnetz).
+Überwacht die Internetverbindung hinter einer FritzBox (TR-064, rein lesend)
+durchgehend, erkennt Verbindungsprobleme zeitnah und verortet sie im
+Nachhinein exakt zeitlich. Beobachtete Vorfälle werden mit Leitungsereignissen
+(Reconnect, Resync, Fehler-Bursts, Ping-Ausfälle) korreliert. Ergebnis ist ein
+selbsterklärender HTML-Bericht mit klarem Verdikt zu **Ursache und Ort** des
+Problems: PC / WLAN-Heimnetz / FritzBox / DSL-Leitung / Provider / Gegenstelle —
+inklusive des beweiskräftigen Nachweises „die eigene Leitung ist in Ordnung,
+das Problem liegt außerhalb".
 
 **Verbindliche Spezifikation:** [Docs/KONZEPT.md](Docs/KONZEPT.md)
 **Projektorganisation (Redmine/GitLab/Agent):**

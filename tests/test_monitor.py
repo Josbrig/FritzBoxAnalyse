@@ -35,7 +35,7 @@ from fritzboxanalyse.fritzbox import (
 )
 from fritzboxanalyse.konfig import Konfiguration
 from fritzboxanalyse.monitor import Monitor
-from fritzboxanalyse.speicher import Speicher
+from fritzboxanalyse.speicher import EreignisTyp, Speicher
 
 _ERFOLGREICHE_MESSWERTE = FritzboxMesswerte(
     wan=WanZustand(verbunden=True, uptime_s=1000, externe_ip=None),
@@ -64,7 +64,7 @@ def _konfiguration(tmp_path: Path) -> Konfiguration:
         fritzbox_adresse="fritz.box",
         fritzbox_fallback_adresse="192.168.178.1",
         fritzbox_benutzer="test",
-        spiel_prozessname="Nichtvorhanden.exe",
+        anwendungs_prozessname="Nichtvorhanden.exe",
         ping_ziele_wan=(),
         datenverzeichnis=tmp_path,
     )
@@ -141,3 +141,91 @@ def test_herzschlag_bei_fehlgeschlagenem_poll(tmp_path: Path) -> None:
     poll_erfolg_werte = [w for w in werte if w.quelle == "fritzbox"]
     assert len(poll_erfolg_werte) >= 1
     assert poll_erfolg_werte[-1].wert == 0.0
+
+
+class _FakeZugriffMitReconnect:
+    """Liefert beim zweiten Aufruf einen Uptime-Ruecksprung (Reconnect)."""
+
+    hat_dsl = False
+
+    def __init__(self) -> None:
+        self._aufrufe = 0
+
+    def messwerte(self) -> FritzboxMesswerte:
+        self._aufrufe += 1
+        uptime = 1000 if self._aufrufe == 1 else 10
+        return FritzboxMesswerte(
+            wan=WanZustand(verbunden=True, uptime_s=uptime, externe_ip=None),
+            dsl=DslZustand(status_up=None, rate_down_kbps=None, rate_up_kbps=None),
+            fehler=DslFehlerzaehler(crc=None, fec=None),
+            link_up=None,
+        )
+
+
+def test_stoerungsverdacht_entsteht_auch_ohne_aktive_sitzung(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Vor der Neuausrichtung war der automatische Stoerungsverdacht an eine
+    # aktive Sitzung (Anwendungs-Marker) gebunden. Die Leitungsueberwachung
+    # ist jetzt die durchgehende Primaerfunktion (Docs/KONZEPT.md §5.4) --
+    # ein Reconnect muss auch OHNE laufenden Anwendungs-Marker sofort einen
+    # automatischen Verdacht (STOERUNG_VERMUTET) ausloesen.
+    monkeypatch.setattr(monitor_modul, "FRITZBOX_POLL_INTERVALL_S", 0.02)
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffMitReconnect())
+    assert not monitor._sitzung.aktiv  # noqa: SLF001 - keine Sitzung gestartet
+
+    schleifen_thread = threading.Thread(
+        target=monitor._fritzbox_schleife, daemon=True  # noqa: SLF001
+    )
+    schleifen_thread.start()
+    try:
+        ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+        gefunden = False
+        while time.monotonic() < ablauf:
+            with Speicher(konfiguration.db_pfad) as sp:
+                ereignisse = sp.ereignisse_lesen("0", "9999")
+            if any(e.typ == EreignisTyp.STOERUNG_VERMUTET for e in ereignisse):
+                gefunden = True
+                break
+            time.sleep(_WARTE_INTERVALL_S)
+    finally:
+        monitor._stop.set()  # noqa: SLF001
+        schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
+    assert gefunden, "Kein STOERUNG_VERMUTET-Ereignis ohne aktive Sitzung entstanden"
+
+
+def test_anwendungs_marker_thread_startet_nur_mit_konfiguriertem_prozessnamen(
+    tmp_path: Path,
+) -> None:
+    # Der Anwendungs-Marker (§5.3) ist optional: ohne konfigurierten
+    # Prozessnamen darf kein dritter Thread entstehen -- die durchgehende
+    # Leitungsueberwachung (FritzBox/Ping) laeuft unabhaengig davon.
+    ohne_anwendung = Konfiguration(
+        fritzbox_adresse="fritz.box",
+        fritzbox_fallback_adresse="192.168.178.1",
+        fritzbox_benutzer="test",
+        anwendungs_prozessname="",
+        ping_ziele_wan=(),
+        datenverzeichnis=tmp_path,
+    )
+    monitor = Monitor(ohne_anwendung, _FakeZugriffImmerErfolgreich())
+    try:
+        monitor.starten()
+        namen = {t.name for t in monitor._threads}  # noqa: SLF001
+        assert namen == {"fritzbox", "ping"}
+    finally:
+        monitor.stoppen()
+
+
+def test_anwendungs_marker_thread_startet_mit_konfiguriertem_prozessnamen(
+    tmp_path: Path,
+) -> None:
+    mit_anwendung = _konfiguration(tmp_path)
+    monitor = Monitor(mit_anwendung, _FakeZugriffImmerErfolgreich())
+    try:
+        monitor.starten()
+        namen = {t.name for t in monitor._threads}  # noqa: SLF001
+        assert namen == {"fritzbox", "ping", "anwendungsmarker"}
+    finally:
+        monitor.stoppen()

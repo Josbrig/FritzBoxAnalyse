@@ -20,7 +20,7 @@ def konfiguration(tmp_path: Path) -> Konfiguration:
         fritzbox_adresse="fritz.box",
         fritzbox_fallback_adresse="192.168.178.1",
         fritzbox_benutzer="",
-        spiel_prozessname="TheDivision2.exe",
+        anwendungs_prozessname="Beispielanwendung.exe",
         ping_ziele_wan=("1.1.1.1", "9.9.9.9"),
         datenverzeichnis=tmp_path,
     )
@@ -39,7 +39,7 @@ def fallback_ok(*_a: object, **_k: object) -> FritzboxZugriff:
 def test_start_bei_begruessung() -> None:
     zustand = AssistentZustand(Konfiguration(
         fritzbox_adresse="fritz.box", fritzbox_fallback_adresse="192.168.178.1",
-        fritzbox_benutzer="", spiel_prozessname="x", ping_ziele_wan=(),
+        fritzbox_benutzer="", anwendungs_prozessname="x", ping_ziele_wan=(),
         datenverzeichnis=Path(),
     ))
     assert zustand.seite is AssistentSeite.BEGRUESSUNG

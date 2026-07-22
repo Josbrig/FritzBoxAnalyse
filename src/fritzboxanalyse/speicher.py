@@ -1,4 +1,4 @@
-"""SQLite-Schicht: Messwerte, Ereignisse und Spielsitzungen.
+"""SQLite-Schicht: Messwerte, Ereignisse und markierte Nutzungszeitraeume.
 
 Schema nach Docs/KONZEPT.md §7. Alle Zeitstempel sind ISO-8601-Strings in
 UTC (``YYYY-MM-DDTHH:MM:SS+00:00``); die Umrechnung in Lokalzeit ist Sache
@@ -24,6 +24,7 @@ __all__ = [
     "Speicher",
     "SpeicherFehler",
     "datenbank_zuruecksetzen",
+    "ereignistyp_aus_str",
 ]
 
 logger = logging.getLogger(__name__)
@@ -67,8 +68,32 @@ class EreignisTyp(StrEnum):
     PING_VERLUST_WAN = "ping_verlust_wan"
     PING_VERLUST_LAN = "ping_verlust_lan"
     LATENZSPITZE = "latenzspitze"
-    DELTA_MANUELL = "delta_manuell"
-    DELTA_VERDACHT = "delta_verdacht"
+    # Vom Nutzer manuell markierter bzw. automatisch vermuteter Vorfall
+    # (ein beobachtetes Verbindungsproblem, das gegen die Leitungs-Ereignisse
+    # korreliert wird -- Docs/KONZEPT.md §5.4/§5.5).
+    STOERUNG_MANUELL = "stoerung_manuell"
+    STOERUNG_VERMUTET = "stoerung_vermutet"
+
+
+# Historische Typ-Strings aus aelteren Aufzeichnungen -> aktueller Enum-Wert.
+# Sichert, dass bereits gespeicherte Vorfaelle nach der Umbenennung weiterhin
+# als gleichwertig eingelesen und ausgewertet werden (nur Lesen; geschrieben
+# wird ausschliesslich der aktuelle Wert).
+_TYP_ALIASE: dict[str, EreignisTyp] = {
+    "delta_manuell": EreignisTyp.STOERUNG_MANUELL,
+    "delta_verdacht": EreignisTyp.STOERUNG_VERMUTET,
+}
+
+
+def ereignistyp_aus_str(roh: str) -> EreignisTyp:
+    """Wandelt einen gespeicherten Typ-String in einen ``EreignisTyp``.
+
+    Erkennt sowohl die aktuellen Werte als auch die abwaertskompatiblen
+    historischen Aliasse (``delta_*``).
+    """
+    if roh in _TYP_ALIASE:
+        return _TYP_ALIASE[roh]
+    return EreignisTyp(roh)
 
 
 def _jetzt_utc() -> str:
@@ -96,7 +121,13 @@ class Ereignis:
 
 @dataclass(frozen=True, slots=True)
 class Sitzung:
-    """Eine Spielsitzung (Start/Ende; Ende ``None`` = laeuft noch)."""
+    """Ein markierter Nutzungszeitraum (Start/Ende; Ende ``None`` = laeuft noch).
+
+    Entsteht durch den optionalen Anwendungs-Marker (Docs/KONZEPT.md §5.3):
+    laeuft der konfigurierte Prozess, wird sein Laufzeit-Intervall hier
+    festgehalten, um zugehoerige Zeitraeume im Bericht hervorheben zu koennen.
+    Die Leitungsueberwachung selbst ist davon unabhaengig.
+    """
 
     id: int
     start: str
@@ -204,7 +235,7 @@ class Speicher:
         ergebnis: list[Ereignis] = []
         for ts, typ_rou, details_json in zeilen:
             try:
-                typ = EreignisTyp(typ_rou)
+                typ = ereignistyp_aus_str(typ_rou)
                 details = json.loads(details_json)
             except (ValueError, json.JSONDecodeError) as fehler:
                 raise SpeicherFehler(
@@ -216,7 +247,7 @@ class Speicher:
     # -- Sitzungen ---------------------------------------------------------
 
     def sitzung_starten(self, ts: str | None = None) -> int:
-        """Beginnt eine Spielsitzung, liefert deren id."""
+        """Beginnt einen markierten Nutzungszeitraum, liefert dessen id."""
         cursor = self._db.execute(
             "INSERT INTO sitzung (start) VALUES (?)", (ts or _jetzt_utc(),)
         )

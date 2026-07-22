@@ -1,7 +1,7 @@
 [project]
 name = "fritzboxanalyse"
 version = "0.1.0"
-description = "LeitungsWaechter: beobachtet die FritzBox-Internetverbindung und korreliert Delta-03-Spielabbrueche mit Leitungsereignissen (siehe Docs/KONZEPT.md)"
+description = "LeitungsWaechter: ueberwacht die FritzBox-Internetverbindung durchgehend, verortet Verbindungsprobleme zeitlich und grenzt Ursache und Ort ein (PC/WLAN/FritzBox/Leitung/Provider/Gegenstelle); siehe Docs/KONZEPT.md"
 requires-python = ">=3.12"
 dependencies = [
     "fritzconnection==1.15.1",
