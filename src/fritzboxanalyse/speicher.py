@@ -23,6 +23,7 @@ __all__ = [
     "Sitzung",
     "Speicher",
     "SpeicherFehler",
+    "datenbank_zuruecksetzen",
 ]
 
 logger = logging.getLogger(__name__)
@@ -248,3 +249,33 @@ class Speicher:
             "SELECT id, start, ende FROM sitzung ORDER BY id"
         ).fetchall()
         return [Sitzung(*zeile) for zeile in zeilen]
+
+
+def datenbank_zuruecksetzen(pfad: Path) -> None:
+    """Loescht die Datenbankdatei komplett samt WAL-Begleitdateien
+    (Ticket #58, Reset-Knopf im Hauptfenster).
+
+    Das Schema wird beim naechsten ``Speicher.__enter__()`` automatisch neu
+    angelegt (``executescript(_SCHEMA)``) -- ein kompletter Reset statt
+    selektivem ``DELETE FROM ...`` auf allen drei Tabellen ist einfacher und
+    garantiert vollstaendig.
+
+    **Aufrufer-Verantwortung:** Diese Funktion setzt voraus, dass keine
+    ``Speicher``-Instanz gerade eine offene Verbindung zu ``pfad`` haelt
+    (insbesondere: der ``Monitor`` mit seinen drei parallelen Poll-Threads
+    muss vorher gestoppt sein) -- ein WAL-Modus-Datenbankdatei waehrend
+    aktiver Schreib-Connections zu loeschen ist nicht sicher. Diese Funktion
+    prueft das selbst nicht (kein zuverlaessiger Weg von hier aus), der
+    Aufrufer (``gui.py``) ist dafuer verantwortlich.
+
+    Fehlende Dateien sind kein Fehler (z. B. WAL/SHM existieren nur, wenn
+    seit dem letzten sauberen Checkpoint geschrieben wurde).
+    """
+    kandidaten = (
+        pfad,
+        pfad.with_name(pfad.name + "-wal"),
+        pfad.with_name(pfad.name + "-shm"),
+    )
+    for kandidat in kandidaten:
+        kandidat.unlink(missing_ok=True)
+    logger.info("Datenbank zurueckgesetzt: %s", pfad)
