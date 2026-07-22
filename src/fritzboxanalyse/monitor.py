@@ -12,6 +12,7 @@ Parsing ist lokalisierungsfest: eine gueltige Echo-Antwort wird am
 die RTT ueber ``=``/``<`` vor ``ms``.
 """
 
+import json
 import logging
 import os
 import re
@@ -55,6 +56,11 @@ ANWENDUNG_POLL_INTERVALL_S = 30.0
 LOG_POLL_INTERVALL_S = 60.0
 """Das FritzBox-Ereignisprotokoll aendert sich selten -- 60s reichen
 (Ticket #71)."""
+SYSTEM_POLL_INTERVALL_S = 30.0
+"""Takt fuer alle PC-seitigen Windows-Diagnosemetriken (Ticket #72) --
+langsamer als der 10s-FritzBox-Poll, da diese Werte sich seltener aendern
+und der Aufruf externer Kommandos (PowerShell) teurer ist als ein
+TR-064-Abruf."""
 _PING_TIMEOUT_MS = 1800
 
 _RTT_MUSTER = re.compile(r"[=<]\s*(\d+)\s*ms", re.IGNORECASE)
@@ -177,6 +183,53 @@ def _neue_logzeilen(
     return aktuelle[:position]
 
 
+def _nic_discards_lesen() -> tuple[float, float] | None:
+    """Liest die Discard-Zaehler der ersten Netzwerkkarte per PowerShell
+    (Ticket #72) -- schliesst den PC als Fehlerquelle aus/ein, unabhaengig
+    von der FritzBox/Leitung. Format real auf ENTWICKLUNGSRECHNER verifiziert:
+    ``Get-NetAdapterStatistics | Select-Object -First 1
+    ReceivedDiscardedPackets,OutboundDiscardedPackets | ConvertTo-Json``
+    liefert ``{"ReceivedDiscardedPackets": 0, "OutboundDiscardedPackets": 0}``.
+
+    ``None`` bei Fehler/Timeout/keinem Adapter -- gleiches defensives Muster
+    wie :func:`_ping_einmal`.
+    """
+    try:
+        ergebnis = subprocess.run(  # noqa: S603 - festes Kommando, shell=False
+            [
+                _system32(r"WindowsPowerShell\v1.0\powershell.exe"),
+                "-NoProfile",
+                "-Command",
+                "Get-NetAdapterStatistics | Select-Object -First 1"
+                " ReceivedDiscardedPackets,OutboundDiscardedPackets"
+                " | ConvertTo-Json",
+            ],
+            capture_output=True,
+            timeout=15,
+            check=False,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    ausgabe = dekodiere_konsolenausgabe(ergebnis.stdout).strip()
+    if not ausgabe:
+        return None
+    try:
+        daten = json.loads(ausgabe)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(daten, dict):
+        return None
+    empfangen = daten.get("ReceivedDiscardedPackets")
+    gesendet = daten.get("OutboundDiscardedPackets")
+    if empfangen is None or gesendet is None:
+        return None
+    try:
+        return (float(empfangen), float(gesendet))
+    except (TypeError, ValueError):
+        return None
+
+
 @dataclass(slots=True)
 class _SitzungsZustand:
     """Threadsicher geteilter Zustand 'laeuft gerade ein markierter Zeitraum?'."""
@@ -240,6 +293,9 @@ class Monitor:
             threading.Thread(target=self._ping_schleife, name="ping", daemon=True),
             threading.Thread(
                 target=self._log_schleife, name="fritzboxlog", daemon=True
+            ),
+            threading.Thread(
+                target=self._system_schleife, name="system", daemon=True
             ),
         ]
         # Anwendungs-Marker (§5.3) ist optional: ohne konfigurierten
@@ -525,3 +581,32 @@ class Monitor:
                     )
                 if aktuelle_zeilen:
                     letzte_bekannte_zeile = aktuelle_zeilen[0]
+
+    def _system_schleife(self) -> None:
+        """PC-seitige Windows-Diagnosemetriken (Ticket #72) -- Architektur-
+        Weiche fuer alle folgenden Windows-seitigen Diagnosemethoden (Stufe
+        B/C nutzen denselben Thread/Kanal). Immer aktiv, unabhaengig von der
+        FritzBox-Erreichbarkeit: schliesst den PC als Fehlerquelle aus.
+        """
+        rx_vorher: float | None = None
+        tx_vorher: float | None = None
+        with Speicher(self._konfiguration.db_pfad) as speicher:
+            while self._warten(SYSTEM_POLL_INTERVALL_S):
+                try:
+                    discards = _nic_discards_lesen()
+                except Exception:
+                    # Robust wie die uebrigen Poll-Schleifen (Ticket #66).
+                    logger.exception("System-Metrik-Abruf fehlgeschlagen")
+                    continue
+                if discards is None:
+                    continue
+                rx_jetzt, tx_jetzt = discards
+                if rx_vorher is not None and rx_jetzt > rx_vorher:
+                    speicher.messung_schreiben(
+                        "system", "nic_rx_discards_delta", rx_jetzt - rx_vorher
+                    )
+                if tx_vorher is not None and tx_jetzt > tx_vorher:
+                    speicher.messung_schreiben(
+                        "system", "nic_tx_discards_delta", tx_jetzt - tx_vorher
+                    )
+                rx_vorher, tx_vorher = rx_jetzt, tx_jetzt

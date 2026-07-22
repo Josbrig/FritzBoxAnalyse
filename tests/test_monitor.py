@@ -34,7 +34,7 @@ from fritzboxanalyse.fritzbox import (
     WanZustand,
 )
 from fritzboxanalyse.konfig import Konfiguration
-from fritzboxanalyse.monitor import Monitor, _neue_logzeilen
+from fritzboxanalyse.monitor import Monitor, _neue_logzeilen, _nic_discards_lesen
 from fritzboxanalyse.speicher import EreignisTyp, Speicher
 
 _ERFOLGREICHE_MESSWERTE = FritzboxMesswerte(
@@ -420,7 +420,7 @@ def test_anwendungs_marker_thread_startet_nur_mit_konfiguriertem_prozessnamen(
     try:
         monitor.starten()
         namen = {t.name for t in monitor._threads}  # noqa: SLF001
-        assert namen == {"fritzbox", "ping", "fritzboxlog"}
+        assert namen == {"fritzbox", "ping", "fritzboxlog", "system"}
     finally:
         monitor.stoppen()
 
@@ -433,7 +433,9 @@ def test_anwendungs_marker_thread_startet_mit_konfiguriertem_prozessnamen(
     try:
         monitor.starten()
         namen = {t.name for t in monitor._threads}  # noqa: SLF001
-        assert namen == {"fritzbox", "ping", "fritzboxlog", "anwendungsmarker"}
+        assert namen == {
+            "fritzbox", "ping", "fritzboxlog", "system", "anwendungsmarker"
+        }
     finally:
         monitor.stoppen()
 
@@ -647,3 +649,92 @@ def test_log_schleife_fehler_beendet_thread_nicht(
         schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
 
     assert gefunden, "Log-Thread lief nach Fehler nicht weiter"
+
+
+# -- System-Poll-Kanal: NIC-Discard-Zaehler (Ticket #72) ---------------------
+
+
+class _FakeCompletedProcess:
+    def __init__(self, stdout: bytes) -> None:
+        self.stdout = stdout
+
+
+def test_nic_discards_lesen_parst_json(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Format wie real auf ENTWICKLUNGSRECHNER verifiziert (Get-NetAdapterStatistics
+    # | ... | ConvertTo-Json).
+    ausgabe = (
+        b'{\r\n  "ReceivedDiscardedPackets":  3,\r\n'
+        b'  "OutboundDiscardedPackets":  7\r\n}\r\n'
+    )
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(ausgabe),
+    )
+    assert _nic_discards_lesen() == (3.0, 7.0)
+
+
+def test_nic_discards_lesen_ohne_ausgabe_liefert_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(b""),
+    )
+    assert _nic_discards_lesen() is None
+
+
+def test_nic_discards_lesen_kaputtes_json_liefert_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(b"kein json"),
+    )
+    assert _nic_discards_lesen() is None
+
+
+def test_nic_discards_lesen_timeout_liefert_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def wirft_timeout(*a, **kw):
+        raise monitor_modul.subprocess.TimeoutExpired(cmd="x", timeout=15)
+
+    monkeypatch.setattr(monitor_modul.subprocess, "run", wirft_timeout)
+    assert _nic_discards_lesen() is None
+
+
+def test_system_schleife_speichert_delta_bei_anstieg(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Akzeptanzkriterium Ticket #72: zwei Durchlaeufe mit steigenden Werten
+    # -> ein Messwert wird geschrieben (Delta-Bildung).
+    monkeypatch.setattr(monitor_modul, "SYSTEM_POLL_INTERVALL_S", 0.02)
+    werte_folge = iter([(2.0, 5.0), (5.0, 9.0), (5.0, 9.0)])
+    monkeypatch.setattr(
+        monitor_modul, "_nic_discards_lesen", lambda: next(werte_folge, (5.0, 9.0))
+    )
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+
+    schleifen_thread = threading.Thread(
+        target=monitor._system_schleife, daemon=True  # noqa: SLF001
+    )
+    schleifen_thread.start()
+    try:
+        ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+        rx_werte: list[float] = []
+        while time.monotonic() < ablauf:
+            with Speicher(konfiguration.db_pfad) as sp:
+                werte = sp.messungen_lesen("nic_rx_discards_delta", "0", "9999")
+            rx_werte = [w.wert for w in werte]
+            if rx_werte:
+                break
+            time.sleep(_WARTE_INTERVALL_S)
+    finally:
+        monitor._stop.set()  # noqa: SLF001
+        schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
+
+    assert rx_werte == [3.0]  # 5.0 - 2.0 aus dem zweiten Durchlauf
