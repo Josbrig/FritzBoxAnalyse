@@ -4,9 +4,23 @@ Fake-Verbindungstest (Testkonzept 4.4, Stufe 2): ``Monitor`` erwartet nur ein
 Objekt mit einer ``messwerte()``-Methode (Duck-Typing, siehe
 ``fritzbox.py::FritzboxZugriff``) -- ein minimales Fake genuegt, die volle
 TR-064-Kette muss dafuer nicht nachgebaut werden.
+
+**Timing-Robustheit (Ticket #50, G10-Nachtrag):** Eine fruehere Fassung
+wartete mit einer festen Zeitspanne (``_stop.wait(timeout=0.15)``) darauf,
+dass der erste Poll-Durchlauf abgeschlossen ist, bevor der Monitor gestoppt
+wurde -- unter Systemlast (paralleler Testlauf, langsame Maschine) konnte
+diese Frist knapp verpasst werden, was den Test sporadisch, nicht
+deterministisch fehlschlagen liess (real beobachtet waehrend Ticket #50).
+Ein Test, der manchmal gruen und manchmal rot ist, ist selbst ein Fehler --
+"war wohl Timing" ist keine zulaessige Erklaerung fuer einen Fehlschlag.
+``_auf_herzschlag_warten`` wartet stattdessen mit Polling auf das
+tatsaechliche Ergebnis (den geschriebenen Datenbankeintrag) und schlaegt
+nur fehl, wenn dieses Ergebnis innerhalb eines grosszuegigen Timeouts
+wirklich ausbleibt -- deterministisch unabhaengig von Systemlast.
 """
 
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -65,26 +79,50 @@ def _kurzes_poll_intervall(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(monitor_modul, "FRITZBOX_POLL_INTERVALL_S", 0.05)
 
 
-def _einen_durchlauf_ausfuehren(monitor: Monitor) -> None:
-    """Laesst ``_fritzbox_schleife`` genau einen Durchlauf ausfuehren."""
+_WARTE_TIMEOUT_S = 5.0
+"""Grosszuegiges Timeout fuer das Ergebnis-Polling unten -- deckt auch
+langsame/ausgelastete Testmaschinen ab, ohne den Test selbst unnoetig lange
+laufen zu lassen (ueblicher Fall: Ergebnis liegt nach wenigen Millisekunden
+vor, siehe ``_WARTE_INTERVALL_S``)."""
 
-    def _nach_erstem_durchlauf_stoppen() -> None:
-        # Zwei Intervalle abwarten (erster Durchlauf + etwas Puffer), dann
-        # das Stop-Event setzen, damit die while-Schleife nach dem ersten
-        # Poll endet, statt endlos weiterzulaufen.
-        monitor._stop.wait(timeout=0.15)
+_WARTE_INTERVALL_S = 0.01
+
+
+def _einen_durchlauf_ausfuehren(monitor: Monitor, konfiguration: Konfiguration) -> None:
+    """Laesst ``_fritzbox_schleife`` in einem Hintergrund-Thread laufen, bis
+    mindestens ein ``poll_erfolg``-Eintrag tatsaechlich in der Datenbank
+    steht, und stoppt den Monitor danach.
+
+    Wartet per Ergebnis-Polling statt einer festen Zeitspanne (siehe
+    Modul-Docstring) -- deterministisch unabhaengig davon, wie lange der
+    erste Poll-Durchlauf unter aktueller Systemlast tatsaechlich braucht.
+    """
+    schleifen_thread = threading.Thread(
+        target=monitor._fritzbox_schleife, daemon=True
+    )
+    schleifen_thread.start()
+    try:
+        ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+        while time.monotonic() < ablauf:
+            with Speicher(konfiguration.db_pfad) as sp:
+                werte = sp.messungen_lesen("poll_erfolg", "0", "9999")
+            if any(w.quelle == "fritzbox" for w in werte):
+                return
+            time.sleep(_WARTE_INTERVALL_S)
+        raise AssertionError(
+            f"Kein poll_erfolg-Eintrag innerhalb von {_WARTE_TIMEOUT_S}s"
+            " geschrieben -- echter Fehler, kein Timing-Problem des Tests"
+            " (siehe Modul-Docstring)."
+        )
+    finally:
         monitor._stop.set()
-
-    wachthread = threading.Thread(target=_nach_erstem_durchlauf_stoppen, daemon=True)
-    wachthread.start()
-    monitor._fritzbox_schleife()
-    wachthread.join(timeout=5)
+        schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
 
 
 def test_herzschlag_bei_erfolgreichem_poll(tmp_path: Path) -> None:
     konfiguration = _konfiguration(tmp_path)
     monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
-    _einen_durchlauf_ausfuehren(monitor)
+    _einen_durchlauf_ausfuehren(monitor, konfiguration)
 
     with Speicher(konfiguration.db_pfad) as sp:
         werte = sp.messungen_lesen("poll_erfolg", "0", "9999")
@@ -96,7 +134,7 @@ def test_herzschlag_bei_erfolgreichem_poll(tmp_path: Path) -> None:
 def test_herzschlag_bei_fehlgeschlagenem_poll(tmp_path: Path) -> None:
     konfiguration = _konfiguration(tmp_path)
     monitor = Monitor(konfiguration, _FakeZugriffImmerFehlschlag())
-    _einen_durchlauf_ausfuehren(monitor)
+    _einen_durchlauf_ausfuehren(monitor, konfiguration)
 
     with Speicher(konfiguration.db_pfad) as sp:
         werte = sp.messungen_lesen("poll_erfolg", "0", "9999")
