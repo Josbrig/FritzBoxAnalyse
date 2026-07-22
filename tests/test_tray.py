@@ -26,6 +26,7 @@ from fritzboxanalyse.tray import (  # noqa: PLC2701 (Testzugriff auf Modul-Inter
     TrayZustand,
     _bericht_knopf_gedrueckt,
     _neue_ereignisse_seit,
+    _zeilen_mit_datumstrennzeilen,
     bericht_erstellen,
     delta_knopf_gedrueckt,
 )
@@ -246,6 +247,75 @@ def test_neue_ereignisse_seit_bleibt_korrekt_ueber_ereignislisten_max_hinaus() -
     neue = _neue_ereignisse_seit(aktuelle, letzter_bekannter)
     assert len(neue) >= 1  # ...aber es wird trotzdem als neu erkannt
     assert neue[0].typ == EreignisTyp.RECONNECT
+
+
+# -- _zeilen_mit_datumstrennzeilen (Ticket #57) ------------------------------
+
+
+def test_datumstrennzeilen_leere_liste() -> None:
+    assert _zeilen_mit_datumstrennzeilen([], None) == []
+
+
+def _eintrag_am(
+    tag: int, stunde: int, minute: int, typ: EreignisTyp = EreignisTyp.RECONNECT
+) -> EreignisEintrag:
+    return EreignisEintrag(datetime(2026, 7, tag, stunde, minute, tzinfo=UTC), typ)
+
+
+def test_datumstrennzeilen_gleicher_tag_keine_trennzeile() -> None:
+    eintraege = [
+        _eintrag_am(22, 14, 0, EreignisTyp.RECONNECT),
+        _eintrag_am(22, 10, 0, EreignisTyp.RESYNC),
+    ]
+    zeilen = _zeilen_mit_datumstrennzeilen(eintraege, None)
+    assert len(zeilen) == 2
+    assert not any(z.startswith("—") for z in zeilen)
+
+
+def test_datumstrennzeilen_wechsel_innerhalb_neuer_eintraege() -> None:
+    eintraege = [
+        _eintrag_am(22, 1, 0, EreignisTyp.RECONNECT),
+        _eintrag_am(21, 23, 0, EreignisTyp.RESYNC),
+    ]
+    zeilen = _zeilen_mit_datumstrennzeilen(eintraege, None)
+    # Chronologisch aufsteigend (aeltester zuerst, wie fuer insert(0, ...)):
+    # 23:00 (21.07.) -> Trennzeile 22.07. -> 01:00 (22.07.)
+    assert zeilen == [
+        "23:00 — Leitung neu synchronisiert",
+        "— 22.07.2026 —",
+        "01:00 — Verbindung neu aufgebaut",
+    ]
+
+
+def test_datumstrennzeilen_wechsel_zu_bereits_bekanntem_datum() -> None:
+    # Der neueste neue Eintrag liegt an einem anderen Tag als der bereits
+    # in der Liste vorhandene (aeltere) Eintrag darunter -- auch dieser
+    # Uebergang braucht eine Trennzeile.
+    neue = [_eintrag_am(22, 0, 30, EreignisTyp.RECONNECT)]
+    bekanntes_datum = datetime(2026, 7, 21, 23, 0, tzinfo=UTC).date()
+    zeilen = _zeilen_mit_datumstrennzeilen(neue, bekanntes_datum)
+    assert zeilen == [
+        "00:30 — Verbindung neu aufgebaut",
+        "— 21.07.2026 —",
+    ]
+
+
+def test_datumstrennzeilen_kein_wechsel_zu_bekanntem_datum() -> None:
+    neue = [_eintrag_am(22, 15, 0, EreignisTyp.RECONNECT)]
+    bekanntes_datum = datetime(2026, 7, 22, 8, 0, tzinfo=UTC).date()
+    zeilen = _zeilen_mit_datumstrennzeilen(neue, bekanntes_datum)
+    assert zeilen == ["15:00 — Verbindung neu aufgebaut"]
+
+
+def test_datumstrennzeilen_mehrere_wechsel_hintereinander() -> None:
+    eintraege = [
+        _eintrag_am(23, 0, 5, EreignisTyp.RECONNECT),
+        _eintrag_am(22, 23, 55, EreignisTyp.RESYNC),
+        _eintrag_am(21, 12, 0, EreignisTyp.FEHLERBURST),
+    ]
+    zeilen = _zeilen_mit_datumstrennzeilen(eintraege, None)
+    trennzeilen = [z for z in zeilen if z.startswith("—")]
+    assert trennzeilen == ["— 22.07.2026 —", "— 23.07.2026 —"]
 
 
 def test_status_saetze_sind_alltagssprachlich() -> None:
