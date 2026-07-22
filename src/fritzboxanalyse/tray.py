@@ -119,6 +119,7 @@ _EREIGNIS_ALLTAGSTEXT: dict[EreignisTyp, str] = {
     EreignisTyp.LATENZSPITZE: "Kurzzeitig langsame Verbindung",
     EreignisTyp.STOERUNG_MANUELL: "Stoerung manuell gemeldet",
     EreignisTyp.STOERUNG_VERMUTET: "Moeglicher Stoerungsfall erkannt",
+    EreignisTyp.SNR_EINBRUCH: "Stoerabstand der Leitung eingebrochen",
 }
 """Alltagssprachliche Uebersetzung fuer die Live-Ereignisliste im
 Hauptfenster (Ticket #50, Akzeptanzkriterium (d)) -- angelehnt an
