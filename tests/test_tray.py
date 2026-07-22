@@ -17,6 +17,7 @@ from fritzboxanalyse.konfig import Konfiguration
 from fritzboxanalyse.speicher import EreignisTyp, Speicher
 from fritzboxanalyse.tray import (  # noqa: PLC2701 (Testzugriff auf _bericht_knopf_gedrueckt)
     AUFFAELLIGKEIT_FENSTER_S,
+    EREIGNISLISTE_MAX,
     NICHT_ERREICHBAR_SCHWELLE_S,
     Ampel,
     LoginZustand,
@@ -131,6 +132,61 @@ def test_ueberwachung_unterbrochen_seit_text_ohne_je_erfolgreichen_poll() -> Non
     # statt stiller Annahme).
     zustand = TrayZustand(jetzt=Uhr())
     assert zustand.ueberwachung_unterbrochen_seit_text() is None
+
+
+# -- Live-Ereignisliste (Ticket #50) -----------------------------------------
+
+
+def test_juengste_ereignisse_ist_anfangs_leer() -> None:
+    zustand = TrayZustand(jetzt=Uhr())
+    assert zustand.juengste_ereignisse == []
+
+
+def test_ereignis_gemeldet_erscheint_in_juengste_ereignisse() -> None:
+    wanduhr = SteuerbareWanduhr(datetime(2026, 7, 22, 14, 30, tzinfo=UTC))
+    zustand = TrayZustand(jetzt=Uhr(), wanduhr=wanduhr)
+    zustand.ereignis_gemeldet(EreignisTyp.RECONNECT)
+    eintraege = zustand.juengste_ereignisse
+    assert len(eintraege) == 1
+    assert eintraege[0].typ == EreignisTyp.RECONNECT
+    assert eintraege[0].zeitpunkt == datetime(2026, 7, 22, 14, 30, tzinfo=UTC)
+
+
+def test_juengste_ereignisse_neueste_zuerst() -> None:
+    zustand = TrayZustand(jetzt=Uhr())
+    zustand.ereignis_gemeldet(EreignisTyp.RECONNECT)
+    zustand.ereignis_gemeldet(EreignisTyp.RESYNC)
+    eintraege = zustand.juengste_ereignisse
+    assert eintraege[0].typ == EreignisTyp.RESYNC
+    assert eintraege[1].typ == EreignisTyp.RECONNECT
+
+
+def test_juengste_ereignisse_ist_begrenzt() -> None:
+    zustand = TrayZustand(jetzt=Uhr())
+    for _ in range(EREIGNISLISTE_MAX + 10):
+        zustand.ereignis_gemeldet(EreignisTyp.LATENZSPITZE)
+    assert len(zustand.juengste_ereignisse) == EREIGNISLISTE_MAX
+
+
+def test_ereignis_eintrag_alltagstext_ist_lesbar() -> None:
+    wanduhr = SteuerbareWanduhr(datetime(2026, 7, 22, 9, 5, tzinfo=UTC))
+    zustand = TrayZustand(jetzt=Uhr(), wanduhr=wanduhr)
+    zustand.ereignis_gemeldet(EreignisTyp.LATENZSPITZE)
+    text = zustand.juengste_ereignisse[0].alltagstext()
+    assert "09:05" in text
+    assert "latenzspitze" not in text.lower()  # kein rohes Enum-Wort
+
+
+def test_alle_ereignistypen_haben_alltagstext() -> None:
+    # Jeder EreignisTyp muss eine Uebersetzung haben (Akzeptanzkriterium d)
+    # -- ein fehlender Eintrag wuerde sonst still auf den technischen
+    # Enum-Wert zurueckfallen (siehe EreignisEintrag.alltagstext()).
+    zustand = TrayZustand(jetzt=Uhr())
+    for typ in EreignisTyp:
+        zustand.ereignis_gemeldet(typ)
+    for eintrag in zustand.juengste_ereignisse:
+        text = eintrag.alltagstext()
+        assert eintrag.typ.value not in text.lower()
 
 
 def test_status_saetze_sind_alltagssprachlich() -> None:
