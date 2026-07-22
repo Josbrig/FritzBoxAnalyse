@@ -77,6 +77,9 @@ class EreignisTyp(StrEnum):
     # direkter physikalischer Beleg der Projekt-Kernhypothese (KONZEPT.md
     # §1: "grenzwertiger Stoerabstand").
     SNR_EINBRUCH = "snr_einbruch"
+    # Neue Zeile im FritzBox-eigenen Ereignisprotokoll (Ticket #71) --
+    # autoritative Zweitquelle, Rohtext in details["text"].
+    LOG_ZEILE = "log_zeile"
 
 
 # Historische Typ-Strings aus aelteren Aufzeichnungen -> aktueller Enum-Wert.
