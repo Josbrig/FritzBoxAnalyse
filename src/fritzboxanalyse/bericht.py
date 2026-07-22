@@ -64,6 +64,13 @@ _ZEITSTRAHL_BALKEN_Y = 30
 _ZEITSTRAHL_LEITUNG_Y = 12
 _ZEITSTRAHL_ACHSE_Y = 70
 
+# Mindestabstand (SVG-Einheiten) einer Stundenmarke vom rechten Rand, ab dem
+# sie ausgelassen wird -- verhindert eine Ueberlappung mit der rechtsbuendigen
+# Enddatum-Beschriftung (Ticket #51: beide waren am 21.07.2026 im generierten
+# Bericht ineinander verschachtelt sichtbar, da "TT.MM.JJJJ HH:MM" bei
+# text-anchor="end" mehr Breite braucht als der uebliche Stundenmarken-Abstand).
+_STUNDENMARKE_RAND_ABSTAND = 90
+
 _LEITUNGSEREIGNIS_FARBE = "#6a1b9a"
 _LEITUNGSEREIGNIS_BESCHRIFTUNG: dict[str, str] = {
     "reconnect": "Reconnect",
@@ -154,8 +161,15 @@ def _zeitstrahl_svg(
         f'<line x1="10" y1="{_ZEITSTRAHL_ACHSE_Y}" x2="{breite - 10}"'
         f' y2="{_ZEITSTRAHL_ACHSE_Y}" stroke="#999" />'
     )
+    # Stundenmarken nahe am rechten Rand ausgelassen (Mindestabstand
+    # `_STUNDENMARKE_RAND_ABSTAND`), da sie sonst mit der rechtsbuendigen
+    # Enddatum-Beschriftung ueberlappen (im Bericht des Nutzers am
+    # 2026-07-21 als ineinander verschachtelter Text sichtbar geworden).
+    fuer_marken_breite = breite - _STUNDENMARKE_RAND_ABSTAND
     for marke in _stundenmarken(start, ende):
         xm = x_dt(marke)
+        if xm > fuer_marken_breite:
+            continue
         beschriftung = html.escape(marke.strftime("%H:%M"))
         teile.append(
             f'<line x1="{xm:.1f}" y1="{_ZEITSTRAHL_ACHSE_Y - 4}"'
