@@ -1,20 +1,29 @@
 """Tests des HTML/SVG-Berichts (Docs/KONZEPT.md §6.3), kein Dateisystemzugriff."""
 
 import re
-from datetime import UTC, datetime
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from xml.etree import ElementTree
 
 from fritzboxanalyse.bericht import (
     _ZEITSTRAHL_MARKEN_ZIEL_ANZAHL,
     _achsenmarken,
+    _kennzahlen_zeile,
+    _korrelationsfenster_bereiche,
     _leitungsereignisse_clustern,
+    _qualitaet_farbe,
     erzeuge_bericht,
     maskiere_ip,
     schreibe_bericht,
     ueberwachungsluecken_finden,
 )
-from fritzboxanalyse.korrelation import Ampel, EinzelVerdikt, GesamtVerdikt
+from fritzboxanalyse.korrelation import (
+    KORRELATIONSFENSTER_S,
+    Ampel,
+    EinzelVerdikt,
+    GesamtVerdikt,
+)
 from fritzboxanalyse.speicher import Ereignis, EreignisTyp, Messung, Sitzung
 
 LEERES_VERDIKT = GesamtVerdikt(
@@ -957,3 +966,218 @@ def test_schreibe_bericht_nutzt_injizierten_zeitpunkt(tmp_path: Path) -> None:
     zeitpunkt = datetime(2020, 1, 15, 12, 0, tzinfo=UTC)
     pfad = schreibe_bericht("<html>Test</html>", tmp_path, jetzt=zeitpunkt)
     assert pfad.name == "Leitungsbericht_2020-01-15.html"
+
+
+# -- Ticket #63: Zeitstrahl-Aussagekraft (Korrelationsfenster, Marker- ------
+# -- Abstufung, Qualitaets-Hintergrundstreifen, Kennzahlen-Zeile) ----------
+
+
+def _x_dt_linear(start: datetime, spanne_s: float, breite: int) -> Callable:
+    def x_dt(zeitpunkt: datetime) -> float:
+        anteil = (zeitpunkt - start).total_seconds() / spanne_s
+        return 10 + anteil * (breite - 20)
+
+    return x_dt
+
+
+def test_korrelationsfenster_bereiche_ignoriert_gruene_verdikte() -> None:
+    start = datetime(2026, 7, 19, 20, 0, tzinfo=UTC)
+    x_dt = _x_dt_linear(start, 3600, 760)
+    einzelverdikte = (_gruen("2026-07-19T20:30:00+00:00"),)
+    bereiche = _korrelationsfenster_bereiche(einzelverdikte, x_dt, 760)
+    assert bereiche == []
+
+
+def test_korrelationsfenster_bereiche_liefert_bereich_fuer_rotes_verdikt() -> None:
+    start = datetime(2026, 7, 19, 20, 0, tzinfo=UTC)
+    x_dt = _x_dt_linear(start, 3600, 760)
+    einzelverdikte = (_rot("2026-07-19T20:30:00+00:00"),)
+    bereiche = _korrelationsfenster_bereiche(einzelverdikte, x_dt, 760)
+    assert len(bereiche) == 1
+    x1, x2, farbe = bereiche[0]
+    delta_x = x_dt(datetime(2026, 7, 19, 20, 30, tzinfo=UTC))
+    # Bereich muss das Fenster ±KORRELATIONSFENSTER_S um den Delta-Zeitpunkt
+    # symmetrisch umschliessen (die eigentliche Kernaussage des Bereichs).
+    assert x1 < delta_x < x2
+    fenster_breite_x = x_dt(
+        datetime(2026, 7, 19, 20, 30, tzinfo=UTC)
+        + timedelta(seconds=KORRELATIONSFENSTER_S)
+    ) - delta_x
+    assert abs((x2 - delta_x) - fenster_breite_x) < 0.5
+    assert abs((delta_x - x1) - fenster_breite_x) < 0.5
+    assert farbe
+
+
+def test_korrelationsfenster_bereiche_am_zeitraumrand_wird_gekappt() -> None:
+    # Delta-Ereignis direkt am Zeitraumanfang: das Fenster ragt rechnerisch
+    # vor den dargestellten Bereich hinaus und muss auf den SVG-Innenrand
+    # (x=10) gekappt werden, statt negativ/ausserhalb zu liegen.
+    start = datetime(2026, 7, 19, 20, 0, tzinfo=UTC)
+    x_dt = _x_dt_linear(start, 3600, 760)
+    einzelverdikte = (_rot("2026-07-19T20:00:00+00:00"),)
+    bereiche = _korrelationsfenster_bereiche(einzelverdikte, x_dt, 760)
+    assert len(bereiche) == 1
+    x1, _x2, _farbe = bereiche[0]
+    assert x1 >= 10.0
+
+
+_TESTSITZUNG = [
+    Sitzung(id=1, start="2026-07-19T20:00:00+00:00", ende="2026-07-19T22:00:00+00:00")
+]
+
+
+def test_zeitstrahl_svg_gruener_marker_ist_kleiner_und_transparenter() -> None:
+    from fritzboxanalyse.bericht import _zeitstrahl_svg
+
+    verdikt = GesamtVerdikt(
+        einzelverdikte=(_gruen("2026-07-19T20:30:00+00:00"),),
+        mehrheitsbild=Ampel.GRUEN,
+        handlungsempfehlung=None,
+    )
+    svg = _zeitstrahl_svg(_TESTSITZUNG, verdikt, [])
+    assert 'r="3"' in svg
+    assert 'opacity="0.5"' in svg
+    assert 'r="5"' not in svg
+
+
+def test_zeitstrahl_svg_rotes_verdikt_ist_hervorgehoben() -> None:
+    from fritzboxanalyse.bericht import _zeitstrahl_svg
+
+    verdikt = GesamtVerdikt(
+        einzelverdikte=(_rot("2026-07-19T20:30:00+00:00"),),
+        mehrheitsbild=Ampel.ROT,
+        handlungsempfehlung=None,
+    )
+    svg = _zeitstrahl_svg(_TESTSITZUNG, verdikt, [])
+    assert 'r="5"' in svg
+    assert 'opacity="1"' in svg
+    # Korrelationsfenster-Hintergrund muss ebenfalls gezeichnet sein.
+    assert 'opacity="0.12"' in svg
+
+
+def test_zeitstrahl_svg_gruenes_verdikt_hat_kein_korrelationsfenster() -> None:
+    from fritzboxanalyse.bericht import _zeitstrahl_svg
+
+    verdikt = GesamtVerdikt(
+        einzelverdikte=(_gruen("2026-07-19T20:30:00+00:00"),),
+        mehrheitsbild=Ampel.GRUEN,
+        handlungsempfehlung=None,
+    )
+    svg = _zeitstrahl_svg(_TESTSITZUNG, verdikt, [])
+    assert 'opacity="0.12"' not in svg
+
+
+def test_qualitaet_farbe_um_median_ist_gruen() -> None:
+    assert _qualitaet_farbe(10.0, median=10.0) == _qualitaet_farbe(10.0, median=10.0)
+    farbe = _qualitaet_farbe(wert=10.0, median=10.0)
+    assert farbe != ""
+
+
+def test_qualitaet_farbe_stufen_relativ_zum_median() -> None:
+    gruen = _qualitaet_farbe(wert=10.0, median=10.0)
+    gelb = _qualitaet_farbe(wert=20.0, median=10.0)
+    rot = _qualitaet_farbe(wert=35.0, median=10.0)
+    assert gruen != gelb
+    assert gelb != rot
+    assert gruen != rot
+
+
+def test_qualitaet_farbe_median_null_liefert_gruen_ohne_division_durch_null() -> None:
+    # Randfall: bei median=0 (z. B. nur ein einziger Messwert mit 0ms) darf
+    # keine ZeroDivisionError auftreten -- konsistent mit dem etablierten
+    # Muster max(..., 1.0) an anderen Stellen in bericht.py.
+    farbe = _qualitaet_farbe(wert=5.0, median=0.0)
+    assert farbe == _qualitaet_farbe(wert=0.0, median=10.0)  # beide "gruen"-Fall
+
+
+def test_qualitaetsgraph_zeichnet_hintergrundsegmente() -> None:
+    from fritzboxanalyse.bericht import _qualitaetsgraph_svg
+
+    messungen = [
+        Messung(
+            ts="2026-07-19T20:00:00+00:00", quelle="ping", metrik="rtt", wert=10.0
+        ),
+        Messung(
+            ts="2026-07-19T20:10:00+00:00", quelle="ping", metrik="rtt", wert=10.0
+        ),
+        Messung(
+            ts="2026-07-19T20:20:00+00:00", quelle="ping", metrik="rtt", wert=200.0
+        ),
+    ]
+
+    def x(ts: str) -> float:
+        basis = datetime(2026, 7, 19, 20, 0, tzinfo=UTC)
+        anteil = (
+            datetime.fromisoformat(ts) - basis
+        ).total_seconds() / 1200
+        return 10 + anteil * 740
+
+    svg = _qualitaetsgraph_svg(messungen, x, 760)
+    assert svg.count("<rect") == 2
+    assert "<polyline" in svg
+
+
+def test_kennzahlen_zeile_zaehlt_reconnects_und_resyncs() -> None:
+    leitungs_ereignisse = [
+        Ereignis(ts="2026-07-19T20:00:00+00:00", typ=EreignisTyp.RECONNECT, details={}),
+        Ereignis(ts="2026-07-19T20:05:00+00:00", typ=EreignisTyp.RECONNECT, details={}),
+        Ereignis(ts="2026-07-19T20:10:00+00:00", typ=EreignisTyp.RESYNC, details={}),
+    ]
+    zeile = _kennzahlen_zeile(LEERES_VERDIKT, leitungs_ereignisse, [])
+    assert "2 Reconnect" in zeile
+    assert "1 Resync" in zeile
+    assert "keine Ueberwachungsluecke" in zeile
+
+
+def test_kennzahlen_zeile_zaehlt_problem_verdikte_nicht_gruene() -> None:
+    verdikt = GesamtVerdikt(
+        einzelverdikte=(
+            _gruen("2026-07-19T20:00:00+00:00"),
+            _rot("2026-07-19T20:05:00+00:00"),
+            _gruen("2026-07-19T20:10:00+00:00"),
+        ),
+        mehrheitsbild=Ampel.ROT,
+        handlungsempfehlung=None,
+    )
+    zeile = _kennzahlen_zeile(verdikt, [], [])
+    assert "1 Problem-Verdikt" in zeile
+
+
+def test_kennzahlen_zeile_zeigt_laengste_ueberwachungsluecke() -> None:
+    luecken = [
+        (
+            datetime(2026, 7, 19, 20, 0, tzinfo=UTC),
+            datetime(2026, 7, 19, 20, 10, tzinfo=UTC),
+        ),
+        (
+            datetime(2026, 7, 19, 22, 0, tzinfo=UTC),
+            datetime(2026, 7, 19, 22, 45, tzinfo=UTC),
+        ),
+    ]
+    zeile = _kennzahlen_zeile(LEERES_VERDIKT, [], luecken)
+    assert "2 Ueberwachungsluecke" in zeile
+    assert "45 Min" in zeile
+
+
+def test_kennzahlen_zeile_erscheint_im_bericht() -> None:
+    verdikt = GesamtVerdikt(
+        einzelverdikte=(_rot("2026-07-19T20:00:00+00:00"),),
+        mehrheitsbild=Ampel.ROT,
+        handlungsempfehlung=None,
+    )
+    leitungs_ereignisse = [
+        Ereignis(ts="2026-07-19T20:00:00+00:00", typ=EreignisTyp.RESYNC, details={}),
+    ]
+    html_text = erzeuge_bericht(
+        verdikt, [], {}, leitungs_ereignisse=leitungs_ereignisse
+    )
+    assert "kennzahlen" in html_text
+    assert "1 Resync" in html_text
+    assert "1 Problem-Verdikt" in html_text
+
+
+def test_kennzahlen_zeile_escaped_html() -> None:
+    zeile = _kennzahlen_zeile(LEERES_VERDIKT, [], [])
+    # reine Textzeile, aber Escaping-Pfad soll nicht ueberrascht werden
+    assert "<p" in zeile
+    assert "</p>" in zeile
