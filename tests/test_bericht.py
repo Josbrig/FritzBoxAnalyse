@@ -6,6 +6,9 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from fritzboxanalyse.bericht import (
+    _ZEITSTRAHL_MARKEN_ZIEL_ANZAHL,
+    _achsenmarken,
+    _leitungsereignisse_clustern,
     erzeuge_bericht,
     maskiere_ip,
     schreibe_bericht,
@@ -365,6 +368,154 @@ def test_zeitstrahl_offene_sitzung_ohne_ende() -> None:
     ElementTree.fromstring(svg_treffer.group(0))  # noqa: S314
 
 
+# -- Adaptive Achsenmarken (Ticket #60) --------------------------------------
+
+
+def test_achsenmarken_kurzer_zeitraum_stundenintervall() -> None:
+    start = datetime(2026, 7, 19, 20, 0, tzinfo=UTC)
+    ende = datetime(2026, 7, 19, 23, 0, tzinfo=UTC)
+    marken = _achsenmarken(start, ende)
+    texte = [text for _, text in marken]
+    assert "21:00" in texte
+    assert "22:00" in texte
+    assert len(marken) <= _ZEITSTRAHL_MARKEN_ZIEL_ANZAHL
+
+
+def test_achsenmarken_langer_zeitraum_bleibt_unter_zielanzahl() -> None:
+    # Regressionstest fuer den real reproduzierten Bug (Ticket #60):
+    # 14-Tage-Zeitraum erzeugte vorher 283 Stundenmarken statt einer
+    # begrenzten, lesbaren Anzahl.
+    start = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)
+    ende = datetime(2026, 6, 15, 0, 0, tzinfo=UTC)
+    marken = _achsenmarken(start, ende)
+    assert len(marken) <= _ZEITSTRAHL_MARKEN_ZIEL_ANZAHL
+    assert len(marken) >= 3  # nicht bis zur Bedeutungslosigkeit ausduennen
+
+
+def test_achsenmarken_sehr_langer_zeitraum_bleibt_unter_zielanzahl() -> None:
+    start = datetime(2026, 1, 1, 0, 0, tzinfo=UTC)
+    ende = datetime(2026, 12, 31, 0, 0, tzinfo=UTC)
+    marken = _achsenmarken(start, ende)
+    assert len(marken) <= _ZEITSTRAHL_MARKEN_ZIEL_ANZAHL
+
+
+def test_achsenmarken_lange_zeitraeume_zeigen_datum_nicht_uhrzeit() -> None:
+    start = datetime(2026, 6, 1, 0, 0, tzinfo=UTC)
+    ende = datetime(2026, 6, 15, 0, 0, tzinfo=UTC)
+    marken = _achsenmarken(start, ende)
+    for _, text in marken:
+        assert ":" not in text  # kein HH:MM, sondern TT.MM.
+
+
+def test_achsenmarken_sehr_kurzer_zeitraum() -> None:
+    start = datetime(2026, 7, 19, 20, 0, tzinfo=UTC)
+    ende = datetime(2026, 7, 19, 20, 5, tzinfo=UTC)
+    marken = _achsenmarken(start, ende)
+    assert len(marken) <= _ZEITSTRAHL_MARKEN_ZIEL_ANZAHL
+
+
+def test_bericht_mit_langem_zeitraum_hat_wenig_achsenmarken_im_svg() -> None:
+    # End-zu-End: erzeuge_bericht() mit realistisch langem Zeitraum darf
+    # nicht mehr die alte Stundenmarken-Flut zeigen.
+    sitzungen = [
+        Sitzung(
+            id=1,
+            start="2026-06-01T20:00:00+00:00",
+            ende="2026-06-15T00:00:00+00:00",
+        )
+    ]
+    html_text = erzeuge_bericht(LEERES_VERDIKT, sitzungen, {})
+    svg_treffer = re.search(r"<svg.*?</svg>", html_text, re.DOTALL)
+    assert svg_treffer is not None
+    achsen_texte = re.findall(
+        r'text-anchor="middle"[^>]*>([^<]+)</text>', svg_treffer.group(0)
+    )
+    assert len(achsen_texte) <= _ZEITSTRAHL_MARKEN_ZIEL_ANZAHL
+    ElementTree.fromstring(svg_treffer.group(0))  # noqa: S314
+
+
+# -- Leitungsereignis-Clustering (Ticket #60) --------------------------------
+
+
+def _x_linear(ts: str) -> float:
+    """Einfache lineare Test-Projektion: Minute seit Mitternacht als x."""
+    dt = datetime.fromisoformat(ts)
+    return float(dt.hour * 60 + dt.minute)
+
+
+def test_leitungsereignisse_clustern_leere_liste() -> None:
+    assert _leitungsereignisse_clustern([], _x_linear) == []
+
+
+def test_leitungsereignisse_clustern_weit_auseinander_kein_cluster() -> None:
+    ereignisse = [
+        Ereignis(ts="2026-07-19T10:00:00+00:00", typ=EreignisTyp.RECONNECT, details={}),
+        Ereignis(ts="2026-07-19T14:00:00+00:00", typ=EreignisTyp.RESYNC, details={}),
+    ]
+    cluster = _leitungsereignisse_clustern(ereignisse, _x_linear)
+    assert len(cluster) == 2
+    assert all(anzahl == 1 for _, anzahl, _ in cluster)
+
+
+def test_leitungsereignisse_clustern_dicht_beieinander() -> None:
+    ereignisse = [
+        Ereignis(
+            ts="2026-07-19T10:00:00+00:00", typ=EreignisTyp.RECONNECT, details={}
+        ),
+        Ereignis(ts="2026-07-19T10:01:00+00:00", typ=EreignisTyp.RESYNC, details={}),
+        Ereignis(
+            ts="2026-07-19T10:02:00+00:00", typ=EreignisTyp.FEHLERBURST, details={}
+        ),
+    ]
+    cluster = _leitungsereignisse_clustern(ereignisse, _x_linear)
+    assert len(cluster) == 1
+    _, anzahl, beschriftungen = cluster[0]
+    assert anzahl == 3
+    assert len(beschriftungen) == 3
+
+
+def test_leitungsereignisse_clustern_zwei_gruppen() -> None:
+    ereignisse = [
+        Ereignis(
+            ts="2026-07-19T10:00:00+00:00", typ=EreignisTyp.RECONNECT, details={}
+        ),
+        Ereignis(ts="2026-07-19T10:01:00+00:00", typ=EreignisTyp.RESYNC, details={}),
+        Ereignis(
+            ts="2026-07-19T15:00:00+00:00", typ=EreignisTyp.FEHLERBURST, details={}
+        ),
+        Ereignis(
+            ts="2026-07-19T15:01:00+00:00", typ=EreignisTyp.LATENZSPITZE, details={}
+        ),
+    ]
+    cluster = _leitungsereignisse_clustern(ereignisse, _x_linear)
+    assert len(cluster) == 2
+    assert cluster[0][1] == 2
+    assert cluster[1][1] == 2
+
+
+def test_bericht_mit_dichten_ereignissen_zeigt_cluster_zahl() -> None:
+    sitzungen = [
+        Sitzung(
+            id=1,
+            start="2026-06-01T20:00:00+00:00",
+            ende="2026-06-15T00:00:00+00:00",
+        )
+    ]
+    leitungs_ereignisse = [
+        Ereignis(
+            ts=f"2026-06-05T20:0{i}:00+00:00", typ=EreignisTyp.RECONNECT, details={}
+        )
+        for i in range(4)
+    ]
+    html_text = erzeuge_bericht(
+        LEERES_VERDIKT, sitzungen, {}, leitungs_ereignisse=leitungs_ereignisse
+    )
+    svg_treffer = re.search(r"<svg.*?</svg>", html_text, re.DOTALL)
+    assert svg_treffer is not None
+    assert ">4<" in svg_treffer.group(0)  # Cluster-Anzahl sichtbar
+    ElementTree.fromstring(svg_treffer.group(0))  # noqa: S314
+
+
 # -- Ueberwachungsluecken-Erkennung (Ticket #52/#56) -------------------------
 
 
@@ -518,6 +669,136 @@ def test_bericht_mit_qualitaet_messungen_zeigt_polyline() -> None:
     svg_treffer = re.search(r"<svg.*?</svg>", html_text, re.DOTALL)
     assert svg_treffer is not None
     ElementTree.fromstring(svg_treffer.group(0))  # noqa: S314
+
+
+# -- Zeitstrahl-Legende (Ticket #61) -----------------------------------------
+
+
+def test_legende_ohne_jede_daten_ist_leer() -> None:
+    html_text = erzeuge_bericht(LEERES_VERDIKT, [], {})
+    assert "Delta-Verdikt" not in html_text
+    assert "Leitungs-Ereignis" not in html_text
+    assert "Überwachung unterbrochen" not in html_text
+    assert "Verbindungsqualität" not in html_text
+
+
+def test_legende_zeigt_nur_vorhandene_sitzungen() -> None:
+    sitzungen = [
+        Sitzung(
+            id=1,
+            start="2026-07-19T20:00:00+00:00",
+            ende="2026-07-19T22:00:00+00:00",
+        )
+    ]
+    html_text = erzeuge_bericht(LEERES_VERDIKT, sitzungen, {})
+    assert "Spielsitzung" in html_text
+    assert "Delta-Verdikt" not in html_text
+    assert "Leitungs-Ereignis" not in html_text
+    assert "Überwachung unterbrochen" not in html_text
+    assert "Verbindungsqualität" not in html_text
+
+
+def test_legende_zeigt_einzelverdikte() -> None:
+    verdikt = GesamtVerdikt(
+        einzelverdikte=(
+            EinzelVerdikt(
+                delta_ts="2026-07-19T20:00:00+00:00",
+                ampel=Ampel.ROT,
+                bezeichnung="x",
+                klartext="x",
+            ),
+        ),
+        mehrheitsbild=Ampel.ROT,
+        handlungsempfehlung=None,
+    )
+    html_text = erzeuge_bericht(verdikt, [], {})
+    assert "Delta-Verdikt" in html_text
+    assert "grün" in html_text
+    assert "gelb" in html_text
+    assert "rot" in html_text
+
+
+def test_legende_zeigt_leitungsereignisse() -> None:
+    leitungs_ereignisse = [
+        Ereignis(ts="2026-07-19T20:00:00+00:00", typ=EreignisTyp.RECONNECT, details={})
+    ]
+    html_text = erzeuge_bericht(
+        LEERES_VERDIKT, [], {}, leitungs_ereignisse=leitungs_ereignisse
+    )
+    assert "Leitungs-Ereignis" in html_text
+
+
+def test_legende_zeigt_ueberwachungsluecken() -> None:
+    poll_erfolg = [
+        Messung(
+            ts="2026-07-19T20:00:00+00:00",
+            quelle="fritzbox",
+            metrik="poll_erfolg",
+            wert=1.0,
+        ),
+        Messung(
+            ts="2026-07-19T21:00:00+00:00",
+            quelle="fritzbox",
+            metrik="poll_erfolg",
+            wert=1.0,
+        ),
+    ]
+    html_text = erzeuge_bericht(
+        LEERES_VERDIKT, [], {}, poll_erfolg_messungen=poll_erfolg
+    )
+    assert "Überwachung unterbrochen" in html_text
+
+
+def test_legende_zeigt_qualitaet() -> None:
+    qualitaet = [
+        Messung(
+            ts="2026-07-19T20:00:00+00:00",
+            quelle="ping:fritz.box",
+            metrik="rtt_ms",
+            wert=5.0,
+        ),
+        Messung(
+            ts="2026-07-19T21:00:00+00:00",
+            quelle="ping:fritz.box",
+            metrik="rtt_ms",
+            wert=8.0,
+        ),
+    ]
+    html_text = erzeuge_bericht(
+        LEERES_VERDIKT, [], {}, qualitaet_messungen=qualitaet
+    )
+    assert "Verbindungsqualität" in html_text
+
+
+def test_legende_zeigt_alle_vorhandenen_kategorien_gleichzeitig() -> None:
+    sitzungen = [
+        Sitzung(
+            id=1,
+            start="2026-07-19T20:00:00+00:00",
+            ende="2026-07-19T22:00:00+00:00",
+        )
+    ]
+    verdikt = GesamtVerdikt(
+        einzelverdikte=(
+            EinzelVerdikt(
+                delta_ts="2026-07-19T20:30:00+00:00",
+                ampel=Ampel.GRUEN,
+                bezeichnung="x",
+                klartext="x",
+            ),
+        ),
+        mehrheitsbild=Ampel.GRUEN,
+        handlungsempfehlung=None,
+    )
+    leitungs_ereignisse = [
+        Ereignis(ts="2026-07-19T20:15:00+00:00", typ=EreignisTyp.RESYNC, details={})
+    ]
+    html_text = erzeuge_bericht(
+        verdikt, sitzungen, {}, leitungs_ereignisse=leitungs_ereignisse
+    )
+    assert "Spielsitzung" in html_text
+    assert "Delta-Verdikt" in html_text
+    assert "Leitungs-Ereignis" in html_text
 
 
 def test_html_escaping_verhindert_injection() -> None:
