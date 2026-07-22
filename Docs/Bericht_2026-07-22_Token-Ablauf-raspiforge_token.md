@@ -44,9 +44,9 @@ heutigem Test unverändert fort. Der frühere Bericht
 [`Bericht_2026-07-18_GitLab-Zugriffsproblem.md`](Bericht_2026-07-18_GitLab-Zugriffsproblem.md)
 zu einem anderen Projekt kam ebenfalls zu diesem Schluss und empfahl damals
 bereits, entweder Token A (Datei) zu erneuern oder durchgehend auf
-`GITLAB_TOKEN` (`nutzer-agent`) zu setzen. `GITLAB_ADMIN_TOKEN` scheint eine
-weitere, davon unabhängige dritte Quelle zu sein, die nun ebenfalls
-abgelaufen ist.
+`GITLAB_TOKEN` (`nutzer-agent`) zu setzen. `GITLAB_ADMIN_TOKEN` ist eine weitere,
+davon unabhängige dritte ENTWICKLUNGSRECHNER-lokale Quelle (siehe Testergebnis oben),
+die ebenfalls abgelaufen ist.
 
 ## Vorschlag (keine eigene Entscheidung, nur zur Auswahl)
 
@@ -92,9 +92,13 @@ wurden:
   denen zwei abgelaufen sind: Datei `C:\Users\nutzer\.claude\gitserver_token`
   und Windows-User-Envvar `GITLAB_ADMIN_TOKEN`. Die dritte, ebenfalls lokal auf
   ENTWICKLUNGSRECHNER als Windows-User-Envvar gesetzte `GITLAB_TOKEN`, ist weiterhin
-  gültig (vermutlich derselbe Wert wie der serverseitige `$GITLAB_TOKEN`,
-  nicht abschließend verifiziert) und wurde für MR `!45`/`!46` in dieser
-  Session erfolgreich verwendet.
+  gültig und wurde für MR `!45`/`!46` in dieser Session erfolgreich
+  verwendet. **Ungeprüfte Hypothese, nicht Befund:** ob diese ENTWICKLUNGSRECHNER-
+  lokale `GITLAB_TOKEN`-Envvar denselben Token-Wert enthält wie der
+  serverseitige `$GITLAB_TOKEN`, mit dem der Admin-Claude getestet hat, wurde
+  nicht verifiziert (kein Tokenwert-Vergleich möglich/zulässig) — beide
+  wurden lediglich unabhängig voneinander erfolgreich gegen die GitLab-API
+  getestet und identifizierten sich dabei jeweils als `nutzer-agent`.
 
 **Damit bleibt als tatsächlich offener Punkt nur:** die ENTWICKLUNGSRECHNER-lokale
 Datei `gitserver_token` und die ENTWICKLUNGSRECHNER-lokale Envvar `GITLAB_ADMIN_TOKEN`
