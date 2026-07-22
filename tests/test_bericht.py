@@ -1,6 +1,7 @@
 """Tests des HTML/SVG-Berichts (Docs/KONZEPT.md §6.3), kein Dateisystemzugriff."""
 
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -383,3 +384,13 @@ def test_schreibe_bericht_erzeugt_datei_mit_datumsnamen(tmp_path: Path) -> None:
     assert pfad.name.startswith("Leitungsbericht_")
     assert pfad.name.endswith(".html")
     assert pfad.read_text(encoding="utf-8") == "<html>Test</html>"
+
+
+def test_schreibe_bericht_nutzt_injizierten_zeitpunkt(tmp_path: Path) -> None:
+    # Ticket #53: der Dateiname folgte bisher immer datetime.now(),
+    # unabhaengig vom (bereits fuer den Auswertungszeitraum genutzten)
+    # jetzt-Parameter -- dadurch wurde der Dateiname bei jedem
+    # Systemdatumswechsel unvorhersagbar/nicht testbar.
+    zeitpunkt = datetime(2020, 1, 15, 12, 0, tzinfo=UTC)
+    pfad = schreibe_bericht("<html>Test</html>", tmp_path, jetzt=zeitpunkt)
+    assert pfad.name == "Leitungsbericht_2020-01-15.html"

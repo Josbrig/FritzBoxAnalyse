@@ -384,9 +384,19 @@ details {{ margin-top: 2em; }}
 """
 
 
-def schreibe_bericht(inhalt: str, ziel_verzeichnis: Path) -> Path:
-    """Schreibt den Bericht als Datei; liefert den vollen Pfad."""
-    dateiname = f"Leitungsbericht_{datetime.now().strftime('%Y-%m-%d')}.html"
+def schreibe_bericht(
+    inhalt: str, ziel_verzeichnis: Path, jetzt: datetime | None = None
+) -> Path:
+    """Schreibt den Bericht als Datei; liefert den vollen Pfad.
+
+    ``jetzt`` bestimmt das Datum im Dateinamen (Default: aktueller
+    Zeitpunkt) -- injizierbar fuer deterministische Tests (Ticket #53:
+    vorher fest ``datetime.now()``, dadurch schlug der zugehoerige Test
+    bei jedem Systemdatumswechsel fehl, unabhaengig vom sonst bereits
+    injizierbaren ``jetzt``-Parameter in ``tray.py::bericht_erstellen``).
+    """
+    zeitpunkt = jetzt or datetime.now()
+    dateiname = f"Leitungsbericht_{zeitpunkt.strftime('%Y-%m-%d')}.html"
     ziel_pfad = ziel_verzeichnis / dateiname
     ziel_pfad.write_text(inhalt, encoding="utf-8")
     logger.info("Bericht geschrieben: %s", ziel_pfad)

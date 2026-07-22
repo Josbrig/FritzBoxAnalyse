@@ -262,7 +262,7 @@ def bericht_erstellen(
     # Registry/OneDrive umgeleitetem oder fehlendem Desktop-Ordner) hier
     # sicherstellen, statt den Bericht-Knopf daran scheitern zu lassen.
     ziel_verzeichnis.mkdir(parents=True, exist_ok=True)
-    pfad = schreibe_bericht(inhalt, ziel_verzeichnis)
+    pfad = schreibe_bericht(inhalt, ziel_verzeichnis, jetzt=jetzt)
     logger.info("Bericht-Knopf: Bericht erstellt (%s)", pfad)
     return pfad
 
