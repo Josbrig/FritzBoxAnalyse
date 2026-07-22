@@ -29,6 +29,17 @@ DSL_ANTWORTEN: dict[tuple[str, str], dict[str, Any]] = {
         "NewStatus": "Up",
         "NewDownstreamCurrRate": 100000,
         "NewUpstreamCurrRate": 40000,
+        # Ticket #68: Werte wie real an einer FritzBox 7590 gemessen
+        # (Zehntel-dB/dBm).
+        "NewDownstreamNoiseMargin": 210,
+        "NewUpstreamNoiseMargin": 200,
+        "NewDownstreamAttenuation": 150,
+        "NewUpstreamAttenuation": 140,
+        "NewDownstreamPower": 508,
+        "NewUpstreamPower": 502,
+        "NewDownstreamMaxRate": 103809,
+        "NewUpstreamMaxRate": 45018,
+        "NewDataPath": "Fast",
     },
     ("WANDSLInterfaceConfig1", "GetStatisticsTotal"): {
         "NewCRCErrors": 17,
@@ -79,6 +90,32 @@ def test_dsl_box_vollstaendiger_schnappschuss() -> None:
     assert mw.fehler.crc == 17
     assert mw.fehler.fec == 230
     assert mw.link_up is True
+
+
+def test_dsl_zustand_liefert_snr_daempfung_power_unskaliert() -> None:
+    # Ticket #68: fritzbox.py liefert die Rohwerte GENAU wie von der Box
+    # gemeldet (Zehntel-dB/dBm) -- keine Umrechnung an dieser Stelle.
+    zugriff = FritzboxZugriff(FakeVerbindung(DSL_ANTWORTEN))
+    dsl = zugriff.dsl_zustand()
+    assert dsl.snr_marge_down_zehntel_db == 210
+    assert dsl.snr_marge_up_zehntel_db == 200
+    assert dsl.daempfung_down_zehntel_db == 150
+    assert dsl.daempfung_up_zehntel_db == 140
+    assert dsl.sendeleistung_down_zehntel_dbm == 508
+    assert dsl.sendeleistung_up_zehntel_dbm == 502
+    assert dsl.max_rate_down_kbps == 103809
+    assert dsl.max_rate_up_kbps == 45018
+    assert dsl.data_path == "Fast"
+
+
+def test_dsl_zustand_kabel_box_hat_keine_snr_werte() -> None:
+    antworten = {
+        k: v for k, v in DSL_ANTWORTEN.items() if not k[0].startswith("WANDSL")
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    dsl = zugriff.dsl_zustand()
+    assert dsl.snr_marge_down_zehntel_db is None
+    assert dsl.data_path is None
 
 
 def test_kabel_box_reduzierter_modus() -> None:
