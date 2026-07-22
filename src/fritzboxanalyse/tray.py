@@ -372,7 +372,22 @@ stilles Miterfassen unbekannter Quellen.
 """
 
 
-def _auswertungszeitraum(jetzt: datetime | None = None) -> tuple[str, str]:
+def _auswertungszeitraum(
+    jetzt: datetime | None = None,
+    zeitraum: tuple[datetime, datetime] | None = None,
+) -> tuple[str, str]:
+    """Liefert (von, bis) als ISO-Strings fuer den Bericht.
+
+    ``zeitraum`` (Ticket #59) ueberschreibt bei Angabe das bisherige
+    Standardverhalten (letzte :data:`BERICHT_ZEITRAUM_TAGE` Tage bis
+    ``jetzt``) vollstaendig -- Erweiterung statt Duplikation, wie im
+    Ticket verlangt: derselbe Rueckgabetyp, dieselbe einzige Stelle, an
+    der der Auswertungszeitraum fuer ``bericht_erstellen()`` entschieden
+    wird.
+    """
+    if zeitraum is not None:
+        von, bis = zeitraum
+        return von.isoformat(timespec="seconds"), bis.isoformat(timespec="seconds")
     ende = jetzt or datetime.now(UTC)
     beginn = ende - timedelta(days=BERICHT_ZEITRAUM_TAGE)
     return (
@@ -392,6 +407,7 @@ def bericht_erstellen(
     db_pfad: Path,
     ziel_verzeichnis: Path,
     jetzt: datetime | None = None,
+    zeitraum: tuple[datetime, datetime] | None = None,
 ) -> Path:
     """Erzeugt den Leitungsbericht aus dem Datenbestand und schreibt ihn.
 
@@ -401,6 +417,10 @@ def bericht_erstellen(
     und erzeugt/schreibt den HTML-Bericht (``erzeuge_bericht``/
     ``schreibe_bericht``). Liefert den vollen Pfad der geschriebenen Datei.
 
+    ``zeitraum`` (Ticket #59) laesst den Standard-Auswertungszeitraum
+    (letzte :data:`BERICHT_ZEITRAUM_TAGE` Tage) explizit ueberschreiben --
+    siehe :func:`_auswertungszeitraum`.
+
     Oeffentliche IP wird bewusst **nicht** gesetzt: sie kaeme nur aus einem
     frischen TR-064-Live-Abruf (siehe ``fritzbox.py``), den dieser
     Datenbestand-basierte Knopf nicht besitzt -- das ist aus dem
@@ -408,7 +428,7 @@ def bericht_erstellen(
     bewusst ausgeklammert, da eine Live-FritzBox-Verbindung eine eigene
     Fehlerbehandlung braeuchte und im Ticket nicht gefordert ist.
     """
-    von_ts, bis_ts = _auswertungszeitraum(jetzt)
+    von_ts, bis_ts = _auswertungszeitraum(jetzt, zeitraum)
     with Speicher(db_pfad) as speicher:
         ereignisse = speicher.ereignisse_lesen(von_ts, bis_ts)
         alle_sitzungen = speicher.sitzungen_lesen()
@@ -463,22 +483,107 @@ def _bericht_knopf_gedrueckt(
     db_pfad: Path,
     ziel_verzeichnis: Callable[[], Path] = Path.home,
     oeffnen: Callable[[str], bool] = webbrowser.open,
+    zeitraum: tuple[datetime, datetime] | None = None,
 ) -> None:
     """GUI-Anbindung des Bericht-Knopfs: erzeugt den Bericht und oeffnet ihn.
 
     ``ziel_verzeichnis`` liefert das Zielverzeichnis (Standard: Desktop
     unter ``Path.home() / "Desktop"``, KONZEPT.md §6.3); ``oeffnen`` ist
-    ``webbrowser.open`` (injizierbar fuer Tests). Fehler werden geloggt,
-    nicht propagiert -- ein Bericht-Fehler darf das Statusfenster nicht
-    zum Absturz bringen (gleiches Prinzip wie bei den Monitor-Hooks).
+    ``webbrowser.open`` (injizierbar fuer Tests). ``zeitraum`` (Ticket #59)
+    reicht einen vom Nutzer gewaehlten Auswertungszeitraum durch, ``None``
+    (Standard) belaesst das bisherige Verhalten (letzte
+    :data:`BERICHT_ZEITRAUM_TAGE` Tage). Fehler werden geloggt, nicht
+    propagiert -- ein Bericht-Fehler darf das Statusfenster nicht zum
+    Absturz bringen (gleiches Prinzip wie bei den Monitor-Hooks).
     """
     try:
         desktop = ziel_verzeichnis() / "Desktop"
-        pfad = bericht_erstellen(db_pfad, desktop)
+        pfad = bericht_erstellen(db_pfad, desktop, zeitraum=zeitraum)
         if not oeffnen(pfad.as_uri()):
             logger.warning("Bericht erstellt (%s), aber kein Browser geoeffnet.", pfad)
     except Exception:
         logger.exception("Bericht-Erstellung fehlgeschlagen")
+
+
+class BerichtZeitraumModus(StrEnum):
+    """Die vier waehlbaren Zeitraum-Modi fuer den Bericht (Ticket #59)."""
+
+    LETZTE_30_TAGE = "letzte_30_tage"
+    VON_BIS_JETZT = "von_bis_jetzt"
+    VON_BIS_DATUM = "von_bis_datum"
+    SEIT_PROGRAMMSTART = "seit_programmstart"
+
+
+@dataclass(slots=True)
+class BerichtZeitraumZustand:
+    """GUI-freie Validierungslogik des Zeitraum-Dialogs (Ticket #59).
+
+    Analog zu :class:`LoginZustand` (Ticket #48): reine Entscheidungslogik
+    ohne tkinter-Abhaengigkeit, dadurch ohne Mocks testbar. ``jetzt`` und
+    ``programmstart`` sind injizierbar fuer deterministische Tests.
+    """
+
+    jetzt: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
+    programmstart: datetime | None = None
+
+    def zeitraum_ermitteln(
+        self,
+        modus: BerichtZeitraumModus,
+        von_text: str = "",
+        bis_text: str = "",
+    ) -> tuple[datetime, datetime] | None:
+        """Liefert (von, bis) fuer den gewaehlten Modus, oder ``None`` bei
+        ``LETZTE_30_TAGE`` (dann nutzt ``bericht_erstellen`` seinen
+        Standardzeitraum unveraendert -- kein Grund, das hier zu
+        duplizieren). Wirft :class:`BerichtZeitraumFehler` bei ungueltiger
+        Eingabe oder wenn "seit Programmstart" ohne bekannten Startzeit-
+        punkt gewaehlt wird.
+        """
+        jetzt = self.jetzt()
+        match modus:
+            case BerichtZeitraumModus.LETZTE_30_TAGE:
+                return None
+            case BerichtZeitraumModus.SEIT_PROGRAMMSTART:
+                if self.programmstart is None:
+                    raise BerichtZeitraumFehler(
+                        "Der Programmstart-Zeitpunkt ist nicht bekannt."
+                    )
+                return (self.programmstart, jetzt)
+            case BerichtZeitraumModus.VON_BIS_JETZT:
+                von = _datum_parsen(von_text)
+                return (von, jetzt)
+            case BerichtZeitraumModus.VON_BIS_DATUM:
+                von = _datum_parsen(von_text)
+                bis = _datum_parsen(bis_text)
+                if bis < von:
+                    raise BerichtZeitraumFehler(
+                        "Das Enddatum darf nicht vor dem Startdatum liegen."
+                    )
+                return (von, bis)
+
+
+class BerichtZeitraumFehler(Exception):
+    """Ungueltige Zeitraum-Eingabe (Ticket #59) -- Text ist fuer den
+    Laien-Nutzer verstaendlich, keine technischen Details."""
+
+
+def _datum_parsen(text: str) -> datetime:
+    """Parst ``TT.MM.JJJJ`` zu einem UTC-``datetime`` (Tagesbeginn).
+
+    Bewusst kein Kalender-Widget (tkinter hat keins eingebaut, ein
+    Fremdpaket waere fuer dieses kleine Feature Overkill, KONZEPT.md §4
+    "keine weiteren Laufzeitabhaengigkeiten") -- stattdessen einfache
+    Texteingabe mit klarer Fehlermeldung statt Absturz bei falschem
+    Format.
+    """
+    text = text.strip()
+    try:
+        return datetime.strptime(text, "%d.%m.%Y").replace(tzinfo=UTC)
+    except ValueError as fehler:
+        raise BerichtZeitraumFehler(
+            f'"{text}" ist kein gueltiges Datum. Bitte im Format TT.MM.JJJJ'
+            " eingeben, z. B. 01.07.2026."
+        ) from fehler
 
 
 _AMPEL_FARBEN: Final[dict[Ampel, tuple[int, int, int]]] = {
@@ -842,6 +947,82 @@ class LoginDialog:
         self._status_label.config(text=ergebnis.fehlertext or "")
 
 
+class BerichtZeitraumDialog:
+    """Duenner tkinter-Dialog um :class:`BerichtZeitraumZustand` (Ticket
+    #59) -- oeffnet sich vor der eigentlichen Berichtserstellung und laesst
+    den Nutzer zwischen den vier Zeitraum-Modi waehlen.
+
+    Modales Toplevel-Fenster mit Radiobuttons (echte Auswahl zwischen sich
+    gegenseitig ausschliessenden Modi, anders als beim Login-Dialog mit
+    seinen zwei unabhaengigen Wegen) plus zwei optionalen Datumsfeldern.
+    Bewusst ungetestet (GUI-Loop) wie :class:`LoginDialog` -- die
+    Entscheidungs-/Validierungslogik liegt vollstaendig in
+    :class:`BerichtZeitraumZustand` und ist dort getestet.
+
+    ``bei_bestaetigung`` wird mit dem ermittelten Zeitraum (oder ``None``
+    fuer den 30-Tage-Standard) aufgerufen, sobald die Eingabe gueltig war;
+    der Dialog schliesst sich danach selbst. Ungueltige Eingaben bleiben im
+    Dialog sichtbar (Fehlermeldung), analog zum Login-Dialog.
+    """
+
+    def __init__(
+        self,
+        elternfenster: tk.Tk,
+        zustand: BerichtZeitraumZustand,
+        bei_bestaetigung: Callable[[tuple[datetime, datetime] | None], None],
+    ) -> None:
+        self._zustand = zustand
+        self._bei_bestaetigung = bei_bestaetigung
+        self._fenster = tk.Toplevel(elternfenster)
+        self._fenster.title("Bericht erstellen")
+        self._fenster.transient(elternfenster)
+        self._fenster.grab_set()
+        rahmen = tk.Frame(self._fenster, padx=20, pady=16)
+        rahmen.pack()
+        tk.Label(rahmen, text="Zeitraum fuer den Bericht:").pack(anchor="w")
+        self._modus_var = tk.StringVar(value=BerichtZeitraumModus.LETZTE_30_TAGE.value)
+        for modus, text in (
+            (BerichtZeitraumModus.LETZTE_30_TAGE, "Letzte 30 Tage"),
+            (BerichtZeitraumModus.VON_BIS_JETZT, "Von Datum bis jetzt"),
+            (BerichtZeitraumModus.VON_BIS_DATUM, "Von Datum bis Datum"),
+            (BerichtZeitraumModus.SEIT_PROGRAMMSTART, "Seit Programmstart bis jetzt"),
+        ):
+            tk.Radiobutton(
+                rahmen,
+                text=text,
+                variable=self._modus_var,
+                value=modus.value,
+            ).pack(anchor="w")
+        tk.Label(rahmen, text="Von (TT.MM.JJJJ):").pack(anchor="w", pady=(8, 0))
+        self._von_feld = tk.Entry(rahmen)
+        self._von_feld.pack(fill="x")
+        tk.Label(rahmen, text="Bis (TT.MM.JJJJ, nur bei 'bis Datum'):").pack(
+            anchor="w"
+        )
+        self._bis_feld = tk.Entry(rahmen)
+        self._bis_feld.pack(fill="x")
+        self._status_label = tk.Label(rahmen, wraplength=320, fg="#c62828")
+        self._status_label.pack(pady=(8, 0))
+        tk.Button(
+            rahmen, text="Bericht erstellen", command=self._bestaetigen
+        ).pack(pady=(12, 0))
+        tk.Button(rahmen, text="Abbrechen", command=self._fenster.destroy).pack(
+            pady=(4, 0)
+        )
+
+    def _bestaetigen(self) -> None:
+        modus = BerichtZeitraumModus(self._modus_var.get())
+        try:
+            zeitraum = self._zustand.zeitraum_ermitteln(
+                modus, self._von_feld.get(), self._bis_feld.get()
+            )
+        except BerichtZeitraumFehler as fehler:
+            self._status_label.config(text=str(fehler))
+            return
+        self._fenster.destroy()
+        self._bei_bestaetigung(zeitraum)
+
+
 class HauptFenster:
     """Dauerhaftes tkinter-Hauptfenster -- primaere Bedienoberflaeche seit
     Ticket #47 (KONZEPT.md §6.2, Akzeptanzkriterien (a)+(b)).
@@ -910,6 +1091,7 @@ class HauptFenster:
         ) = None,
         bei_beenden: Callable[[], None] | None = None,
         bei_reset_angefordert: Callable[[], TrayZustand] | None = None,
+        programmstart: datetime | None = None,
     ) -> None:
         """``konfiguration``/``bei_erfolgreichem_login`` aktivieren den
         Einloggen-Knopf (Ticket #48) -- ohne sie (Standard ``None``) bleibt
@@ -925,13 +1107,23 @@ class HauptFenster:
         diesen injizierten Callback in ``gui.py`` erledigt -- diese Klasse
         zeigt nur den Bestaetigungsdialog und ruft den Callback danach auf.
         Ohne ``bei_reset_angefordert`` (Standard ``None``) bleibt der Knopf
-        ausgeblendet, z. B. fuer Tests ohne Monitor-Anbindung."""
+        ausgeblendet, z. B. fuer Tests ohne Monitor-Anbindung.
+
+        ``programmstart`` (Ticket #59) ist der Zeitpunkt, zu dem der
+        GUI-Prozess gestartet wurde (von ``gui.py`` vor ``monitor.starten()``
+        gesetzt) -- Grundlage fuer den Bericht-Zeitraum-Modus "seit
+        Programmstart". Bewusst der Prozessstart, nicht der Start des
+        aktuellen Monitor-Laufs: bei einem Login-Wechsel (#48) oder
+        Datenbank-Reset (#58) wird dieser Wert nicht zurueckgesetzt, da
+        "seit ich das Programm heute gestartet habe" die fuer den
+        Laien-Nutzer naheliegendere Bedeutung ist."""
         self._zustand = zustand
         self._db_pfad = db_pfad
         self._konfiguration = konfiguration
         self._bei_erfolgreichem_login = bei_erfolgreichem_login
         self._bei_beenden = bei_beenden
         self._bei_reset_angefordert = bei_reset_angefordert
+        self._programmstart = programmstart
         self._fenster = tk.Tk()
         self._fenster.title("LeitungsWaechter")
         self._fenster.protocol("WM_DELETE_WINDOW", self._beenden)
@@ -970,8 +1162,8 @@ class HauptFenster:
         ).pack(pady=(0, 12))
         tk.Button(
             rahmen,
-            text="Bericht erstellen",
-            command=lambda: _bericht_knopf_gedrueckt(self._db_pfad),
+            text="Bericht erstellen...",
+            command=self._berichtzeitraum_dialog_oeffnen,
             padx=12,
             pady=8,
         ).pack(pady=(0, 12))
@@ -1153,6 +1345,20 @@ class HauptFenster:
         self._status_label.config(text=self._zustand.status_satz())
         logger.info("Login-Knopf: erfolgreich auf Benutzer %s umgeschaltet.",
                     ergebnis.benutzer)
+
+    def _berichtzeitraum_dialog_oeffnen(self) -> None:
+        """Oeffnet den Zeitraum-Dialog vor der Berichtserstellung (Ticket #59)."""
+        BerichtZeitraumDialog(
+            self._fenster,
+            BerichtZeitraumZustand(programmstart=self._programmstart),
+            bei_bestaetigung=self._berichtzeitraum_bestaetigt,
+        )
+
+    def _berichtzeitraum_bestaetigt(
+        self, zeitraum: tuple[datetime, datetime] | None
+    ) -> None:
+        """Erstellt den Bericht mit dem im Dialog gewaehlten Zeitraum."""
+        _bericht_knopf_gedrueckt(self._db_pfad, zeitraum=zeitraum)
 
     def _aktualisieren_periodisch(self) -> None:
         """Aktualisiert Ampel-Satz, Benutzer-Label und Ereignisliste, plant

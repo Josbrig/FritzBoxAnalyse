@@ -73,6 +73,7 @@ Messwerte erzeugt werden.
 import logging
 import sys
 import tkinter
+from datetime import UTC, datetime
 from tkinter import messagebox
 
 from fritzboxanalyse.einrichtung import EinrichtungsFenster, standard_screenshots_dir
@@ -230,6 +231,11 @@ def _hauptfenster_mit_monitor_zeigen(
     siehe ``HauptFenster``-Klassendocstring, Abschnitt
     "TrayZustand-Handling").
     """
+    # programmstart (Ticket #59): Zeitpunkt des GUI-Prozessstarts, Grundlage
+    # fuer den Bericht-Zeitraum-Modus "seit Programmstart" -- bewusst hier
+    # (nicht bei Monitor-Neustarts nach Login-Wechsel/Reset) gesetzt, siehe
+    # HauptFenster.__init__-Docstring fuer die Begruendung.
+    programmstart = datetime.now(UTC)
     zustand = TrayZustand()
     monitor = _monitor_starten(konfiguration, zugriff, zustand)
     tray = TrayIcon(zustand, konfiguration.db_pfad)
@@ -299,6 +305,7 @@ def _hauptfenster_mit_monitor_zeigen(
             bei_erfolgreichem_login=_login_umschalten,
             bei_beenden=_aufraeumen,
             bei_reset_angefordert=_reset_durchfuehren,
+            programmstart=programmstart,
         )
         hauptfenster.ausfuehren()
     finally:

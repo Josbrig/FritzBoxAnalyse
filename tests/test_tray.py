@@ -20,6 +20,9 @@ from fritzboxanalyse.tray import (  # noqa: PLC2701 (Testzugriff auf Modul-Inter
     EREIGNISLISTE_MAX,
     NICHT_ERREICHBAR_SCHWELLE_S,
     Ampel,
+    BerichtZeitraumFehler,
+    BerichtZeitraumModus,
+    BerichtZeitraumZustand,
     EreignisEintrag,
     LoginZustand,
     TrayIcon,
@@ -771,3 +774,96 @@ def test_mit_neuen_zugangsdaten_fehlerfall_speichert_nicht(
     # Konfig-Datei darf nicht durch benutzer_speichern() veraendert worden sein.
     ini_pfad = login_konfiguration.datenverzeichnis / "konfig.ini"
     assert not ini_pfad.is_file()
+
+
+# -- BerichtZeitraumZustand (Ticket #59) --------------------------------------
+
+
+def test_berichtzeitraum_letzte_30_tage_liefert_none() -> None:
+    zustand = BerichtZeitraumZustand(jetzt=lambda: datetime(2026, 7, 22, tzinfo=UTC))
+    ergebnis = zustand.zeitraum_ermitteln(BerichtZeitraumModus.LETZTE_30_TAGE)
+    assert ergebnis is None
+
+
+def test_berichtzeitraum_von_bis_jetzt() -> None:
+    zustand = BerichtZeitraumZustand(
+        jetzt=lambda: datetime(2026, 7, 22, 10, 0, tzinfo=UTC)
+    )
+    von, bis = zustand.zeitraum_ermitteln(
+        BerichtZeitraumModus.VON_BIS_JETZT, von_text="01.07.2026"
+    )
+    assert von == datetime(2026, 7, 1, tzinfo=UTC)
+    assert bis == datetime(2026, 7, 22, 10, 0, tzinfo=UTC)
+
+
+def test_berichtzeitraum_von_bis_datum() -> None:
+    zustand = BerichtZeitraumZustand(jetzt=lambda: datetime(2026, 7, 22, tzinfo=UTC))
+    von, bis = zustand.zeitraum_ermitteln(
+        BerichtZeitraumModus.VON_BIS_DATUM, von_text="01.07.2026", bis_text="15.07.2026"
+    )
+    assert von == datetime(2026, 7, 1, tzinfo=UTC)
+    assert bis == datetime(2026, 7, 15, tzinfo=UTC)
+
+
+def test_berichtzeitraum_von_bis_datum_ende_vor_anfang_ist_fehler() -> None:
+    zustand = BerichtZeitraumZustand(jetzt=lambda: datetime(2026, 7, 22, tzinfo=UTC))
+    with pytest.raises(BerichtZeitraumFehler, match="Enddatum"):
+        zustand.zeitraum_ermitteln(
+            BerichtZeitraumModus.VON_BIS_DATUM,
+            von_text="15.07.2026",
+            bis_text="01.07.2026",
+        )
+
+
+def test_berichtzeitraum_seit_programmstart_ohne_wert_ist_fehler() -> None:
+    zustand = BerichtZeitraumZustand(jetzt=lambda: datetime(2026, 7, 22, tzinfo=UTC))
+    with pytest.raises(BerichtZeitraumFehler, match="Programmstart"):
+        zustand.zeitraum_ermitteln(BerichtZeitraumModus.SEIT_PROGRAMMSTART)
+
+
+def test_berichtzeitraum_seit_programmstart() -> None:
+    zustand = BerichtZeitraumZustand(
+        jetzt=lambda: datetime(2026, 7, 22, 10, 0, tzinfo=UTC),
+        programmstart=datetime(2026, 7, 22, 8, 0, tzinfo=UTC),
+    )
+    von, bis = zustand.zeitraum_ermitteln(BerichtZeitraumModus.SEIT_PROGRAMMSTART)
+    assert von == datetime(2026, 7, 22, 8, 0, tzinfo=UTC)
+    assert bis == datetime(2026, 7, 22, 10, 0, tzinfo=UTC)
+
+
+def test_berichtzeitraum_ungueltiges_datumsformat_ist_fehler() -> None:
+    zustand = BerichtZeitraumZustand(jetzt=lambda: datetime(2026, 7, 22, tzinfo=UTC))
+    with pytest.raises(BerichtZeitraumFehler, match="TT.MM.JJJJ"):
+        zustand.zeitraum_ermitteln(
+            BerichtZeitraumModus.VON_BIS_JETZT, von_text="22. Juli 2026"
+        )
+
+
+def test_berichtzeitraum_leeres_datumsfeld_ist_fehler() -> None:
+    zustand = BerichtZeitraumZustand(jetzt=lambda: datetime(2026, 7, 22, tzinfo=UTC))
+    with pytest.raises(BerichtZeitraumFehler):
+        zustand.zeitraum_ermitteln(BerichtZeitraumModus.VON_BIS_JETZT, von_text="")
+
+
+def test_bericht_erstellen_mit_explizitem_zeitraum_ignoriert_30_tage(
+    tmp_path: Path,
+) -> None:
+    # Ereignis liegt ausserhalb der Standard-30-Tage, aber innerhalb des
+    # explizit gewaehlten Zeitraums -- muss trotzdem erscheinen.
+    db_pfad = tmp_path / "daten.sqlite"
+    with Speicher(db_pfad) as sp:
+        sp.ereignis_schreiben(
+            EreignisTyp.DELTA_MANUELL, ts="2026-01-01T12:00:00+00:00"
+        )
+    zeitraum = (
+        datetime(2025, 12, 1, tzinfo=UTC),
+        datetime(2026, 2, 1, tzinfo=UTC),
+    )
+    pfad = bericht_erstellen(
+        db_pfad,
+        tmp_path / "Desktop",
+        jetzt=_JETZT,
+        zeitraum=zeitraum,
+    )
+    inhalt = pfad.read_text(encoding="utf-8")
+    assert "2026-01-01T12:00:00+00:00" in inhalt
