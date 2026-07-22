@@ -42,6 +42,11 @@ logger = logging.getLogger(__name__)
 _WAN_SERVICES = ("WANPPPConnection1", "WANIPConnection1")
 _DSL_SERVICE = "WANDSLInterfaceConfig1"
 _LINK_SERVICE = "WANCommonInterfaceConfig1"
+_COMMON_IFC_SERVICE = "WANCommonIFC1"
+"""Eigener Service (nicht identisch mit ``_LINK_SERVICE``!) -- real an einer
+FritzBox 7590 verifiziert: ``X_AVM_DE_GetDsliteStatus`` sitzt unter
+``WANCommonIFC1``, waehrend ``GetCommonLinkProperties`` unter
+``WANCommonInterfaceConfig1`` liegt (Ticket #70)."""
 
 
 class FritzboxFehler(Exception):
@@ -322,6 +327,30 @@ class FritzboxZugriff:
             return None
         roh = antwort.get("NewPhysicalLinkStatus")
         return None if roh is None else roh == "Up"
+
+    def dslite_aktiv(self) -> bool | None:
+        """Ob der Anschluss hinter DS-Lite/CG-NAT haengt (Ticket #70).
+
+        ``None`` bei fehlendem Service (aeltere FritzOS-Version, Kabel-Box
+        ohne diesen Service) -- Service-Existenz wird VORAB geprueft
+        (gleiches Muster wie :meth:`link_up`), da ein fehlender Service bei
+        ``fritzconnection`` eine ``FritzServiceError``/``FritzActionError``
+        wirft (Subklassen von ``FritzConnectionException``), die ``_action``
+        als :class:`FritzboxNichtErreichbar` hochreicht -- NICHT als
+        ``None`` abgefangen wird (an der realen 7590 verifiziert, siehe
+        Docs/Bericht_2026-07-22_Ticketpruefung_M6-M9.md).
+        """
+        if _COMMON_IFC_SERVICE not in self._verbindung.services:
+            return None
+        antwort = self._action(_COMMON_IFC_SERVICE, "X_AVM_DE_GetDsliteStatus")
+        if antwort is None:
+            return None
+        roh = antwort.get("NewX_AVM_DE_DsliteStatus")
+        if roh is None:
+            return None
+        if isinstance(roh, bool):
+            return roh
+        return str(roh).lower() == "true"
 
     def messwerte(self) -> FritzboxMesswerte:
         """Vollstaendiger Schnappschuss fuer einen Poll-Durchlauf."""
