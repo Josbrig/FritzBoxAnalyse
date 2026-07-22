@@ -538,6 +538,11 @@ class Monitor:
              else float(messwerte.dsl.max_rate_down_kbps)),
             ("max_rate_up_kbps", None if messwerte.dsl.max_rate_up_kbps is None
              else float(messwerte.dsl.max_rate_up_kbps)),
+            # Geraete-Uptime (Ticket #74): bei JEDEM Poll erhoben (nicht nur
+            # einmalig wie dslite_aktiv), damit ein Ruecksprung zeitnah
+            # erkannt wird -- unterscheidet Geraete-Reboot von WAN-Reconnect.
+            ("geraete_uptime_s", None if messwerte.geraete_uptime_s is None
+             else float(messwerte.geraete_uptime_s)),
         ]
         for metrik, wert in werte:
             if wert is not None:

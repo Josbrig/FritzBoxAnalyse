@@ -80,6 +80,10 @@ class EreignisTyp(StrEnum):
     # Neue Zeile im FritzBox-eigenen Ereignisprotokoll (Ticket #71) --
     # autoritative Zweitquelle, Rohtext in details["text"].
     LOG_ZEILE = "log_zeile"
+    # Geraete-Uptime-Ruecksprung (Ticket #74) -- unterscheidet einen
+    # tatsaechlichen FritzBox-Reboot von einem reinen WAN-Reconnect
+    # (EreignisTyp.RECONNECT), die sonst nicht unterscheidbar waeren.
+    GERAET_NEUSTART = "geraet_neustart"
 
 
 # Historische Typ-Strings aus aelteren Aufzeichnungen -> aktueller Enum-Wert.

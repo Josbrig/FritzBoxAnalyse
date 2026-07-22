@@ -27,6 +27,7 @@ def messwerte(
     link: bool | None = True,
     snr_marge_down_db: float | None = None,
     snr_marge_up_db: float | None = None,
+    geraete_uptime: int | None = None,
 ) -> FritzboxMesswerte:
     return FritzboxMesswerte(
         wan=WanZustand(verbunden=True, uptime_s=uptime, externe_ip=ip),
@@ -43,6 +44,7 @@ def messwerte(
         ),
         fehler=DslFehlerzaehler(crc=crc, fec=None),
         link_up=link,
+        geraete_uptime_s=geraete_uptime,
     )
 
 
@@ -197,6 +199,48 @@ def test_snr_marge_bleibt_stabil_ueber_schwelle_ohne_ereignis() -> None:
     pruefer = FritzboxEreignisPruefer()
     pruefer.pruefe(messwerte(snr_marge_down_db=12.0))
     assert pruefer.pruefe(messwerte(snr_marge_down_db=11.5)) == []
+
+
+# -- Geraete-Neustart (Ticket #74) --------------------------------------------
+
+
+def test_geraete_uptime_ruecksprung_ist_geraet_neustart() -> None:
+    pruefer = FritzboxEreignisPruefer()
+    pruefer.pruefe(messwerte(uptime=200000, geraete_uptime=100000))
+    ereignisse = pruefer.pruefe(messwerte(uptime=5, geraete_uptime=30))
+    # Beide Ruecksprungarten treten hier gleichzeitig auf (realistischer
+    # Stromausfall-Fall) -- RECONNECT (WAN) UND GERAET_NEUSTART (Geraet)
+    # muessen beide erscheinen, nicht nur einer.
+    assert EreignisTyp.RECONNECT in typen(ereignisse)
+    assert EreignisTyp.GERAET_NEUSTART in typen(ereignisse)
+
+
+def test_reiner_wan_reconnect_ohne_geraete_uptime_ruecksprung_ist_kein_neustart() -> (
+    None
+):
+    # Regressionstest (Akzeptanzkriterium Ticket #74): ein reiner PPP-
+    # Reconnect laesst die Geraete-Uptime unveraendert normal weiterlaufen
+    # -- die bestehende Unterscheidung RECONNECT vs. GERAET_NEUSTART darf
+    # dadurch nicht verwaessert werden.
+    pruefer = FritzboxEreignisPruefer()
+    pruefer.pruefe(messwerte(uptime=200000, geraete_uptime=500000))
+    ereignisse = pruefer.pruefe(messwerte(uptime=5, geraete_uptime=500010))
+    assert typen(ereignisse) == [EreignisTyp.RECONNECT]
+    assert EreignisTyp.GERAET_NEUSTART not in typen(ereignisse)
+
+
+def test_geraete_uptime_ohne_werte_bleibt_still() -> None:
+    pruefer = FritzboxEreignisPruefer()
+    ohne_uptime = messwerte(uptime=None, geraete_uptime=None)
+    pruefer.pruefe(ohne_uptime)
+    assert pruefer.pruefe(ohne_uptime) == []
+
+
+def test_geraete_uptime_normaler_anstieg_ohne_ereignis() -> None:
+    pruefer = FritzboxEreignisPruefer()
+    pruefer.pruefe(messwerte(geraete_uptime=1000))
+    ereignisse = pruefer.pruefe(messwerte(geraete_uptime=1010))
+    assert EreignisTyp.GERAET_NEUSTART not in typen(ereignisse)
 
 
 # -- PingEreignisPruefer -----------------------------------------------------

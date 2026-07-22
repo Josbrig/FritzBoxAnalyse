@@ -121,6 +121,7 @@ _EREIGNIS_ALLTAGSTEXT: dict[EreignisTyp, str] = {
     EreignisTyp.STOERUNG_VERMUTET: "Moeglicher Stoerungsfall erkannt",
     EreignisTyp.SNR_EINBRUCH: "Stoerabstand der Leitung eingebrochen",
     EreignisTyp.LOG_ZEILE: "Neuer Eintrag im FritzBox-Ereignisprotokoll",
+    EreignisTyp.GERAET_NEUSTART: "FritzBox wurde neu gestartet",
 }
 """Alltagssprachliche Uebersetzung fuer die Live-Ereignisliste im
 Hauptfenster (Ticket #50, Akzeptanzkriterium (d)) -- angelehnt an

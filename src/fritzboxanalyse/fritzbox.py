@@ -135,6 +135,7 @@ class FritzboxMesswerte:
     dsl: DslZustand
     fehler: DslFehlerzaehler
     link_up: bool | None
+    geraete_uptime_s: int | None = None
 
 
 def _als_int(wert: Any) -> int | None:
@@ -329,6 +330,22 @@ class FritzboxZugriff:
         roh = antwort.get("NewPhysicalLinkStatus")
         return None if roh is None else roh == "Up"
 
+    def geraete_uptime_s(self) -> int | None:
+        """Geraete-Uptime der FritzBox selbst (Ticket #74) -- unterscheidet
+        einen Geraete-Reboot (Stromausfall, manueller Neustart) von einem
+        reinen WAN-/PPP-Reconnect, die sonst beide nur als WAN-Uptime-
+        Ruecksprung sichtbar waeren. Feldname ``NewUpTime`` (mit grossem T,
+        ANDERER Feldname als das bereits genutzte ``NewUptime`` bei
+        ``wan_zustand()``) real an einer 7590 verifiziert (siehe Docs/
+        Bericht_2026-07-22_Ticketpruefung_M6-M9.md).
+        """
+        if _DEVICE_INFO_SERVICE not in self._verbindung.services:
+            return None
+        antwort = self._action(_DEVICE_INFO_SERVICE, "GetInfo")
+        if antwort is None:
+            return None
+        return _als_int(antwort.get("NewUpTime"))
+
     def ereignisprotokoll(self) -> list[str]:
         """Das von der FritzBox selbst gefuehrte Ereignisprotokoll im
         Klartext (Ticket #71) -- autoritative Zweitquelle, die z. B. den
@@ -379,6 +396,7 @@ class FritzboxZugriff:
             dsl=self.dsl_zustand(),
             fehler=self.dsl_fehlerzaehler(),
             link_up=self.link_up(),
+            geraete_uptime_s=self.geraete_uptime_s(),
         )
 
 

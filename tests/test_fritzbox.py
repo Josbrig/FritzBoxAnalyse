@@ -303,3 +303,21 @@ def test_ereignisprotokoll_leer_ohne_logfeld() -> None:
     antworten[("DeviceInfo1", "GetDeviceLog")] = {}
     zugriff = FritzboxZugriff(FakeVerbindung(antworten))
     assert zugriff.ereignisprotokoll() == []
+
+
+# -- Geraete-Uptime (Ticket #74) ----------------------------------------------
+
+
+def test_geraete_uptime_s_liest_new_uptime_feld() -> None:
+    # NewUpTime (grosses T) ist ein ANDERES Feld als das bereits genutzte
+    # NewUptime (WAN-Status) -- real an einer 7590 verifiziert.
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("DeviceInfo1", "GetInfo")] = {"NewUpTime": 33302}
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    assert zugriff.geraete_uptime_s() == 33302
+
+
+def test_geraete_uptime_s_none_ohne_service() -> None:
+    zugriff = FritzboxZugriff(FakeVerbindung(DSL_ANTWORTEN))
+    assert "DeviceInfo1" not in zugriff._verbindung.services
+    assert zugriff.geraete_uptime_s() is None
