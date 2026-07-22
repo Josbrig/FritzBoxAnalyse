@@ -237,3 +237,37 @@ def test_keine_zugangsdaten_in_fehlermeldung() -> None:
     with pytest.raises(FritzboxNichtErreichbar) as info:
         zugriff.wan_zustand()
     assert "geheim123" not in str(info.value)
+
+
+# -- DS-Lite/CG-NAT-Status (Ticket #70) --------------------------------------
+
+
+def test_dslite_aktiv_liefert_false_bei_dual_stack() -> None:
+    # Wert wie real an einer FritzBox 7590 gemessen: kein DS-Lite/CG-NAT.
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("WANCommonIFC1", "X_AVM_DE_GetDsliteStatus")] = {
+        "NewX_AVM_DE_DsliteStatus": "false",
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    assert zugriff.dslite_aktiv() is False
+
+
+def test_dslite_aktiv_liefert_true_bei_cgnat() -> None:
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("WANCommonIFC1", "X_AVM_DE_GetDsliteStatus")] = {
+        "NewX_AVM_DE_DsliteStatus": "true",
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    assert zugriff.dslite_aktiv() is True
+
+
+def test_dslite_aktiv_liefert_none_wenn_service_fehlt() -> None:
+    # Kernfall aus der Ticketpruefung (Docs/Bericht_2026-07-22_
+    # Ticketpruefung_M6-M9.md): der Service-Existenzcheck MUSS vor dem
+    # _action-Aufruf greifen, sonst wuerde fritzconnection bei einem
+    # fehlenden Service eine FritzboxNichtErreichbar-Exception werfen statt
+    # sauber None zu liefern (aeltere FritzOS-Version/Kabel-Box ohne
+    # diesen Service). DSL_ANTWORTEN enthaelt keinen "WANCommonIFC1"-Key.
+    zugriff = FritzboxZugriff(FakeVerbindung(DSL_ANTWORTEN))
+    assert "WANCommonIFC1" not in zugriff._verbindung.services
+    assert zugriff.dslite_aktiv() is None

@@ -51,12 +51,18 @@ class _FakeZugriffImmerErfolgreich:
     def messwerte(self) -> FritzboxMesswerte:
         return _ERFOLGREICHE_MESSWERTE
 
+    def dslite_aktiv(self) -> bool | None:
+        return None
+
 
 class _FakeZugriffImmerFehlschlag:
     hat_dsl = False
 
     def messwerte(self) -> FritzboxMesswerte:
         raise FritzboxNichtErreichbar("simulierter Testfehlschlag")
+
+    def dslite_aktiv(self) -> bool | None:
+        return None
 
 
 class _FakeZugriffUnerwarteteExceptionDannErfolg:
@@ -74,6 +80,9 @@ class _FakeZugriffUnerwarteteExceptionDannErfolg:
         if self._aufrufe == 1:
             raise RuntimeError("unerwarteter, nicht spezifisch behandelter Fehler")
         return _ERFOLGREICHE_MESSWERTE
+
+    def dslite_aktiv(self) -> bool | None:
+        return None
 
 
 def _konfiguration(tmp_path: Path) -> Konfiguration:
@@ -204,6 +213,61 @@ def test_messwerte_speichern_ohne_snr_werte_schreibt_keine_leeren_messwerte(
     assert werte == []
 
 
+class _FakeZugriffMitDslite:
+    hat_dsl = False
+
+    def __init__(self, dslite_wert: bool | None) -> None:
+        self._dslite_wert = dslite_wert
+
+    def messwerte(self) -> FritzboxMesswerte:
+        return _ERFOLGREICHE_MESSWERTE
+
+    def dslite_aktiv(self) -> bool | None:
+        return self._dslite_wert
+
+
+def test_dslite_status_wird_einmalig_beim_threadstart_gespeichert(
+    tmp_path: Path,
+) -> None:
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffMitDslite(False))
+    _einen_durchlauf_ausfuehren(monitor, konfiguration)
+
+    with Speicher(konfiguration.db_pfad) as sp:
+        werte = sp.messungen_lesen("dslite_aktiv", "0", "9999")
+    assert len(werte) == 1
+    assert werte[0].wert == 0.0
+
+
+def test_dslite_status_none_schreibt_keinen_messwert(tmp_path: Path) -> None:
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffMitDslite(None))
+    _einen_durchlauf_ausfuehren(monitor, konfiguration)
+
+    with Speicher(konfiguration.db_pfad) as sp:
+        werte = sp.messungen_lesen("dslite_aktiv", "0", "9999")
+    assert werte == []
+
+
+def test_dslite_status_fehler_verhindert_threadstart_nicht(
+    tmp_path: Path,
+) -> None:
+    class _FakeZugriffDsliteWirftFehler(_FakeZugriffMitDslite):
+        def dslite_aktiv(self) -> bool | None:
+            raise RuntimeError("simulierter DS-Lite-Abfragefehler")
+
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffDsliteWirftFehler(True))
+    # Kein Crash, regulaerer Poll-Betrieb laeuft trotzdem an:
+    _einen_durchlauf_ausfuehren(monitor, konfiguration)
+    with Speicher(konfiguration.db_pfad) as sp:
+        poll_erfolg_werte = [
+            w for w in sp.messungen_lesen("poll_erfolg", "0", "9999")
+            if w.quelle == "fritzbox"
+        ]
+    assert len(poll_erfolg_werte) >= 1
+
+
 def test_herzschlag_bei_erfolgreichem_poll(tmp_path: Path) -> None:
     konfiguration = _konfiguration(tmp_path)
     monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
@@ -288,6 +352,9 @@ class _FakeZugriffMitReconnect:
             fehler=DslFehlerzaehler(crc=None, fec=None),
             link_up=None,
         )
+
+    def dslite_aktiv(self) -> bool | None:
+        return None
 
 
 def test_stoerungsverdacht_entsteht_auch_ohne_aktive_sitzung(

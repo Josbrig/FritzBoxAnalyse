@@ -311,6 +311,21 @@ class Monitor:
         """Wartet bis zum naechsten Poll; ``True`` = weiterlaufen."""
         return not self._stop.wait(intervall)
 
+    def _dslite_status_einmalig_speichern(self, speicher: Speicher) -> None:
+        """Fragt den DS-Lite/CG-NAT-Status einmalig beim Threadstart ab
+        (Ticket #70) -- er aendert sich praktisch nie waehrend der Laufzeit,
+        anders als die uebrigen, im 10s-Takt gepollten Werte. Fehler werden
+        nur geloggt: ein fehlgeschlagener DS-Lite-Abruf darf den Start der
+        eigentlichen Ueberwachungsschleife nicht verhindern."""
+        try:
+            aktiv = self._zugriff.dslite_aktiv()
+        except Exception:
+            logger.exception("DS-Lite-Statusabfrage fehlgeschlagen (ignoriert)")
+            return
+        if aktiv is None:
+            return
+        speicher.messung_schreiben("fritzbox", "dslite_aktiv", 1.0 if aktiv else 0.0)
+
     # -- Thread-Schleifen --------------------------------------------------
 
     def _fritzbox_schleife(self) -> None:
@@ -322,6 +337,7 @@ class Monitor:
         # erkannten Zustandsaenderung anfallen (Ticket #54).
         pruefer = FritzboxEreignisPruefer()
         with Speicher(self._konfiguration.db_pfad) as speicher:
+            self._dslite_status_einmalig_speichern(speicher)
             while self._warten(FRITZBOX_POLL_INTERVALL_S):
                 try:
                     messwerte = self._zugriff.messwerte()
