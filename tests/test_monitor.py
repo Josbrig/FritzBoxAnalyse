@@ -59,6 +59,23 @@ class _FakeZugriffImmerFehlschlag:
         raise FritzboxNichtErreichbar("simulierter Testfehlschlag")
 
 
+class _FakeZugriffUnerwarteteExceptionDannErfolg:
+    """Wirft beim ersten Aufruf eine nicht spezifisch behandelte Exception,
+    liefert danach normale Messwerte -- beweist, dass der Poll-Thread nach
+    einer unerwarteten Exception weiterlaeuft statt zu sterben (Ticket #66)."""
+
+    hat_dsl = False
+
+    def __init__(self) -> None:
+        self._aufrufe = 0
+
+    def messwerte(self) -> FritzboxMesswerte:
+        self._aufrufe += 1
+        if self._aufrufe == 1:
+            raise RuntimeError("unerwarteter, nicht spezifisch behandelter Fehler")
+        return _ERFOLGREICHE_MESSWERTE
+
+
 def _konfiguration(tmp_path: Path) -> Konfiguration:
     return Konfiguration(
         fritzbox_adresse="fritz.box",
@@ -141,6 +158,49 @@ def test_herzschlag_bei_fehlgeschlagenem_poll(tmp_path: Path) -> None:
     poll_erfolg_werte = [w for w in werte if w.quelle == "fritzbox"]
     assert len(poll_erfolg_werte) >= 1
     assert poll_erfolg_werte[-1].wert == 0.0
+
+
+def test_unerwartete_exception_beendet_thread_nicht(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Ticket #66: eine nicht spezifisch behandelte Exception (z. B. ein roher
+    # Verbindungsfehler unterhalb der fritzconnection-Abstraktion) darf den
+    # Poll-Thread nicht beenden -- der Vorfall vom 2026-07-22 (Ticket #65)
+    # zeigte, dass ein sterbender Thread lautlos die gesamte Ueberwachung
+    # ausser Kraft setzt.
+    monkeypatch.setattr(monitor_modul, "FRITZBOX_POLL_INTERVALL_S", 0.02)
+    konfiguration = _konfiguration(tmp_path)
+    fake = _FakeZugriffUnerwarteteExceptionDannErfolg()
+    monitor = Monitor(konfiguration, fake)
+
+    schleifen_thread = threading.Thread(
+        target=monitor._fritzbox_schleife, daemon=True  # noqa: SLF001
+    )
+    schleifen_thread.start()
+    try:
+        ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+        erfolg_nach_fehlschlag_gesehen = False
+        while time.monotonic() < ablauf:
+            with Speicher(konfiguration.db_pfad) as sp:
+                werte = sp.messungen_lesen("poll_erfolg", "0", "9999")
+            poll_erfolg_werte = [w for w in werte if w.quelle == "fritzbox"]
+            werte_liste = [w.wert for w in poll_erfolg_werte]
+            if 0.0 in werte_liste and 1.0 in werte_liste:
+                erfolg_nach_fehlschlag_gesehen = True
+                break
+            time.sleep(_WARTE_INTERVALL_S)
+    finally:
+        monitor._stop.set()  # noqa: SLF001
+        schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
+
+    assert erfolg_nach_fehlschlag_gesehen, (
+        "Nach der unerwarteten Exception (poll_erfolg=0.0) kam kein"
+        " erfolgreicher Poll (poll_erfolg=1.0) mehr durch -- der Thread ist"
+        " vermutlich gestorben statt weiterzulaufen."
+    )
+    # Der Fake muss tatsaechlich mehrfach aufgerufen worden sein (nicht nur
+    # einmal vor dem Thread-Tod).
+    assert fake._aufrufe >= 2  # noqa: SLF001
 
 
 class _FakeZugriffMitReconnect:

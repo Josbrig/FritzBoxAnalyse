@@ -311,6 +311,19 @@ class Monitor:
                     logger.warning("FritzBox-Poll fehlgeschlagen: %s", fehler)
                     speicher.messung_schreiben("fritzbox", "poll_erfolg", 0.0)
                     continue
+                except Exception:
+                    # Bewusst breit (Ticket #65/#66): ein sterbender Poll-
+                    # Thread ist der schwerste denkbare Fehler dieses Tools
+                    # (die Kernueberwachung faellt komplett aus, siehe
+                    # Vorfall 2026-07-22). Jede sonst unbehandelte Exception
+                    # (z. B. ein roher Verbindungsfehler unterhalb der
+                    # fritzconnection-Abstraktion) darf den Thread nicht
+                    # beenden -- stattdessen wie ein Fehlschlag behandeln
+                    # und mit vollem Traceback loggen, damit die
+                    # eigentliche Ursache spaeter analysierbar bleibt.
+                    logger.exception("FritzBox-Poll unerwartet fehlgeschlagen")
+                    speicher.messung_schreiben("fritzbox", "poll_erfolg", 0.0)
+                    continue
                 self._poll_erfolg_hook_aufrufen()
                 speicher.messung_schreiben("fritzbox", "poll_erfolg", 1.0)
                 self._messwerte_speichern(speicher, messwerte)
