@@ -296,6 +296,20 @@ def _hauptfenster_mit_monitor_zeigen(
         tray.stoppen()
         _laufender_monitor[0].stoppen()
 
+    _gemeldete_tote_threads: set[str] = set()
+
+    def _watchdog_tick() -> None:
+        # Ticket #67: GUI-seitiger Anschluss des Monitor-Watchdogs -- die
+        # tkinter-mainloop blockiert im Hauptthread, Monitor.laufen_bis_
+        # abbruch() (Konsolenversion) wird hier nie erreicht. Immer den
+        # AKTUELLEN Monitor pruefen (_laufender_monitor[0] kann sich nach
+        # Login-Wechsel/Reset geaendert haben); _gemeldete_tote_threads wird
+        # bewusst NICHT bei einem Monitor-Wechsel zurueckgesetzt -- ein
+        # Thread-Name ("fritzbox"/"ping"/"anwendungsmarker") ist stabil
+        # ueber Neustarts hinweg, doppelte Meldungen bei kurzzeitigem
+        # Ueberlapp waeren ohnehin nur kosmetisch redundant, kein Fehler.
+        _laufender_monitor[0].tote_threads_melden(_gemeldete_tote_threads)
+
     try:
         tray.versuchen_zu_starten()
         hauptfenster = HauptFenster(
@@ -306,6 +320,7 @@ def _hauptfenster_mit_monitor_zeigen(
             bei_beenden=_aufraeumen,
             bei_reset_angefordert=_reset_durchfuehren,
             programmstart=programmstart,
+            bei_periodischem_tick=_watchdog_tick,
         )
         hauptfenster.ausfuehren()
     finally:

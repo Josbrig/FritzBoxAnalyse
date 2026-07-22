@@ -232,14 +232,38 @@ class Monitor:
         logger.info("Monitor gestoppt")
 
     def laufen_bis_abbruch(self) -> None:
-        """Blockiert bis Ctrl+C, stoppt dann sauber."""
+        """Blockiert bis Ctrl+C, stoppt dann sauber.
+
+        Prueft dabei fortlaufend (Ticket #67), ob alle gestarteten Threads
+        noch leben -- zweite Verteidigungslinie zusaetzlich zur robusten
+        Exception-Behandlung in den Schleifen selbst (Ticket #66): sollte
+        ein Thread trotzdem haengen bleiben (z. B. Deadlock, blockierender
+        Syscall), wird das wenigstens laut geloggt, statt lautlos
+        unbemerkt zu bleiben.
+        """
+        gemeldete_tote_threads: set[str] = set()
         try:
             while not self._stop.is_set():
+                self.tote_threads_melden(gemeldete_tote_threads)
                 time.sleep(0.5)
         except KeyboardInterrupt:
             logger.info("Abbruch durch Benutzer")
         finally:
             self.stoppen()
+
+    def tote_threads_melden(self, bereits_gemeldet: set[str]) -> None:
+        """Meldet jeden gestarteten Thread, der nicht mehr laeuft, genau
+        einmal (``bereits_gemeldet`` verhindert Log-Spam bei jedem
+        0.5s-Tick, solange der Thread tot bleibt)."""
+        for thread in self._threads:
+            if not thread.is_alive() and thread.name not in bereits_gemeldet:
+                logger.error(
+                    "Thread '%s' ist unerwartet beendet -- Ueberwachung"
+                    " dieses Bereichs faellt aus, bis das Programm neu"
+                    " gestartet wird.",
+                    thread.name,
+                )
+                bereits_gemeldet.add(thread.name)
 
     # -- Gemeinsame Helfer -------------------------------------------------
 
