@@ -41,7 +41,7 @@ import webbrowser
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from tkinter import messagebox
@@ -169,6 +169,64 @@ def _neue_ereignisse_seit(
         # GUI zuletzt gesehen hat.
         return aktuelle
     return aktuelle[:position]
+
+
+def _zeilen_mit_datumstrennzeilen(
+    neue_eintraege: list[EreignisEintrag],
+    naechstes_bekanntes_datum: date | None,
+) -> list[str]:
+    """Baut die in ``tk.Listbox``-Einfuegereihenfolge (aeltester zuerst,
+    passend zu ``insert(0, ...)``) sortierten Anzeigezeilen fuer
+    ``neue_eintraege``, samt Datumstrennzeilen bei jedem Tageswechsel
+    (Ticket #57).
+
+    Reine Funktion (GUI-frei testbar), von beiden Aufrufern
+    (``_ereignisliste_befuellen``/``_ereignisliste_aktualisieren``)
+    gemeinsam genutzt.
+
+    ``neue_eintraege`` ist neueste-zuerst (wie ``juengste_ereignisse``/
+    ``_neue_ereignisse_seit`` liefern). ``naechstes_bekanntes_datum`` ist
+    das Datum des in der Listbox direkt darueber bereits vorhandenen
+    Eintrags (``None`` bei einer leeren Liste, z. B. beim allerersten
+    Aufruf) -- noetig, damit auch der Uebergang vom neuesten neuen Eintrag
+    zum aeltesten bereits angezeigten Eintrag eine Trennzeile bekommt, falls
+    sich dort das Datum aendert.
+
+    **Entscheidung Trennzeile statt Datum je Eintrag** (Ticket #57,
+    Nutzerfeedback 2026-07-22: "nicht klar erkennbar, ob Sortierung falsch
+    ist oder Eintraege ueber mehrere Tage gehen"): ein Datum bei jeder Zeile
+    ("22.07.2026 14:32 — ...") waere im ueblichen Fall (ueberwiegend
+    gleiches Datum) unnoetig unruhig zu lesen -- eine Trennzeile nur beim
+    tatsaechlichen Wechsel zeigt die Information dort, wo sie gebraucht
+    wird (gleiches Prinzip wie Tagesueberschriften in Chat-/Log-
+    Oberflaechen).
+    """
+    if not neue_eintraege:
+        return []
+    # Chronologisch aufsteigend durchgehen (aeltester zuerst), damit die
+    # Trennzeile VOR dem ersten Eintrag eines neuen Tages eingefuegt wird --
+    # das entspricht der Reihenfolge, in der insert(0, ...) die Zeilen von
+    # unten nach oben in die Listbox schreibt.
+    aufsteigend = list(reversed(neue_eintraege))
+    zeilen: list[str] = []
+    vorheriges_datum: date | None = None
+    for eintrag in aufsteigend:
+        aktuelles_datum = eintrag.zeitpunkt.date()
+        if vorheriges_datum is not None and aktuelles_datum != vorheriges_datum:
+            zeilen.append(_datumstrennzeile(aktuelles_datum))
+        zeilen.append(eintrag.alltagstext())
+        vorheriges_datum = aktuelles_datum
+    if (
+        naechstes_bekanntes_datum is not None
+        and vorheriges_datum is not None
+        and naechstes_bekanntes_datum != vorheriges_datum
+    ):
+        zeilen.append(_datumstrennzeile(naechstes_bekanntes_datum))
+    return zeilen
+
+
+def _datumstrennzeile(datum: date) -> str:
+    return f"— {datum.strftime('%d.%m.%Y')} —"
 
 
 @dataclass(slots=True)
@@ -956,12 +1014,17 @@ class HauptFenster:
             )
             return
         # Neueste zuerst, wie juengste_ereignisse es auch liefert -- Liste
-        # kommt bereits chronologisch aufsteigend aus der DB, daher rueckwaerts
-        # einfuegen statt am Ende anzuhaengen.
-        for ereignis in reversed(ereignisse):
-            zeitpunkt = datetime.fromisoformat(ereignis.ts)
-            eintrag = EreignisEintrag(zeitpunkt, ereignis.typ)
-            self._ereignisliste.insert(0, eintrag.alltagstext())
+        # kommt bereits chronologisch aufsteigend aus der DB.
+        neueste_zuerst = [
+            EreignisEintrag(datetime.fromisoformat(e.ts), e.typ)
+            for e in reversed(ereignisse)
+        ]
+        # naechstes_bekanntes_datum=None: die Listbox ist an dieser Stelle
+        # noch leer, es gibt also keinen bereits vorhandenen Eintrag, gegen
+        # dessen Datum der aelteste neue Eintrag verglichen werden muesste.
+        zeilen = _zeilen_mit_datumstrennzeilen(neueste_zuerst, None)
+        for zeile in reversed(zeilen):
+            self._ereignisliste.insert(0, zeile)
 
     def _ereignisliste_aktualisieren(self) -> None:
         """Fuegt seit dem letzten Aufruf neu gemeldete Ereignisse oben ein
@@ -976,8 +1039,16 @@ class HauptFenster:
         )
         if not neue_eintraege:
             return
-        for eintrag in reversed(neue_eintraege):
-            self._ereignisliste.insert(0, eintrag.alltagstext())
+        naechstes_bekanntes_datum = (
+            self._ereignisliste_letzter_bekannter.zeitpunkt.date()
+            if self._ereignisliste_letzter_bekannter is not None
+            else None
+        )
+        zeilen = _zeilen_mit_datumstrennzeilen(
+            neue_eintraege, naechstes_bekanntes_datum
+        )
+        for zeile in reversed(zeilen):
+            self._ereignisliste.insert(0, zeile)
         self._ereignisliste_letzter_bekannter = aktuelle[0]
 
     def _benutzer_text(self) -> str:
