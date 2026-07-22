@@ -2,7 +2,7 @@
 des Bericht-Knopfs (Ticket #31), der fehlertoleranten Tray-Icon-Bindung
 (Ticket #47) und der GUI-freien Re-Login-Logik (Ticket #48)."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -28,6 +28,8 @@ from fritzboxanalyse.tray import (  # noqa: PLC2701 (Testzugriff auf Modul-Inter
     TrayIcon,
     TrayZustand,
     _bericht_knopf_gedrueckt,
+    _mini_zeitstrahl_farbe,
+    _mini_zeitstrahl_marker,
     _neue_ereignisse_seit,
     _zeilen_mit_datumstrennzeilen,
     bericht_erstellen,
@@ -867,3 +869,81 @@ def test_bericht_erstellen_mit_explizitem_zeitraum_ignoriert_30_tage(
     )
     inhalt = pfad.read_text(encoding="utf-8")
     assert "2026-01-01T12:00:00+00:00" in inhalt
+
+
+# -- Mini-Zeitstrahl (Ticket #62) ---------------------------------------------
+
+
+def test_mini_zeitstrahl_marker_leere_liste() -> None:
+    jetzt = datetime(2026, 7, 22, 10, 30, tzinfo=UTC)
+    assert _mini_zeitstrahl_marker([], jetzt, fenster_minuten=30) == []
+
+
+def test_mini_zeitstrahl_marker_innerhalb_fenster() -> None:
+    jetzt = datetime(2026, 7, 22, 10, 30, tzinfo=UTC)
+    eintrag = EreignisEintrag(jetzt - timedelta(minutes=15), EreignisTyp.RECONNECT)
+    marker = _mini_zeitstrahl_marker([eintrag], jetzt, fenster_minuten=30)
+    assert len(marker) == 1
+    anteil, geliefert = marker[0]
+    assert geliefert is eintrag
+    assert 0.4 < anteil < 0.6  # 15 von 30 Minuten -> ungefaehr Mitte
+
+
+def test_mini_zeitstrahl_marker_ausserhalb_fenster_wird_ausgelassen() -> None:
+    jetzt = datetime(2026, 7, 22, 10, 30, tzinfo=UTC)
+    zu_alt = EreignisEintrag(jetzt - timedelta(minutes=45), EreignisTyp.RECONNECT)
+    marker = _mini_zeitstrahl_marker([zu_alt], jetzt, fenster_minuten=30)
+    assert marker == []
+
+
+def test_mini_zeitstrahl_marker_genau_am_fensteranfang() -> None:
+    jetzt = datetime(2026, 7, 22, 10, 30, tzinfo=UTC)
+    eintrag = EreignisEintrag(jetzt - timedelta(minutes=30), EreignisTyp.RECONNECT)
+    marker = _mini_zeitstrahl_marker([eintrag], jetzt, fenster_minuten=30)
+    assert len(marker) == 1
+    assert marker[0][0] == pytest.approx(0.0)
+
+
+def test_mini_zeitstrahl_marker_genau_jetzt() -> None:
+    jetzt = datetime(2026, 7, 22, 10, 30, tzinfo=UTC)
+    eintrag = EreignisEintrag(jetzt, EreignisTyp.RECONNECT)
+    marker = _mini_zeitstrahl_marker([eintrag], jetzt, fenster_minuten=30)
+    assert len(marker) == 1
+    assert marker[0][0] == pytest.approx(1.0)
+
+
+def test_mini_zeitstrahl_marker_mehrere_sortierbar() -> None:
+    jetzt = datetime(2026, 7, 22, 10, 30, tzinfo=UTC)
+    eintraege = [
+        EreignisEintrag(jetzt - timedelta(minutes=5), EreignisTyp.RECONNECT),
+        EreignisEintrag(jetzt - timedelta(minutes=20), EreignisTyp.DELTA_MANUELL),
+    ]
+    marker = _mini_zeitstrahl_marker(eintraege, jetzt, fenster_minuten=30)
+    assert len(marker) == 2
+
+
+def test_mini_zeitstrahl_farbe_delta_ereignisse_rot() -> None:
+    assert _mini_zeitstrahl_farbe(EreignisTyp.DELTA_MANUELL) == "#c62828"
+    assert _mini_zeitstrahl_farbe(EreignisTyp.DELTA_VERDACHT) == "#c62828"
+
+
+def test_mini_zeitstrahl_farbe_leitungsereignisse_lila() -> None:
+    for typ in (
+        EreignisTyp.RECONNECT,
+        EreignisTyp.RESYNC,
+        EreignisTyp.FEHLERBURST,
+        EreignisTyp.PING_VERLUST_WAN,
+        EreignisTyp.PING_VERLUST_LAN,
+        EreignisTyp.LATENZSPITZE,
+    ):
+        assert _mini_zeitstrahl_farbe(typ) == "#6a1b9a"
+
+
+def test_mini_zeitstrahl_marker_null_minuten_kein_absturz() -> None:
+    # G10-Selbstreview-Fund: fenster_minuten=0 wuerde ohne Schutz eine
+    # ZeroDivisionError werfen (theoretischer Randfall, die einzige
+    # Aufrufstelle nutzt die feste Konstante MINI_ZEITSTRAHL_FENSTER_MINUTEN).
+    jetzt = datetime(2026, 7, 22, 10, 30, tzinfo=UTC)
+    eintrag = EreignisEintrag(jetzt, EreignisTyp.RECONNECT)
+    marker = _mini_zeitstrahl_marker([eintrag], jetzt, fenster_minuten=0)
+    assert len(marker) == 1

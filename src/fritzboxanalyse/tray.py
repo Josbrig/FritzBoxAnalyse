@@ -50,7 +50,11 @@ from typing import Final
 import pystray
 from PIL import Image, ImageDraw
 
-from fritzboxanalyse.bericht import erzeuge_bericht, schreibe_bericht
+from fritzboxanalyse.bericht import (
+    _LEITUNGSEREIGNIS_FARBE,  # noqa: PLC2701
+    erzeuge_bericht,
+    schreibe_bericht,
+)
 from fritzboxanalyse.fritzbox import (
     FritzboxNichtErreichbar,
     FritzboxRechteFehlt,
@@ -123,6 +127,56 @@ dieselben Texte: der Bericht richtet sich an den "versierten Leser"
 (KONZEPT.md §2, z. B. "Fehler-Burst"), waehrend diese Liste direkt vom
 Laien im laufenden Betrieb gelesen wird und daher vollstaendige,
 alltagssprachliche Saetze braucht (analog ``TrayZustand.status_satz()``)."""
+
+
+_DELTA_EREIGNIS_TYPEN = frozenset(
+    {EreignisTyp.DELTA_MANUELL, EreignisTyp.DELTA_VERDACHT}
+)
+
+_MINI_ZEITSTRAHL_DELTA_FARBE = "#c62828"
+"""Farbe fuer Delta-Ereignis-Marker im Mini-Zeitstrahl (Ticket #62) --
+dieselbe Rot-Farbe wie das ROT-Ampel-Verdikt in bericht.py, da ein
+Delta-Ereignis das fachlich zentrale Ereignis des gesamten Projekts ist
+(KONZEPT.md §1) und sich deutlich von den Leitungsereignis-Markern
+(_LEITUNGSEREIGNIS_FARBE, lila) abheben soll."""
+
+
+def _mini_zeitstrahl_farbe(typ: EreignisTyp) -> str:
+    """Marker-Farbe fuer den Mini-Zeitstrahl (Ticket #62), konsistent mit
+    den in bericht.py (Ticket #60/#61) etablierten Farben."""
+    if typ in _DELTA_EREIGNIS_TYPEN:
+        return _MINI_ZEITSTRAHL_DELTA_FARBE
+    return _LEITUNGSEREIGNIS_FARBE
+
+
+def _mini_zeitstrahl_marker(
+    ereignisse: list["EreignisEintrag"],
+    jetzt: datetime,
+    fenster_minuten: int,
+) -> list[tuple[float, "EreignisEintrag"]]:
+    """Ermittelt (x-Anteil, Eintrag)-Paare fuer Ereignisse innerhalb des
+    letzten ``fenster_minuten``-Zeitfensters (Ticket #62).
+
+    Reine Funktion (GUI-frei testbar), eigenstaendig von
+    ``bericht.py::_zeitstrahl_svg`` (dort bleibt der volle, historische
+    Zeitstrahl unveraendert, siehe Ticket-Text "kein Ersatz"). ``x-Anteil``
+    ist 0.0 (Fensteranfang, vor ``fenster_minuten``) bis 1.0 (jetzt) --
+    Ereignisse ausserhalb des Fensters werden weggelassen.
+    """
+    fenster_start = jetzt - timedelta(minutes=fenster_minuten)
+    # max(..., 1.0) analog zum etablierten Muster in bericht.py::_zeitstrahl_svg
+    # (spanne_s) -- schuetzt gegen Division durch Null bei fenster_minuten=0,
+    # ein theoretischer Randfall (die einzige Aufrufstelle nutzt die feste
+    # Konstante MINI_ZEITSTRAHL_FENSTER_MINUTEN=30), aber die Funktion ist
+    # eine oeffentliche, eigenstaendig testbare Signatur.
+    fenster_s = max(fenster_minuten * 60, 1.0)
+    marker: list[tuple[float, EreignisEintrag]] = []
+    for eintrag in ereignisse:
+        if eintrag.zeitpunkt < fenster_start or eintrag.zeitpunkt > jetzt:
+            continue
+        anteil = (eintrag.zeitpunkt - fenster_start).total_seconds() / fenster_s
+        marker.append((anteil, eintrag))
+    return marker
 
 
 @dataclass(frozen=True, slots=True)
@@ -756,6 +810,15 @@ Fensterstart (Ticket #50, Akzeptanzkriterium (b)) -- deckt einen typischen
 Spielabend samt Vorlauf ab (KONZEPT.md §1: "pro Abend"), ohne bei einem
 dauerhaft laufenden Hintergrundprogramm unbegrenzt viele Altdaten zu laden."""
 
+MINI_ZEITSTRAHL_FENSTER_MINUTEN: Final[int] = 30
+"""Zeitfenster des kompakten Live-Zeitstrahls im Hauptfenster (Ticket #62)
+-- deutlich kuerzer als die Ereignisliste (24h) oder der volle Bericht
+(Tage/Wochen): der Nutzer soll auf einen Blick sehen "ist gerade/kuerzlich
+etwas passiert", nicht die volle Historie (dafuer existieren bereits die
+Ereignisliste und der Bericht-Knopf)."""
+
+_MINI_ZEITSTRAHL_HOEHE: Final[int] = 24
+
 
 @dataclass(frozen=True, slots=True)
 class LoginErgebnis:
@@ -1143,6 +1206,8 @@ class HauptFenster:
                 padx=12,
                 pady=4,
             ).pack(pady=(0, 12))
+        self._mini_zeitstrahl = self._mini_zeitstrahl_erstellen(rahmen)
+        self._mini_zeitstrahl_zeichnen()
         self._ereignisliste = self._ereignisliste_erstellen(rahmen)
         # Getrennt von der Datenbank-Befuellung: TrayZustand.juengste_ereignisse
         # (In-Memory seit Programmstart) beginnt hier immer leer, unabhaengig
@@ -1262,6 +1327,57 @@ class HauptFenster:
             self._ereignisliste.insert(0, zeile)
         self._ereignisliste_letzter_bekannter = aktuelle[0]
 
+    def _mini_zeitstrahl_erstellen(self, rahmen: tk.Frame) -> tk.Canvas:
+        """Baut den kompakten Live-Zeitstrahl (Ticket #62) -- zeigt die
+        letzten :data:`MINI_ZEITSTRAHL_FENSTER_MINUTEN` Minuten als
+        schmalen Streifen zwischen Benutzer-Label und Ereignisliste.
+
+        ``tk.Canvas`` statt SVG: tkinter hat kein natives SVG-Rendering,
+        Canvas ist der uebliche Weg fuer sowas in reinem tkinter (kein
+        zusaetzliches Paket noetig, KONZEPT.md §4 "keine weiteren
+        Laufzeitabhaengigkeiten"). Wird komplett neu gezeichnet statt
+        Canvas-Items zu aktualisieren -- bei der geringen Elementzahl
+        dieses kleinen Widgets unproblematisch, deutlich einfacher als
+        Diff-Logik.
+        """
+        canvas = tk.Canvas(
+            rahmen,
+            width=320,
+            height=_MINI_ZEITSTRAHL_HOEHE,
+            bg="white",
+            highlightthickness=1,
+            highlightbackground="#ccc",
+        )
+        canvas.pack(pady=(0, 12))
+        return canvas
+
+    def _mini_zeitstrahl_zeichnen(self) -> None:
+        """Zeichnet den Mini-Zeitstrahl komplett neu (Ticket #62)."""
+        self._mini_zeitstrahl.delete("all")
+        breite = int(self._mini_zeitstrahl.cget("width"))
+        mitte_y = _MINI_ZEITSTRAHL_HOEHE // 2
+        self._mini_zeitstrahl.create_line(
+            4, mitte_y, breite - 4, mitte_y, fill="#999"
+        )
+        jetzt = self._zustand.wanduhr()
+        marker = _mini_zeitstrahl_marker(
+            self._zustand.juengste_ereignisse,
+            jetzt,
+            MINI_ZEITSTRAHL_FENSTER_MINUTEN,
+        )
+        for anteil, eintrag in marker:
+            x = 4 + anteil * (breite - 8)
+            farbe = _mini_zeitstrahl_farbe(eintrag.typ)
+            radius = 5 if eintrag.typ in _DELTA_EREIGNIS_TYPEN else 3
+            self._mini_zeitstrahl.create_oval(
+                x - radius,
+                mitte_y - radius,
+                x + radius,
+                mitte_y + radius,
+                fill=farbe,
+                outline="",
+            )
+
     def _benutzer_text(self) -> str:
         """Text fuer das Benutzer-Label (Akzeptanzkriterium (a)).
 
@@ -1374,11 +1490,17 @@ class HauptFenster:
         sondern nur zufaellig bei einer anderen Aktion (z. B. Login-Wechsel).
         Seit Ticket #50 zusaetzlich die Live-Ereignisliste (Akzeptanz-
         kriterium (c): neue Ereignisse erscheinen automatisch, ohne dass
-        der Nutzer etwas tun muss).
+        der Nutzer etwas tun muss). Seit Ticket #62 zusaetzlich der
+        kompakte Mini-Zeitstrahl -- komplett neu gezeichnet statt wie die
+        Ereignisliste inkrementell aktualisiert, da das Zeitfenster
+        (:data:`MINI_ZEITSTRAHL_FENSTER_MINUTEN`) selbst mit der Zeit
+        wandert: auch ohne neue Ereignisse muss ein Marker, der aus dem
+        30-Minuten-Fenster herauslaeuft, wieder verschwinden.
         """
         self._status_label.config(text=self._zustand.status_satz())
         self._benutzer_label.config(text=self._benutzer_text())
         self._ereignisliste_aktualisieren()
+        self._mini_zeitstrahl_zeichnen()
         self._fenster.after(AMPEL_AKTUALISIERUNG_MS, self._aktualisieren_periodisch)
 
     def _beenden(self) -> None:
