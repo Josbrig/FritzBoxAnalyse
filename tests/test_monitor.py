@@ -136,6 +136,74 @@ def _einen_durchlauf_ausfuehren(monitor: Monitor, konfiguration: Konfiguration) 
         schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
 
 
+def test_messwerte_speichern_skaliert_snr_daempfung_power_auf_echte_db(
+    tmp_path: Path,
+) -> None:
+    # Ticket #68: die FritzBox liefert SNR-Marge/Daempfung/Sendeleistung in
+    # Zehntel-dB/dBm; der gespeicherte Messwert muss die direkt lesbare
+    # dB/dBm-Zahl sein (Werte wie real an einer 7590 gemessen).
+    messwerte = FritzboxMesswerte(
+        wan=WanZustand(verbunden=True, uptime_s=1000, externe_ip=None),
+        dsl=DslZustand(
+            status_up=True,
+            rate_down_kbps=63671,
+            rate_up_kbps=23360,
+            snr_marge_down_zehntel_db=210,
+            snr_marge_up_zehntel_db=200,
+            daempfung_down_zehntel_db=150,
+            daempfung_up_zehntel_db=140,
+            sendeleistung_down_zehntel_dbm=508,
+            sendeleistung_up_zehntel_dbm=502,
+            max_rate_down_kbps=103809,
+            max_rate_up_kbps=45018,
+            data_path="Fast",
+        ),
+        fehler=DslFehlerzaehler(crc=None, fec=None),
+        link_up=None,
+    )
+    konfiguration = _konfiguration(tmp_path)
+    with Speicher(konfiguration.db_pfad) as speicher:
+        Monitor._messwerte_speichern(speicher, messwerte)  # noqa: SLF001
+        gespeichert = {
+            w.metrik: w.wert
+            for w in speicher.messungen_lesen("snr_marge_down_db", "0", "9999")
+        }
+        gespeichert |= {
+            w.metrik: w.wert
+            for w in speicher.messungen_lesen("snr_marge_up_db", "0", "9999")
+        }
+        gespeichert |= {
+            w.metrik: w.wert
+            for w in speicher.messungen_lesen("daempfung_down_db", "0", "9999")
+        }
+        gespeichert |= {
+            w.metrik: w.wert
+            for w in speicher.messungen_lesen("sendeleistung_down_dbm", "0", "9999")
+        }
+        gespeichert |= {
+            w.metrik: w.wert
+            for w in speicher.messungen_lesen("max_rate_down_kbps", "0", "9999")
+        }
+    assert gespeichert["snr_marge_down_db"] == 21.0
+    assert gespeichert["snr_marge_up_db"] == 20.0
+    assert gespeichert["daempfung_down_db"] == 15.0
+    assert gespeichert["sendeleistung_down_dbm"] == 50.8
+    assert gespeichert["max_rate_down_kbps"] == 103809.0
+
+
+def test_messwerte_speichern_ohne_snr_werte_schreibt_keine_leeren_messwerte(
+    tmp_path: Path,
+) -> None:
+    # Kabel-Box/kein DSL-Service: die neuen Felder sind None -- es duerfen
+    # keine Messwerte fuer sie geschrieben werden (bestehendes Muster:
+    # None wird uebersprungen, kein Platzhalterwert erfunden).
+    konfiguration = _konfiguration(tmp_path)
+    with Speicher(konfiguration.db_pfad) as speicher:
+        Monitor._messwerte_speichern(speicher, _ERFOLGREICHE_MESSWERTE)  # noqa: SLF001
+        werte = speicher.messungen_lesen("snr_marge_down_db", "0", "9999")
+    assert werte == []
+
+
 def test_herzschlag_bei_erfolgreichem_poll(tmp_path: Path) -> None:
     konfiguration = _konfiguration(tmp_path)
     monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())

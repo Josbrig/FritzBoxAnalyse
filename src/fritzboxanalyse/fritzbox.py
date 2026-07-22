@@ -89,11 +89,28 @@ class WanZustand:
 
 @dataclass(frozen=True, slots=True)
 class DslZustand:
-    """DSL-Status und Sync-Raten nach WANDSLInterfaceConfig GetInfo."""
+    """DSL-Status und Sync-Raten nach WANDSLInterfaceConfig GetInfo.
+
+    Die Zehntel-dB/dBm-Felder (Ticket #68) liefern die Rohwerte GENAU wie
+    von der FritzBox gemeldet -- real an einer 7590 verifiziert, z. B.
+    ``NewDownstreamNoiseMargin=210`` fuer 21,0 dB. Bewusst UNSKALIERT hier:
+    ``fritzbox.py`` liefert reine Rohdaten (bestehendes Modulmuster), die
+    Umrechnung in echte dB-Werte geschieht beim Speichern der Messwerte
+    (``monitor.py::_messwerte_speichern``).
+    """
 
     status_up: bool | None
     rate_down_kbps: int | None
     rate_up_kbps: int | None
+    snr_marge_down_zehntel_db: int | None = None
+    snr_marge_up_zehntel_db: int | None = None
+    daempfung_down_zehntel_db: int | None = None
+    daempfung_up_zehntel_db: int | None = None
+    sendeleistung_down_zehntel_dbm: int | None = None
+    sendeleistung_up_zehntel_dbm: int | None = None
+    max_rate_down_kbps: int | None = None
+    max_rate_up_kbps: int | None = None
+    data_path: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -273,6 +290,15 @@ class FritzboxZugriff:
             status_up=None if roh_status is None else roh_status == "Up",
             rate_down_kbps=_als_int(info.get("NewDownstreamCurrRate")),
             rate_up_kbps=_als_int(info.get("NewUpstreamCurrRate")),
+            snr_marge_down_zehntel_db=_als_int(info.get("NewDownstreamNoiseMargin")),
+            snr_marge_up_zehntel_db=_als_int(info.get("NewUpstreamNoiseMargin")),
+            daempfung_down_zehntel_db=_als_int(info.get("NewDownstreamAttenuation")),
+            daempfung_up_zehntel_db=_als_int(info.get("NewUpstreamAttenuation")),
+            sendeleistung_down_zehntel_dbm=_als_int(info.get("NewDownstreamPower")),
+            sendeleistung_up_zehntel_dbm=_als_int(info.get("NewUpstreamPower")),
+            max_rate_down_kbps=_als_int(info.get("NewDownstreamMaxRate")),
+            max_rate_up_kbps=_als_int(info.get("NewUpstreamMaxRate")),
+            data_path=info.get("NewDataPath"),
         )
 
     def dsl_fehlerzaehler(self) -> DslFehlerzaehler:

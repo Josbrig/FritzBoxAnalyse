@@ -371,6 +371,29 @@ class Monitor:
              else float(messwerte.dsl.rate_down_kbps)),
             ("rate_up_kbps", None if messwerte.dsl.rate_up_kbps is None
              else float(messwerte.dsl.rate_up_kbps)),
+            # SNR-Marge/Daempfung/Sendeleistung (Ticket #68): die FritzBox
+            # liefert diese Werte in Zehntel-dB/dBm (real an einer 7590
+            # verifiziert), hier auf die echte dB/dBm-Zahl skaliert -- der
+            # gespeicherte Messwert ist bereits die direkt lesbare Groesse
+            # (z. B. 21.0 statt 210).
+            ("snr_marge_down_db", None if messwerte.dsl.snr_marge_down_zehntel_db
+             is None else messwerte.dsl.snr_marge_down_zehntel_db / 10.0),
+            ("snr_marge_up_db", None if messwerte.dsl.snr_marge_up_zehntel_db
+             is None else messwerte.dsl.snr_marge_up_zehntel_db / 10.0),
+            ("daempfung_down_db", None if messwerte.dsl.daempfung_down_zehntel_db
+             is None else messwerte.dsl.daempfung_down_zehntel_db / 10.0),
+            ("daempfung_up_db", None if messwerte.dsl.daempfung_up_zehntel_db
+             is None else messwerte.dsl.daempfung_up_zehntel_db / 10.0),
+            ("sendeleistung_down_dbm",
+             None if messwerte.dsl.sendeleistung_down_zehntel_dbm is None
+             else messwerte.dsl.sendeleistung_down_zehntel_dbm / 10.0),
+            ("sendeleistung_up_dbm",
+             None if messwerte.dsl.sendeleistung_up_zehntel_dbm is None
+             else messwerte.dsl.sendeleistung_up_zehntel_dbm / 10.0),
+            ("max_rate_down_kbps", None if messwerte.dsl.max_rate_down_kbps is None
+             else float(messwerte.dsl.max_rate_down_kbps)),
+            ("max_rate_up_kbps", None if messwerte.dsl.max_rate_up_kbps is None
+             else float(messwerte.dsl.max_rate_up_kbps)),
         ]
         for metrik, wert in werte:
             if wert is not None:
