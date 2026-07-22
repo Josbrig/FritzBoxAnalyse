@@ -170,6 +170,25 @@ def test_verdikt_tabelle_rote_verdikte_bleiben_immer_einzeln() -> None:
     assert html_text.count('style="color:#c62828"') == 2
 
 
+def test_verdikt_tabelle_auffaellige_stehen_vor_gruener_sammelzeile() -> None:
+    # G10-Selbstreview: obwohl die gruenen Verdikte chronologisch VOR den
+    # roten liegen, muss die Sammelzeile trotzdem NACH den auffaelligen
+    # Zeilen erscheinen (Problembericht-Prinzip: Probleme zuerst sichtbar).
+    verdikt = GesamtVerdikt(
+        einzelverdikte=(
+            _gruen("2026-07-19T20:00:00+00:00"),
+            _gruen("2026-07-19T21:00:00+00:00"),
+            _rot("2026-07-19T22:00:00+00:00"),
+        ),
+        mehrheitsbild=Ampel.GRUEN,
+        handlungsempfehlung=None,
+    )
+    html_text = erzeuge_bericht(verdikt, [], {})
+    position_rot = html_text.find('style="color:#c62828"')
+    position_sammelzeile = html_text.find("Leitung war stabil (unauffällig)")
+    assert position_rot < position_sammelzeile
+
+
 def test_verdikt_tabelle_ueberwachungsluecken_bleiben_unabhaengig() -> None:
     # Regressionstest: die Verdichtung gruener Verdikte darf den
     # Ueberwachungsluecken-Abschnitt nicht beruehren/vermischen.

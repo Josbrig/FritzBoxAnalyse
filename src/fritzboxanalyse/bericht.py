@@ -498,6 +498,11 @@ def _verdikt_tabelle(verdikt: GesamtVerdikt) -> str:
     Zeile pro Ereignis, nur den Beleg, dass ueberwacht wurde und nichts
     Nennenswertes vorlag.
 
+    Reihenfolge (G10-Selbstreview): auffaellige Zeilen stehen immer VOR der
+    gruenen Sammelzeile, unabhaengig von der chronologischen Reihenfolge im
+    Auswertungszeitraum -- bewusst so, im Sinne des Problembericht-Prinzips
+    ("Probleme zuerst sichtbar"), nicht ein Uebersehen der Zeitreihenfolge.
+
     Diese Zusammenfassung ist strikt von den Ueberwachungsluecken
     (:func:`_ueberwachungsluecken_text`, Ticket #52/#56) getrennt und darf
     mit ihnen nicht verwechselt werden: "GRUEN" bedeutet "ueberwacht UND
