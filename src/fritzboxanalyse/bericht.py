@@ -510,6 +510,10 @@ def _qualitaetsgraph_svg(
         f'<text x="10" y="{_ZEITSTRAHL_QUALITAET_Y - 4}" fill="#555">'
         f"Verbindungsqualitaet (Ping-Laufzeit, ms)</text>",
     ]
+    # Jedes Segment (zwischen zwei aufeinanderfolgenden Messungen) wird nach
+    # dem RTT-Wert am linken Rand (Beginn des Segments) eingefaerbt -- der
+    # Messwert gilt bis zur naechsten Messung als repraesentativ fuer diesen
+    # Abschnitt, analog zu einer Treppenfunktion/step-Interpolation.
     for vorher, nachher in zip(sortiert, sortiert[1:], strict=False):
         x1 = x(vorher.ts)
         x2 = x(nachher.ts)
