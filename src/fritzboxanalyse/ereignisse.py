@@ -99,6 +99,7 @@ class FritzboxEreignisPruefer:
         ereignisse.extend(self._pruefe_resync(vorher, jetzt))
         ereignisse.extend(self._pruefe_fehlerburst(vorher, jetzt))
         ereignisse.extend(self._pruefe_snr_einbruch(vorher, jetzt))
+        ereignisse.extend(self._pruefe_geraet_neustart(vorher, jetzt))
         return ereignisse
 
     @staticmethod
@@ -222,6 +223,33 @@ class FritzboxEreignisPruefer:
                     )
                 )
         return ereignisse
+
+    @staticmethod
+    def _pruefe_geraet_neustart(
+        vorher: FritzboxMesswerte, jetzt: FritzboxMesswerte
+    ) -> list[AbgeleitetesEreignis]:
+        """Erkennt einen tatsaechlichen FritzBox-Reboot (Ticket #74) --
+        bewusst als EIGENER Ereignistyp, nicht als RECONNECT wiederverwendet:
+        ein reiner PPP-Reconnect laesst die Geraete-Uptime unveraendert
+        weiterlaufen, waehrend nur die WAN-Uptime zurueckspringt. Springt
+        dagegen die GERAETE-Uptime selbst zurueck, ist das ein Beleg fuer
+        einen echten Neustart (Stromausfall, manueller Reset) -- eine
+        staerkere Aussage als der bisherige RECONNECT."""
+        if (
+            vorher.geraete_uptime_s is not None
+            and jetzt.geraete_uptime_s is not None
+            and jetzt.geraete_uptime_s < vorher.geraete_uptime_s
+        ):
+            return [
+                AbgeleitetesEreignis(
+                    EreignisTyp.GERAET_NEUSTART,
+                    {
+                        "uptime_vorher_s": vorher.geraete_uptime_s,
+                        "uptime_nachher_s": jetzt.geraete_uptime_s,
+                    },
+                )
+            ]
+        return []
 
 
 @dataclass(slots=True)
