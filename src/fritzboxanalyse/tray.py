@@ -1155,6 +1155,7 @@ class HauptFenster:
         bei_beenden: Callable[[], None] | None = None,
         bei_reset_angefordert: Callable[[], TrayZustand] | None = None,
         programmstart: datetime | None = None,
+        bei_periodischem_tick: Callable[[], None] | None = None,
     ) -> None:
         """``konfiguration``/``bei_erfolgreichem_login`` aktivieren den
         Einloggen-Knopf (Ticket #48) -- ohne sie (Standard ``None``) bleibt
@@ -1179,7 +1180,18 @@ class HauptFenster:
         aktuellen Monitor-Laufs: bei einem Login-Wechsel (#48) oder
         Datenbank-Reset (#58) wird dieser Wert nicht zurueckgesetzt, da
         "seit ich das Programm heute gestartet habe" die fuer den
-        Laien-Nutzer naheliegendere Bedeutung ist."""
+        Laien-Nutzer naheliegendere Bedeutung ist.
+
+        ``bei_periodischem_tick`` (Ticket #67): wird bei jedem Durchlauf von
+        ``_aktualisieren_periodisch`` mit aufgerufen, bevor das Fenster sich
+        erneut plant. Dient dem GUI-seitigen Anschluss des Monitor-
+        Watchdogs (``Monitor.tote_threads_melden``, siehe ``gui.py``) --
+        ``HauptFenster`` kennt ``Monitor`` weiterhin bewusst nicht direkt
+        (gleiche Begruendung wie ``bei_reset_angefordert``), sondern ruft
+        nur den injizierten Callback auf. Ohne diesen Hook liefe der
+        Watchdog nur in der Konsolenversion (``laufen_bis_abbruch``), nicht
+        aber im GUI-Betrieb, der die tkinter-``mainloop`` blockierend nutzt
+        und ``laufen_bis_abbruch`` daher nie erreicht."""
         self._zustand = zustand
         self._db_pfad = db_pfad
         self._konfiguration = konfiguration
@@ -1187,6 +1199,7 @@ class HauptFenster:
         self._bei_beenden = bei_beenden
         self._bei_reset_angefordert = bei_reset_angefordert
         self._programmstart = programmstart
+        self._bei_periodischem_tick = bei_periodischem_tick
         self._fenster = tk.Tk()
         self._fenster.title("LeitungsWaechter")
         self._fenster.protocol("WM_DELETE_WINDOW", self._beenden)
@@ -1501,6 +1514,11 @@ class HauptFenster:
         self._benutzer_label.config(text=self._benutzer_text())
         self._ereignisliste_aktualisieren()
         self._mini_zeitstrahl_zeichnen()
+        if self._bei_periodischem_tick is not None:
+            try:
+                self._bei_periodischem_tick()
+            except Exception:
+                logger.exception("Periodischer Tick-Hook fehlgeschlagen (ignoriert)")
         self._fenster.after(AMPEL_AKTUALISIERUNG_MS, self._aktualisieren_periodisch)
 
     def _beenden(self) -> None:

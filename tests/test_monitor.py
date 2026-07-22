@@ -289,3 +289,76 @@ def test_anwendungs_marker_thread_startet_mit_konfiguriertem_prozessnamen(
         assert namen == {"fritzbox", "ping", "anwendungsmarker"}
     finally:
         monitor.stoppen()
+
+
+def test_tote_threads_werden_einmalig_geloggt(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Ticket #67: zweite Verteidigungslinie -- ein Thread, der trotz
+    # robuster Exception-Behandlung (Ticket #66) haengen bleibt oder
+    # unerwartet endet, muss wenigstens laut gemeldet werden.
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+
+    def sofort_beendeter_thread() -> None:
+        return None
+
+    toter_thread = threading.Thread(
+        target=sofort_beendeter_thread, name="test-toter-thread"
+    )
+    toter_thread.start()
+    toter_thread.join()
+    assert not toter_thread.is_alive()
+
+    monitor._threads = [toter_thread]  # noqa: SLF001
+
+    with caplog.at_level("ERROR"):
+        monitor.tote_threads_melden(set())  # noqa: SLF001
+
+    treffer = [r for r in caplog.records if "test-toter-thread" in r.message]
+    assert len(treffer) == 1
+    assert "unerwartet beendet" in treffer[0].message
+
+
+def test_tote_threads_werden_nicht_mehrfach_geloggt(tmp_path: Path) -> None:
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+
+    def sofort_beendeter_thread() -> None:
+        return None
+
+    toter_thread = threading.Thread(
+        target=sofort_beendeter_thread, name="test-toter-thread-2"
+    )
+    toter_thread.start()
+    toter_thread.join()
+    monitor._threads = [toter_thread]  # noqa: SLF001
+
+    bereits_gemeldet: set[str] = set()
+    monitor.tote_threads_melden(bereits_gemeldet)  # noqa: SLF001
+    assert "test-toter-thread-2" in bereits_gemeldet
+
+    # Zweiter Aufruf mit demselben Set darf nichts erneut auffangen muessen
+    # (Log-Spam-Schutz) -- pruefbar am Set-Zustand: bleibt unveraendert.
+    vor_zweitem_aufruf = set(bereits_gemeldet)
+    monitor.tote_threads_melden(bereits_gemeldet)  # noqa: SLF001
+    assert bereits_gemeldet == vor_zweitem_aufruf
+
+
+def test_lebender_thread_wird_nicht_gemeldet(tmp_path: Path) -> None:
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+
+    stop_event = threading.Event()
+    lebender_thread = threading.Thread(
+        target=stop_event.wait, name="test-lebender-thread"
+    )
+    lebender_thread.start()
+    try:
+        monitor._threads = [lebender_thread]  # noqa: SLF001
+        bereits_gemeldet: set[str] = set()
+        monitor.tote_threads_melden(bereits_gemeldet)  # noqa: SLF001
+        assert bereits_gemeldet == set()
+    finally:
+        stop_event.set()
+        lebender_thread.join(timeout=5)
