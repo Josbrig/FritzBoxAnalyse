@@ -271,6 +271,12 @@ class Monitor:
     # -- Thread-Schleifen --------------------------------------------------
 
     def _fritzbox_schleife(self) -> None:
+        # "poll_erfolg" (1.0/0.0) wird bei JEDEM Durchlauf geschrieben, auch
+        # im except-Zweig -- Herzschlag-Beleg dafuer, dass ueberhaupt
+        # ueberwacht wurde. Ohne ihn ist eine 10-minuetige Stoerung von einer
+        # 10-stuendigen Monitor-Downtime nicht unterscheidbar, da die
+        # bisherigen Messwerte/Ereignisse nur bei Erfolg bzw. bei einer
+        # erkannten Zustandsaenderung anfallen (Ticket #54).
         pruefer = FritzboxEreignisPruefer()
         with Speicher(self._konfiguration.db_pfad) as speicher:
             while self._warten(FRITZBOX_POLL_INTERVALL_S):
@@ -280,11 +286,14 @@ class Monitor:
                     # Dauerhaftes Konfigurationsproblem — deutlich melden,
                     # nicht als voruebergehende Stoerung verschleiern.
                     logger.error("%s Bitte Benutzerrecht pruefen.", fehler)
+                    speicher.messung_schreiben("fritzbox", "poll_erfolg", 0.0)
                     continue
                 except FritzboxNichtErreichbar as fehler:
                     logger.warning("FritzBox-Poll fehlgeschlagen: %s", fehler)
+                    speicher.messung_schreiben("fritzbox", "poll_erfolg", 0.0)
                     continue
                 self._poll_erfolg_hook_aufrufen()
+                speicher.messung_schreiben("fritzbox", "poll_erfolg", 1.0)
                 self._messwerte_speichern(speicher, messwerte)
                 for ereignis in pruefer.pruefe(messwerte):
                     self._ereignis_speichern(
