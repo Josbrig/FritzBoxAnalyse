@@ -131,17 +131,130 @@ _LEITUNGSEREIGNIS_BESCHRIFTUNG: dict[str, str] = {
 }
 
 
-def _stundenmarken(start: datetime, ende: datetime) -> list[datetime]:
-    """Volle Stunden im Zeitraum [start, ende] fuer die Achsenbeschriftung."""
-    erste = start.replace(minute=0, second=0, microsecond=0)
-    if erste < start:
-        erste += timedelta(hours=1)
-    marken = []
+_ZEITSTRAHL_MARKEN_ZIEL_ANZAHL = 12
+"""Angestrebte Anzahl Achsenmarken, unabhaengig von der Zeitraumlaenge
+(Ticket #60). Vorher erzeugte ``_stundenmarken`` fuer JEDE volle Stunde im
+gesamten Zeitraum eine Marke -- bei einem einzelnen Spielabend (2-4h) noch
+lesbar (6-8 Marken), bei einem realistischen Mehrwochen-Zeitraum
+(BERICHT_ZEITRAUM_TAGE=30) aber katastrophal: mit realistischen Testdaten
+(14 Spielabende ueber 15 Tage) real reproduziert und als Artifact visuell
+verifiziert -- 283 <text>-Elemente auf 760px Breite (~2,3px Abstand), ein
+unleserlicher "Brei" (Nutzerbeschreibung)."""
+
+_MARKEN_INTERVALLE: list[tuple[timedelta, str]] = [
+    (timedelta(minutes=15), "%H:%M"),
+    (timedelta(minutes=30), "%H:%M"),
+    (timedelta(hours=1), "%H:%M"),
+    (timedelta(hours=2), "%H:%M"),
+    (timedelta(hours=3), "%H:%M"),
+    (timedelta(hours=6), "%H:%M"),
+    (timedelta(hours=12), "%H:%M"),
+    (timedelta(days=1), "%d.%m."),
+    (timedelta(days=2), "%d.%m."),
+    (timedelta(days=7), "%d.%m."),
+    (timedelta(days=14), "%d.%m."),
+    (timedelta(days=30), "%d.%m."),
+    (timedelta(days=90), "%d.%m."),
+    (timedelta(days=365), "%d.%m.%Y"),
+]
+"""Kandidaten-Intervalle fuer Achsenmarken, aufsteigend sortiert -- das
+kleinste Intervall, das bei der jeweiligen Zeitraumlaenge nicht mehr als
+``_ZEITSTRAHL_MARKEN_ZIEL_ANZAHL`` Marken erzeugt, wird gewaehlt. Tages-/
+Wochenintervalle zeigen Datum statt Uhrzeit (Akzeptanzkriterium: bei langen
+Zeitraeumen ist der Wochentag/das Datum die relevante Information, nicht
+die Uhrzeit)."""
+
+
+def _marken_intervall_waehlen(spanne: timedelta) -> tuple[timedelta, str]:
+    """Waehlt das kleinste Intervall aus :data:`_MARKEN_INTERVALLE`, das
+    hoechstens :data:`_ZEITSTRAHL_MARKEN_ZIEL_ANZAHL` Marken erzeugt.
+
+    ``-1`` als Sicherheitsabstand: die reine Division ``spanne / intervall``
+    ignoriert, dass die erste Marke auf den naechsten "runden" Zeitpunkt
+    (volle Stunde/Mitternacht) aufgerundet wird -- dadurch kann real eine
+    Marke mehr entstehen, als die Division vermuten laesst (per Test
+    verifiziert, Ticket #60).
+    """
+    for intervall, format_str in _MARKEN_INTERVALLE:
+        anzahl = spanne / intervall
+        if anzahl <= _ZEITSTRAHL_MARKEN_ZIEL_ANZAHL - 1:
+            return intervall, format_str
+    return _MARKEN_INTERVALLE[-1]
+
+
+def _achsenmarken(start: datetime, ende: datetime) -> list[tuple[datetime, str]]:
+    """Achsenmarken mit adaptivem Intervall (Ticket #60) -- liefert
+    (Zeitpunkt, formatierter Text)-Paare statt nur Zeitpunkte, da lange
+    Zeitraeume Datum statt Uhrzeit brauchen (siehe
+    :data:`_MARKEN_INTERVALLE`)."""
+    spanne = ende - start
+    intervall, format_str = _marken_intervall_waehlen(spanne)
+    if intervall >= timedelta(days=1):
+        erste = datetime(start.year, start.month, start.day, tzinfo=start.tzinfo)
+        if erste < start:
+            erste += timedelta(days=1)
+    else:
+        sekunden = int(intervall.total_seconds())
+        erste_ts = int(start.timestamp())
+        aufgerundet = ((erste_ts + sekunden - 1) // sekunden) * sekunden
+        erste = datetime.fromtimestamp(aufgerundet, tz=start.tzinfo)
+    marken: list[tuple[datetime, str]] = []
     aktuell = erste
     while aktuell <= ende:
-        marken.append(aktuell)
-        aktuell += timedelta(hours=1)
+        marken.append((aktuell, aktuell.strftime(format_str)))
+        aktuell += intervall
     return marken
+
+
+_MARKER_CLUSTER_ABSTAND = 6.0
+"""Mindestabstand (SVG-Einheiten) zwischen zwei Leitungsereignis-Markern,
+unterhalb dessen sie zu einem Sammel-Marker zusammengefasst werden (Ticket
+#60) -- entspricht der Marker-Breite selbst (6px), sodass sich unmittelbar
+angrenzende/ueberlappende Marker zusammenfassen, klar getrennte aber nicht."""
+
+
+def _leitungsereignisse_clustern(
+    leitungs_ereignisse: list[Ereignis], x: Callable[[str], float]
+) -> list[tuple[float, int, list[str]]]:
+    """Gruppiert dicht beieinanderliegende Leitungsereignisse zu Clustern.
+
+    Reine Funktion (GUI-/SVG-frei testbar). Liefert
+    (x-Position, Anzahl, Beschriftungen)-Tupel, sortiert nach x-Position.
+    Ereignisse werden nacheinander (chronologisch, wie sie hereinkommen)
+    durchlaufen; faellt die naechste x-Position innerhalb von
+    :data:`_MARKER_CLUSTER_ABSTAND` der vorherigen, wird sie demselben
+    Cluster zugeschlagen -- dieselbe Grundidee wie
+    :func:`ueberwachungsluecken_finden`, hier auf raeumliche statt
+    zeitliche Naehe angewendet.
+    """
+    if not leitungs_ereignisse:
+        return []
+    positionen = sorted(
+        (
+            (
+                x(e.ts),
+                _LEITUNGSEREIGNIS_BESCHRIFTUNG.get(e.typ.value, e.typ.value),
+            )
+            for e in leitungs_ereignisse
+        ),
+        key=lambda paar: paar[0],
+    )
+    cluster: list[tuple[float, int, list[str]]] = []
+    cluster_start_x, erste_beschriftung = positionen[0]
+    cluster_xe = [cluster_start_x]
+    cluster_beschriftungen = [erste_beschriftung]
+    for xp, beschriftung in positionen[1:]:
+        if xp - cluster_xe[-1] <= _MARKER_CLUSTER_ABSTAND:
+            cluster_xe.append(xp)
+            cluster_beschriftungen.append(beschriftung)
+        else:
+            mitte = sum(cluster_xe) / len(cluster_xe)
+            cluster.append((mitte, len(cluster_xe), cluster_beschriftungen))
+            cluster_xe = [xp]
+            cluster_beschriftungen = [beschriftung]
+    mitte = sum(cluster_xe) / len(cluster_xe)
+    cluster.append((mitte, len(cluster_xe), cluster_beschriftungen))
+    return cluster
 
 
 def _zeitstrahl_svg(
@@ -200,17 +313,32 @@ def _zeitstrahl_svg(
     # Delta-Ereignisse (KONZEPT.md §6.3: "Leitungs-Ereignisse als Marker
     # darueber") -- unabhaengig davon, ob sie mit einem Delta-Ereignis
     # korreliert wurden, damit der Leser die gesamte Leitungshistorie sieht.
-    for ereignis in leitungs_ereignisse:
-        xp = x(ereignis.ts)
-        beschriftung = _LEITUNGSEREIGNIS_BESCHRIFTUNG.get(
-            ereignis.typ.value, ereignis.typ.value
-        )
-        titel = html.escape(beschriftung)
-        teile.append(
-            f'<rect x="{xp - 3:.1f}" y="{_ZEITSTRAHL_LEITUNG_Y - 3}"'
-            f' width="6" height="6" fill="{_LEITUNGSEREIGNIS_FARBE}">'
-            f"<title>{titel}</title></rect>"
-        )
+    # Dicht beieinanderliegende Ereignisse werden geclustert (Ticket #60):
+    # bei einem Mehrwochen-Zeitraum liegen mehrere Ereignisse eines Abends
+    # oft auf denselben/benachbarte Pixel und wuerden sonst ununterscheidbar
+    # uebereinander liegen.
+    for xp, anzahl, beschriftungen in _leitungsereignisse_clustern(
+        leitungs_ereignisse, x
+    ):
+        if anzahl == 1:
+            titel = html.escape(beschriftungen[0])
+            teile.append(
+                f'<rect x="{xp - 3:.1f}" y="{_ZEITSTRAHL_LEITUNG_Y - 3}"'
+                f' width="6" height="6" fill="{_LEITUNGSEREIGNIS_FARBE}">'
+                f"<title>{titel}</title></rect>"
+            )
+        else:
+            titel = html.escape(f"{anzahl} Ereignisse: " + ", ".join(beschriftungen))
+            teile.append(
+                f'<rect x="{xp - 5:.1f}" y="{_ZEITSTRAHL_LEITUNG_Y - 5}"'
+                f' width="10" height="10" fill="{_LEITUNGSEREIGNIS_FARBE}"'
+                f' stroke="white" stroke-width="1">'
+                f"<title>{titel}</title></rect>"
+            )
+            teile.append(
+                f'<text x="{xp:.1f}" y="{_ZEITSTRAHL_LEITUNG_Y + 4}"'
+                f' text-anchor="middle" fill="white" font-size="8">{anzahl}</text>'
+            )
     # Ueberwachungsluecken als graue Balken zwischen Leitungsereignissen und
     # Zeitachse (Ticket #52/#56): macht sichtbar, dass in diesem Zeitraum
     # NICHT gemessen wurde -- ohne diese Reihe waere ein gruenes
@@ -228,22 +356,23 @@ def _zeitstrahl_svg(
             f' width="{max(x2 - x1, 2):.1f}" height="6" fill="#757575">'
             f"<title>{titel}</title></rect>"
         )
-    # Zeitachse: Grundlinie plus beschriftete Stundenmarken, damit der
-    # Zeitstrahl ohne Blick in die Tabelle lesbar ist (Nutzer-Feedback).
+    # Zeitachse: Grundlinie plus adaptiv beschriftete Marken, damit der
+    # Zeitstrahl ohne Blick in die Tabelle lesbar ist (Nutzer-Feedback) --
+    # Intervall passt sich der Zeitraumlaenge an (Ticket #60), sonst
+    # entstehen bei mehrwoechigen Zeitraeumen hunderte ueberlappende Marken.
     teile.append(
         f'<line x1="10" y1="{_ZEITSTRAHL_ACHSE_Y}" x2="{breite - 10}"'
         f' y2="{_ZEITSTRAHL_ACHSE_Y}" stroke="#999" />'
     )
-    # Stundenmarken nahe am rechten Rand ausgelassen (Mindestabstand
+    # Marken nahe am rechten Rand ausgelassen (Mindestabstand
     # `_STUNDENMARKE_RAND_ABSTAND`), da sie sonst mit der rechtsbuendigen
-    # Enddatum-Beschriftung ueberlappen (im Bericht des Nutzers am
-    # 2026-07-21 als ineinander verschachtelter Text sichtbar geworden).
+    # Enddatum-Beschriftung ueberlappen (Ticket #51).
     fuer_marken_breite = breite - _STUNDENMARKE_RAND_ABSTAND
-    for marke in _stundenmarken(start, ende):
+    for marke, beschriftung_roh in _achsenmarken(start, ende):
         xm = x_dt(marke)
         if xm > fuer_marken_breite:
             continue
-        beschriftung = html.escape(marke.strftime("%H:%M"))
+        beschriftung = html.escape(beschriftung_roh)
         teile.append(
             f'<line x1="{xm:.1f}" y1="{_ZEITSTRAHL_ACHSE_Y - 4}"'
             f' x2="{xm:.1f}" y2="{_ZEITSTRAHL_ACHSE_Y + 4}" stroke="#999" />'
@@ -462,6 +591,74 @@ def _gesamt_verdikt_text(verdikt: GesamtVerdikt) -> str:
     return f"{passendes.klartext} {einordnung}"
 
 
+def _zeitstrahl_legende(
+    hat_sitzungen: bool,
+    hat_einzelverdikte: bool,
+    hat_leitungs_ereignisse: bool,
+    hat_ueberwachungsluecken: bool,
+    hat_qualitaet: bool,
+) -> str:
+    """Sichtbare, permanente Legende fuer den Zeitstrahl (Ticket #61).
+
+    Vorher gab es fuer die Marker/Balken/Linien im Zeitstrahl nur SVG-
+    ``<title>``-Tooltips -- die sind in einem als Datei per Messenger
+    verschickten, offline geoeffneten HTML-Bericht (KONZEPT.md §6.3) oft
+    nicht auffindbar (kein Mouseover auf einem Smartphone, und selbst am
+    Desktop nicht offensichtlich, dass die Marker ueberhaupt interaktiv
+    sind). Nutzerfeedback 2026-07-22: "was bedeutet was... alles zur Zeit
+    nicht ersichtlich."
+
+    Dynamisch statt statisch: nur Symbole, die im aktuellen Bericht auch
+    tatsaechlich vorkommen, werden aufgelistet (z. B. keine Luecken-Zeile,
+    wenn keine Ueberwachungsluecken vorlagen) -- ein vollstaendiger Katalog
+    aller theoretisch moeglichen Faelle waere fuer den Regelfall (grosses
+    gruenes Verdikt, keine Auffaelligkeiten) unnoetig lang.
+    """
+    eintraege: list[str] = []
+    if hat_sitzungen:
+        eintraege.append(
+            '<span style="display:inline-block;width:14px;height:14px;'
+            'background:#90caf9;vertical-align:middle;margin-right:4px;">'
+            "</span>Spielsitzung"
+        )
+    if hat_einzelverdikte:
+        eintraege.append(
+            '<span style="display:inline-block;width:12px;height:12px;'
+            "border-radius:50%;background:#2e7d32;vertical-align:middle;"
+            'margin-right:4px;"></span>Delta-Verdikt: grün = Leitung stabil, '
+            '<span style="display:inline-block;width:12px;height:12px;'
+            "border-radius:50%;background:#dbab09;vertical-align:middle;"
+            'margin:0 4px;"></span>gelb = Auffälligkeit, '
+            '<span style="display:inline-block;width:12px;height:12px;'
+            "border-radius:50%;background:#c62828;vertical-align:middle;"
+            'margin-left:4px;"></span>rot = Leitung/Provider-Problem'
+        )
+    if hat_leitungs_ereignisse:
+        eintraege.append(
+            '<span style="display:inline-block;width:12px;height:12px;'
+            f'background:{_LEITUNGSEREIGNIS_FARBE};vertical-align:middle;'
+            'margin-right:4px;"></span>Leitungs-Ereignis (Reconnect/Resync/'
+            "Fehler-Burst/Ping-Verlust/Latenzspitze) — Zahl im Marker: "
+            "mehrere Ereignisse dicht beieinander"
+        )
+    if hat_ueberwachungsluecken:
+        eintraege.append(
+            '<span style="display:inline-block;width:14px;height:6px;'
+            'background:#757575;vertical-align:middle;margin-right:4px;">'
+            "</span>Überwachung unterbrochen (keine Messung möglich)"
+        )
+    if hat_qualitaet:
+        eintraege.append(
+            '<span style="display:inline-block;width:14px;height:3px;'
+            'background:#1565c0;vertical-align:middle;margin-right:4px;">'
+            "</span>Verbindungsqualität (Ping-Laufzeit zur FritzBox)"
+        )
+    if not eintraege:
+        return ""
+    punkte = "".join(f"<li>{e}</li>" for e in eintraege)
+    return f'<ul style="list-style:none;padding-left:0;font-size:0.9em;">{punkte}</ul>'
+
+
 def erzeuge_bericht(
     verdikt: GesamtVerdikt,
     sitzungen: list[Sitzung],
@@ -505,6 +702,13 @@ def erzeuge_bericht(
         empfehlung_text = html.escape(verdikt.handlungsempfehlung)
         empfehlung_zeile = f"<h2>Empfehlung</h2><p>{empfehlung_text}</p>"
     luecken_zeile = _ueberwachungsluecken_text(ueberwachungsluecken)
+    legende = _zeitstrahl_legende(
+        hat_sitzungen=bool(sitzungen),
+        hat_einzelverdikte=bool(verdikt.einzelverdikte),
+        hat_leitungs_ereignisse=bool(leitungs_ereignisse),
+        hat_ueberwachungsluecken=bool(ueberwachungsluecken),
+        hat_qualitaet=bool(qualitaet_messungen),
+    )
     return f"""<!DOCTYPE html>
 <html lang="de">
 <head>
@@ -528,6 +732,7 @@ details {{ margin-top: 2em; }}
 {_zeitstrahl_svg(
     sitzungen, verdikt, leitungs_ereignisse, ueberwachungsluecken, qualitaet_messungen
 )}
+{legende}
 {luecken_zeile}
 <h2>Einzel-Verdikte</h2>
 {_verdikt_tabelle(verdikt)}
