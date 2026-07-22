@@ -21,6 +21,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fritzboxanalyse.ereignisse import (
@@ -61,6 +62,11 @@ SYSTEM_POLL_INTERVALL_S = 30.0
 langsamer als der 10s-FritzBox-Poll, da diese Werte sich seltener aendern
 und der Aufruf externer Kommandos (PowerShell) teurer ist als ein
 TR-064-Abruf."""
+WINDOWS_EVENT_POLL_INTERVALL_S = 120.0
+"""Windows-Netzwerkereignisse werden seltener abgefragt als die uebrigen
+System-Metriken (Ticket #76) -- ``Get-WinEvent`` ist der teuerste Aufruf
+im System-Poll-Kanal, ein Ereignis-Log aendert sich zudem nicht im
+Sekundentakt."""
 _PING_TIMEOUT_MS = 1800
 
 _RTT_MUSTER = re.compile(r"[=<]\s*(\d+)\s*ms", re.IGNORECASE)
@@ -297,6 +303,47 @@ def _tcp_retransmits_lesen() -> int | None:
     if treffer is None:
         return None
     return int(treffer.group(1))
+
+
+def _windows_netzwerk_events_lesen(seit: datetime) -> list[str]:
+    """Liest Windows-Netzwerkereignisse seit ``seit`` (Ticket #76) --
+    unabhaengige Zweitquelle: "hat Windows selbst einen Link-Verlust zur
+    exakt gleichen Zeit gesehen?" (CLAUDE.md-Regel: angezeigten Zustand
+    gegen echte Systemrealitaet verifizieren).
+
+    Real auf ENTWICKLUNGSRECHNER verifiziert: ``Get-WinEvent`` wirft bei KEINEM
+    Treffer im Zeitraum eine terminierende Exception (auch mit try/catch
+    IM PowerShell-Kommando bleibt der Prozess-Exit-Code non-zero) -- das
+    ist der NORMALFALL (kein Netzwerkereignis in der Abfragespanne), kein
+    Fehler. Deshalb wird hier bewusst NUR ``stdout`` ausgewertet, der
+    Exit-Code wird ignoriert (``check=False``); ``stderr`` wird nicht
+    geprueft, da PowerShell Fehlertexte darin auch bei harmlosen "keine
+    Treffer"-Faellen schreiben kann.
+    """
+    zeitstempel = seit.strftime("%Y-%m-%dT%H:%M:%S")
+    kommando = (
+        "try { Get-WinEvent -FilterHashtable @{LogName="
+        "'Microsoft-Windows-NetworkProfile/Operational'; StartTime="
+        f"'{zeitstempel}'}} -ErrorAction Stop |"
+        " Select-Object -ExpandProperty Message } catch {}"
+    )
+    try:
+        ergebnis = subprocess.run(  # noqa: S603 - festes Kommando, shell=False
+            [
+                _system32(r"WindowsPowerShell\v1.0\powershell.exe"),
+                "-NoProfile",
+                "-Command",
+                kommando,
+            ],
+            capture_output=True,
+            timeout=20,
+            check=False,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    ausgabe = dekodiere_konsolenausgabe(ergebnis.stdout)
+    return [zeile for zeile in ausgabe.splitlines() if zeile.strip()]
 
 
 @dataclass(slots=True)
@@ -665,6 +712,7 @@ class Monitor:
         rx_vorher: float | None = None
         tx_vorher: float | None = None
         retransmits_vorher: int | None = None
+        letzter_event_abruf = datetime.now(UTC)
         with Speicher(self._konfiguration.db_pfad) as speicher:
             while self._warten(SYSTEM_POLL_INTERVALL_S):
                 # Jede Metrik unabhaengig voneinander abfragen -- ein Fehler
@@ -713,3 +761,20 @@ class Monitor:
                             float(retransmits_jetzt - retransmits_vorher),
                         )
                     retransmits_vorher = retransmits_jetzt
+
+                jetzt_utc = datetime.now(UTC)
+                if (
+                    jetzt_utc - letzter_event_abruf
+                ).total_seconds() >= WINDOWS_EVENT_POLL_INTERVALL_S:
+                    try:
+                        events = _windows_netzwerk_events_lesen(letzter_event_abruf)
+                    except Exception:
+                        logger.exception(
+                            "Windows-Ereignisprotokoll-Abruf fehlgeschlagen"
+                        )
+                        events = []
+                    for text in events:
+                        speicher.ereignis_schreiben(
+                            EreignisTyp.WINDOWS_NETZWERK_EVENT, {"text": text}
+                        )
+                    letzter_event_abruf = jetzt_utc

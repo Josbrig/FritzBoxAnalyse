@@ -21,6 +21,7 @@ wirklich ausbleibt -- deterministisch unabhaengig von Systemlast.
 
 import threading
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -39,6 +40,7 @@ from fritzboxanalyse.monitor import (
     _neue_logzeilen,
     _nic_discards_lesen,
     _tcp_retransmits_lesen,
+    _windows_netzwerk_events_lesen,
     _wlan_signal_lesen,
 )
 from fritzboxanalyse.speicher import EreignisTyp, Speicher
@@ -957,3 +959,89 @@ def test_system_schleife_speichert_tcp_retransmit_delta(
         schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
 
     assert werte == [30.0]  # 130 - 100 aus dem zweiten Durchlauf
+
+
+# -- Windows-Ereignisprotokoll als Zweitquelle (Ticket #76) ------------------
+
+
+def test_windows_netzwerk_events_lesen_parst_zeilen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ausgabe = (
+        "Netzwerkstatus\xe4nderung ausgel\xf6st\r\n"
+        "\tNeues Internetverbindungsprofil: false\r\n"
+    ).encode("cp850")
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(ausgabe),
+    )
+    zeilen = _windows_netzwerk_events_lesen(datetime.now(UTC))
+    assert len(zeilen) == 2
+
+
+def test_windows_netzwerk_events_lesen_ohne_treffer_liefert_leer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Real auf ENTWICKLUNGSRECHNER verifiziert: Get-WinEvent liefert bei keinem
+    # Treffer im Zeitraum LEERE stdout (der Exit-Code ist zwar non-zero,
+    # wird aber bewusst ignoriert -- kein Fehler, das ist der Normalfall).
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(b""),
+    )
+    assert _windows_netzwerk_events_lesen(datetime.now(UTC)) == []
+
+
+def test_windows_netzwerk_events_lesen_timeout_liefert_leer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def wirft_timeout(*a, **kw):
+        raise monitor_modul.subprocess.TimeoutExpired(cmd="x", timeout=20)
+
+    monkeypatch.setattr(monitor_modul.subprocess, "run", wirft_timeout)
+    assert _windows_netzwerk_events_lesen(datetime.now(UTC)) == []
+
+
+def test_system_schleife_speichert_windows_events_nach_intervall(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(monitor_modul, "SYSTEM_POLL_INTERVALL_S", 0.02)
+    # Intervall auf 0 setzen, damit der zeitbasierte Trigger beim ersten
+    # Durchlauf sofort greift (deterministisch, kein Warten auf 120s).
+    monkeypatch.setattr(monitor_modul, "WINDOWS_EVENT_POLL_INTERVALL_S", 0.0)
+    monkeypatch.setattr(monitor_modul, "_nic_discards_lesen", lambda: None)
+    monkeypatch.setattr(monitor_modul, "_wlan_signal_lesen", lambda: None)
+    monkeypatch.setattr(monitor_modul, "_tcp_retransmits_lesen", lambda: None)
+    monkeypatch.setattr(
+        monitor_modul,
+        "_windows_netzwerk_events_lesen",
+        lambda seit: ["Testereignis A"],
+    )
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+
+    schleifen_thread = threading.Thread(
+        target=monitor._system_schleife, daemon=True  # noqa: SLF001
+    )
+    schleifen_thread.start()
+    try:
+        ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+        gefunden = False
+        while time.monotonic() < ablauf:
+            with Speicher(konfiguration.db_pfad) as sp:
+                ereignisse = sp.ereignisse_lesen("0", "9999")
+            if any(
+                e.typ == EreignisTyp.WINDOWS_NETZWERK_EVENT
+                and e.details.get("text") == "Testereignis A"
+                for e in ereignisse
+            ):
+                gefunden = True
+                break
+            time.sleep(_WARTE_INTERVALL_S)
+    finally:
+        monitor._stop.set()  # noqa: SLF001
+        schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
+
+    assert gefunden

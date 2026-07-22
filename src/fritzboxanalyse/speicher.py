@@ -84,6 +84,9 @@ class EreignisTyp(StrEnum):
     # tatsaechlichen FritzBox-Reboot von einem reinen WAN-Reconnect
     # (EreignisTyp.RECONNECT), die sonst nicht unterscheidbar waeren.
     GERAET_NEUSTART = "geraet_neustart"
+    # Windows-Netzwerkereignis (Ticket #76) -- unabhaengige Zweitquelle,
+    # Rohtext in details["text"].
+    WINDOWS_NETZWERK_EVENT = "windows_netzwerk_event"
 
 
 # Historische Typ-Strings aus aelteren Aufzeichnungen -> aktueller Enum-Wert.
