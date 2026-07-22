@@ -31,9 +31,14 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from fritzboxanalyse.korrelation import Ampel, EinzelVerdikt, GesamtVerdikt
+from fritzboxanalyse.korrelation import (
+    KORRELATIONSFENSTER_S,
+    Ampel,
+    EinzelVerdikt,
+    GesamtVerdikt,
+)
 from fritzboxanalyse.monitor import FRITZBOX_POLL_INTERVALL_S
-from fritzboxanalyse.speicher import Ereignis, Messung, Sitzung
+from fritzboxanalyse.speicher import Ereignis, EreignisTyp, Messung, Sitzung
 
 __all__ = [
     "erzeuge_bericht",
@@ -258,6 +263,35 @@ def _leitungsereignisse_clustern(
     return cluster
 
 
+def _korrelationsfenster_bereiche(
+    einzelverdikte: tuple[EinzelVerdikt, ...],
+    x_dt: Callable[[datetime], float],
+    breite: int,
+) -> list[tuple[float, float, str]]:
+    """Ermittelt (x1, x2, Farbe)-Bereiche fuer die Korrelationsfenster-
+    Hervorhebung auffaelliger (ROT/GELB) Delta-Verdikte (Ticket #63).
+
+    Reine Funktion (GUI-/SVG-frei testbar). Das Fenster ist
+    ``KORRELATIONSFENSTER_S`` (KONZEPT.md §5.5) vor und nach dem
+    Delta-Zeitpunkt -- exakt der Bereich, in dem ``korrelation.py`` nach
+    einem ausschlaggebenden Leitungs-Ereignis sucht. GRUEN-Verdikte
+    (unauffaellig) liefern bewusst keinen Bereich.
+    """
+    bereiche: list[tuple[float, float, str]] = []
+    for v in einzelverdikte:
+        if v.ampel == Ampel.GRUEN:
+            continue
+        delta_zeit = _als_datetime(v.delta_ts)
+        fenster_start = delta_zeit - timedelta(seconds=KORRELATIONSFENSTER_S)
+        fenster_ende = delta_zeit + timedelta(seconds=KORRELATIONSFENSTER_S)
+        x1 = max(x_dt(fenster_start), 10.0)
+        x2 = min(x_dt(fenster_ende), float(breite - 10))
+        if x2 <= x1:
+            continue
+        bereiche.append((x1, x2, _AMPEL_FARBEN[v.ampel]))
+    return bereiche
+
+
 def _zeitstrahl_svg(
     sitzungen: list[Sitzung],
     verdikt: GesamtVerdikt,
@@ -295,6 +329,21 @@ def _zeitstrahl_svg(
         f' xmlns="http://www.w3.org/2000/svg" font-family="sans-serif"'
         f' font-size="11">'
     ]
+    # Korrelationsfenster-Hervorhebung fuer auffaellige (ROT/GELB) Delta-
+    # Verdikte (Ticket #63): macht die Kernaussage des Projekts (KONZEPT.md
+    # §1 -- fiel die Leitung GENAU IN DIESEM MOMENT aus?) auf einen Blick
+    # sichtbar, indem das ±KORRELATIONSFENSTER_S-Fenster als dezenter
+    # Hintergrundbereich erscheint. Als unterste Ebene gezeichnet (vor
+    # Sitzungsbalken/Markern), damit nichts ueberdeckt wird. GRUEN-Verdikte
+    # bekommen bewusst KEINE Hervorhebung -- dort gab es keine Korrelation
+    # zu zeigen (Problembericht-Prinzip, Ticket #64: Ruhe zuruecknehmen).
+    for x1, x2, farbe in _korrelationsfenster_bereiche(
+        verdikt.einzelverdikte, x_dt, breite
+    ):
+        teile.append(
+            f'<rect x="{x1:.1f}" y="2" width="{x2 - x1:.1f}"'
+            f' height="{_ZEITSTRAHL_ACHSE_Y}" fill="{farbe}" opacity="0.12" />'
+        )
     for sitzung in sitzungen:
         x1 = x(sitzung.start)
         x2 = x(sitzung.ende) if sitzung.ende else breite - 10
@@ -306,9 +355,15 @@ def _zeitstrahl_svg(
         farbe = _AMPEL_FARBEN[verdikt_einzel.ampel]
         xp = x(verdikt_einzel.delta_ts)
         titel = html.escape(verdikt_einzel.bezeichnung)
+        # Visuelle Abstufung (Ticket #63, Problembericht-Prinzip): GRUEN
+        # (unauffaellig, in der Tabelle bereits verdichtet, Ticket #64)
+        # wird kleiner/dezenter dargestellt als ROT/GELB (Problem-Verdikte),
+        # damit die auffaelligen Marker im Zeitstrahl sofort ins Auge fallen.
+        radius = 5 if verdikt_einzel.ampel != Ampel.GRUEN else 3
+        deckkraft = "1" if verdikt_einzel.ampel != Ampel.GRUEN else "0.5"
         teile.append(
-            f'<circle cx="{xp:.1f}" cy="{_ZEITSTRAHL_BALKEN_Y}" r="5"'
-            f' fill="{farbe}"><title>{titel}</title></circle>'
+            f'<circle cx="{xp:.1f}" cy="{_ZEITSTRAHL_BALKEN_Y}" r="{radius}"'
+            f' fill="{farbe}" opacity="{deckkraft}"><title>{titel}</title></circle>'
         )
     # Leitungs-Ereignisse als eigene Marker-Reihe oberhalb der
     # Delta-Ereignisse (KONZEPT.md §6.3: "Leitungs-Ereignisse als Marker
@@ -396,6 +451,28 @@ def _zeitstrahl_svg(
     return "".join(teile)
 
 
+_QUALITAET_SCHWELLE_GELB_FAKTOR = 1.5
+_QUALITAET_SCHWELLE_ROT_FAKTOR = 3.0
+"""Grobe, medianbasierte Schwellwerte fuer den Qualitaets-Hintergrundstreifen
+(Ticket #63): RTT > 1,5x Median gilt als "mittel" (gelb), > 3x Median als
+"schlecht" (rot). Bewusst relativ zum eigenen Median statt absoluter
+Millisekunden-Grenzwerte -- eine Leitung mit durchgehend 40ms hat einen
+anderen "normalen" Bereich als eine mit 5ms, ein fester Schwellwert waere
+fuer die eine zu streng, fuer die andere bedeutungslos."""
+
+
+def _qualitaet_farbe(wert: float, median: float) -> str:
+    """Ampelfarbe fuer einen RTT-Wert relativ zum Median (Ticket #63)."""
+    if median <= 0:
+        return _AMPEL_FARBEN[Ampel.GRUEN]
+    verhaeltnis = wert / median
+    if verhaeltnis > _QUALITAET_SCHWELLE_ROT_FAKTOR:
+        return _AMPEL_FARBEN[Ampel.ROT]
+    if verhaeltnis > _QUALITAET_SCHWELLE_GELB_FAKTOR:
+        return _AMPEL_FARBEN[Ampel.GELB]
+    return _AMPEL_FARBEN[Ampel.GRUEN]
+
+
 def _qualitaetsgraph_svg(
     qualitaet_messungen: list[Messung], x: Callable[[str], float], breite: int
 ) -> str:
@@ -404,12 +481,24 @@ def _qualitaetsgraph_svg(
     Zeit sichtbar, nicht nur einzelne Ereignis-Marker. Nutzt dieselbe
     x-Projektion wie der Rest des Zeitstrahls, damit beide Reihen exakt
     untereinander ausgerichtet sind.
+
+    Seit Ticket #63 zusaetzlich ein farbcodierter Hintergrundstreifen (ein
+    Segment je Messwert, medianbasiert gruen/gelb/rot eingefaerbt) -- auf
+    einen Blick erfassbar "hier war es durchgehend schlecht", ohne der
+    duennen Linie im Detail folgen zu muessen (Problembericht-Prinzip).
     """
     sortiert = sorted(qualitaet_messungen, key=lambda m: m.ts)
     werte = [m.wert for m in sortiert]
     minimum = min(werte)
     maximum = max(werte)
     spanne = max(maximum - minimum, 1.0)
+    sortierte_werte = sorted(werte)
+    mitte = len(sortierte_werte) // 2
+    median = (
+        sortierte_werte[mitte]
+        if len(sortierte_werte) % 2 == 1
+        else (sortierte_werte[mitte - 1] + sortierte_werte[mitte]) / 2
+    )
 
     def y(wert: float) -> float:
         anteil = (wert - minimum) / spanne
@@ -417,18 +506,73 @@ def _qualitaetsgraph_svg(
         # (uebliche Lesart "oben ist gut"), daher (1 - anteil).
         return _ZEITSTRAHL_QUALITAET_Y + (1 - anteil) * _ZEITSTRAHL_QUALITAET_HOEHE
 
-    punkte = " ".join(
-        f"{x(m.ts):.1f},{y(m.wert):.1f}" for m in sortiert
-    )
     teile = [
-        f'<line x1="10" y1="{_ZEITSTRAHL_QUALITAET_Y}"'
-        f' x2="{breite - 10}" y2="{_ZEITSTRAHL_QUALITAET_Y}" stroke="#ddd" />',
         f'<text x="10" y="{_ZEITSTRAHL_QUALITAET_Y - 4}" fill="#555">'
         f"Verbindungsqualitaet (Ping-Laufzeit, ms)</text>",
-        f'<polyline points="{punkte}" fill="none" stroke="#1565c0"'
-        f' stroke-width="1.5" />',
     ]
+    # Jedes Segment (zwischen zwei aufeinanderfolgenden Messungen) wird nach
+    # dem RTT-Wert am linken Rand (Beginn des Segments) eingefaerbt -- der
+    # Messwert gilt bis zur naechsten Messung als repraesentativ fuer diesen
+    # Abschnitt, analog zu einer Treppenfunktion/step-Interpolation.
+    for vorher, nachher in zip(sortiert, sortiert[1:], strict=False):
+        x1 = x(vorher.ts)
+        x2 = x(nachher.ts)
+        farbe = _qualitaet_farbe(vorher.wert, median)
+        teile.append(
+            f'<rect x="{x1:.1f}" y="{_ZEITSTRAHL_QUALITAET_Y - 2}"'
+            f' width="{max(x2 - x1, 1):.1f}"'
+            f' height="{_ZEITSTRAHL_QUALITAET_HOEHE + 4}" fill="{farbe}"'
+            f' opacity="0.15" />'
+        )
+    teile.append(
+        f'<line x1="10" y1="{_ZEITSTRAHL_QUALITAET_Y}"'
+        f' x2="{breite - 10}" y2="{_ZEITSTRAHL_QUALITAET_Y}" stroke="#ddd" />'
+    )
+    punkte = " ".join(f"{x(m.ts):.1f},{y(m.wert):.1f}" for m in sortiert)
+    teile.append(
+        f'<polyline points="{punkte}" fill="none" stroke="#1565c0"'
+        f' stroke-width="1.5" />'
+    )
     return "".join(teile)
+
+
+def _kennzahlen_zeile(
+    verdikt: GesamtVerdikt,
+    leitungs_ereignisse: list[Ereignis],
+    ueberwachungsluecken: list[tuple[datetime, datetime]],
+) -> str:
+    """Kurze Kennzahlen-Zeile ueber dem Zeitstrahl (Ticket #63, Punkt 4):
+    fasst zusammen, was im dargestellten Zeitraum zaehlt, bevor der Leser
+    sich durch Zeitstrahl/Tabelle im Detail arbeitet -- Problembericht-
+    Prinzip, konsequent auf den ganzen Bericht angewendet (Ticket #64:
+    "Positivzustand nicht im Detail, nur in dem Sinne, dass Uebersicht
+    entsteht").
+    """
+    reconnects = sum(
+        1 for e in leitungs_ereignisse if e.typ == EreignisTyp.RECONNECT
+    )
+    resyncs = sum(1 for e in leitungs_ereignisse if e.typ == EreignisTyp.RESYNC)
+    problem_verdikte = sum(
+        1 for v in verdikt.einzelverdikte if v.ampel != Ampel.GRUEN
+    )
+    if ueberwachungsluecken:
+        laengste_s = max(
+            (ende - beginn).total_seconds() for beginn, ende in ueberwachungsluecken
+        )
+        laengste_min = round(laengste_s / 60)
+        luecken_text = (
+            f"{len(ueberwachungsluecken)} Ueberwachungsluecke(n),"
+            f" laengste ca. {laengste_min} Min."
+        )
+    else:
+        luecken_text = "keine Ueberwachungsluecke"
+    teile = [
+        f"{reconnects} Reconnect(s)",
+        f"{resyncs} Resync(s)",
+        f"{problem_verdikte} Problem-Verdikt(e)",
+        luecken_text,
+    ]
+    return f'<p class="kennzahlen">{html.escape(" · ".join(teile))}</p>'
 
 
 def _als_datetime(ts: str) -> datetime:
@@ -766,6 +910,7 @@ h1 {{ font-size: 1.4em; }}
 table {{ border-collapse: collapse; width: 100%; margin: 1em 0; }}
 td, th {{ border: 1px solid #ccc; padding: 4px 8px; text-align: left; }}
 details {{ margin-top: 2em; }}
+.kennzahlen {{ color: #555; font-size: 0.9em; margin: 0.3em 0 0.8em; }}
 </style>
 </head>
 <body>
@@ -775,6 +920,7 @@ details {{ margin-top: 2em; }}
 <h2>Gesamt-Verdikt</h2>
 <p>{html.escape(_gesamt_verdikt_text(verdikt))}</p>
 <h2>Zeitstrahl</h2>
+{_kennzahlen_zeile(verdikt, leitungs_ereignisse, ueberwachungsluecken)}
 {_zeitstrahl_svg(
     sitzungen, verdikt, leitungs_ereignisse, ueberwachungsluecken, qualitaet_messungen
 )}
