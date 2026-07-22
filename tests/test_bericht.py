@@ -75,7 +75,7 @@ def test_gesamt_verdikt_hat_zwei_saetze() -> None:
     verdikt = GesamtVerdikt(
         einzelverdikte=(
             EinzelVerdikt(
-                delta_ts="2026-07-19T20:00:00+00:00",
+                vorfall_ts="2026-07-19T20:00:00+00:00",
                 ampel=Ampel.ROT,
                 bezeichnung="Leitung/Provider",
                 klartext="Erster Satz.",
@@ -97,7 +97,7 @@ def test_einzelverdikt_erscheint_in_tabelle() -> None:
     verdikt = GesamtVerdikt(
         einzelverdikte=(
             EinzelVerdikt(
-                delta_ts="2026-07-19T20:00:00+00:00",
+                vorfall_ts="2026-07-19T20:00:00+00:00",
                 ampel=Ampel.ROT,
                 bezeichnung="Leitung/Provider",
                 klartext="Testklartext",
@@ -117,7 +117,7 @@ def test_einzelverdikt_erscheint_in_tabelle() -> None:
 
 def _gruen(delta_ts: str) -> EinzelVerdikt:
     return EinzelVerdikt(
-        delta_ts=delta_ts,
+        vorfall_ts=delta_ts,
         ampel=Ampel.GRUEN,
         bezeichnung="Leitung war stabil",
         klartext="x",
@@ -126,7 +126,10 @@ def _gruen(delta_ts: str) -> EinzelVerdikt:
 
 def _rot(delta_ts: str) -> EinzelVerdikt:
     return EinzelVerdikt(
-        delta_ts=delta_ts, ampel=Ampel.ROT, bezeichnung="Leitung/Provider", klartext="x"
+        vorfall_ts=delta_ts,
+        ampel=Ampel.ROT,
+        bezeichnung="Leitung/Provider",
+        klartext="x",
     )
 
 
@@ -243,7 +246,7 @@ def test_ausschlaggebendes_ereignis_zeigt_details() -> None:
     verdikt = GesamtVerdikt(
         einzelverdikte=(
             EinzelVerdikt(
-                delta_ts="2026-07-19T20:00:00+00:00",
+                vorfall_ts="2026-07-19T20:00:00+00:00",
                 ampel=Ampel.ROT,
                 bezeichnung="Leitung/Provider",
                 klartext="x",
@@ -264,7 +267,7 @@ def test_ohne_ausschlaggebendes_ereignis_zeigt_gedankenstrich() -> None:
         GesamtVerdikt(
             einzelverdikte=(
                 EinzelVerdikt(
-                    delta_ts="2026-07-19T20:00:00+00:00",
+                    vorfall_ts="2026-07-19T20:00:00+00:00",
                     ampel=Ampel.GRUEN,
                     bezeichnung="Leitung war stabil",
                     klartext="x",
@@ -369,7 +372,7 @@ def test_rohdaten_leer_zeigt_hinweis() -> None:
 
 def test_zeitstrahl_ohne_sitzungen_zeigt_hinweis() -> None:
     html_text = erzeuge_bericht(LEERES_VERDIKT, [], {})
-    assert "Keine Spielsitzungen" in html_text
+    assert "Keine markierten Nutzungszeitraeume" in html_text
 
 
 def test_zeitstrahl_svg_ist_gueltiges_xml() -> None:
@@ -383,7 +386,7 @@ def test_zeitstrahl_svg_ist_gueltiges_xml() -> None:
     verdikt = GesamtVerdikt(
         einzelverdikte=(
             EinzelVerdikt(
-                delta_ts="2026-07-19T21:00:00+00:00",
+                vorfall_ts="2026-07-19T21:00:00+00:00",
                 ampel=Ampel.GRUEN,
                 bezeichnung="Leitung war stabil",
                 klartext="x",
@@ -807,7 +810,7 @@ def test_bericht_mit_qualitaet_messungen_zeigt_polyline() -> None:
 
 def test_legende_ohne_jede_daten_ist_leer() -> None:
     html_text = erzeuge_bericht(LEERES_VERDIKT, [], {})
-    assert "Delta-Verdikt" not in html_text
+    assert "Vorfall-Verdikt" not in html_text
     assert "Leitungs-Ereignis" not in html_text
     assert "Überwachung unterbrochen" not in html_text
     assert "Verbindungsqualität" not in html_text
@@ -822,8 +825,8 @@ def test_legende_zeigt_nur_vorhandene_sitzungen() -> None:
         )
     ]
     html_text = erzeuge_bericht(LEERES_VERDIKT, sitzungen, {})
-    assert "Spielsitzung" in html_text
-    assert "Delta-Verdikt" not in html_text
+    assert "Markierter Nutzungszeitraum" in html_text
+    assert "Vorfall-Verdikt" not in html_text
     assert "Leitungs-Ereignis" not in html_text
     assert "Überwachung unterbrochen" not in html_text
     assert "Verbindungsqualität" not in html_text
@@ -833,7 +836,7 @@ def test_legende_zeigt_einzelverdikte() -> None:
     verdikt = GesamtVerdikt(
         einzelverdikte=(
             EinzelVerdikt(
-                delta_ts="2026-07-19T20:00:00+00:00",
+                vorfall_ts="2026-07-19T20:00:00+00:00",
                 ampel=Ampel.ROT,
                 bezeichnung="x",
                 klartext="x",
@@ -843,7 +846,7 @@ def test_legende_zeigt_einzelverdikte() -> None:
         handlungsempfehlung=None,
     )
     html_text = erzeuge_bericht(verdikt, [], {})
-    assert "Delta-Verdikt" in html_text
+    assert "Vorfall-Verdikt" in html_text
     assert "grün" in html_text
     assert "gelb" in html_text
     assert "rot" in html_text
@@ -912,7 +915,7 @@ def test_legende_zeigt_alle_vorhandenen_kategorien_gleichzeitig() -> None:
     verdikt = GesamtVerdikt(
         einzelverdikte=(
             EinzelVerdikt(
-                delta_ts="2026-07-19T20:30:00+00:00",
+                vorfall_ts="2026-07-19T20:30:00+00:00",
                 ampel=Ampel.GRUEN,
                 bezeichnung="x",
                 klartext="x",
@@ -927,8 +930,8 @@ def test_legende_zeigt_alle_vorhandenen_kategorien_gleichzeitig() -> None:
     html_text = erzeuge_bericht(
         verdikt, sitzungen, {}, leitungs_ereignisse=leitungs_ereignisse
     )
-    assert "Spielsitzung" in html_text
-    assert "Delta-Verdikt" in html_text
+    assert "Markierter Nutzungszeitraum" in html_text
+    assert "Vorfall-Verdikt" in html_text
     assert "Leitungs-Ereignis" in html_text
 
 
@@ -936,7 +939,7 @@ def test_html_escaping_verhindert_injection() -> None:
     verdikt = GesamtVerdikt(
         einzelverdikte=(
             EinzelVerdikt(
-                delta_ts="2026-07-19T20:00:00+00:00",
+                vorfall_ts="2026-07-19T20:00:00+00:00",
                 ampel=Ampel.ROT,
                 bezeichnung="<script>alert(1)</script>",
                 klartext="x",

@@ -12,7 +12,7 @@ Ebenso ist die Bericht-Erstellung (Ticket #31, KONZEPT.md §6.3) in eine
 reine Fachlogik-Funktion (:func:`bericht_erstellen`, liest Speicher +
 korreliert + erzeugt HTML + schreibt Datei) und eine duenne GUI-Anbindung
 (:func:`_bericht_knopf_gedrueckt`, oeffnet zusaetzlich den Browser) geteilt
--- derselbe Trennungsansatz wie bei :func:`delta_knopf_gedrueckt`.
+-- derselbe Trennungsansatz wie bei :func:`stoerung_markieren`.
 
 **Einloggen-Knopf (Ticket #48):** :class:`LoginZustand` ist die GUI-freie
 Entscheidungslogik des Re-Login-Dialogs (Auswahl gespeichertes Passwort vs.
@@ -80,7 +80,7 @@ __all__ = [
     "TrayIcon",
     "TrayZustand",
     "bericht_erstellen",
-    "delta_knopf_gedrueckt",
+    "stoerung_markieren",
 ]
 
 logger = logging.getLogger(__name__)
@@ -104,7 +104,7 @@ EREIGNISLISTE_MAX: Final[int] = 50
 """Obergrenze der in :class:`TrayZustand` gehaltenen juengsten Ereignisse
 (Ticket #50, Akzeptanzkriterium (e)). 50 Eintraege decken bei den
 haeufigsten Ereignisarten (Ping-Verlust, Latenzspitze, KONZEPT.md §5.2) auch
-in einem laengeren Spielabend realistisch mehrere Stunden ab, ohne dass der
+realistisch mehrere Stunden Dauerbetrieb ab, ohne dass der
 Speicherverbrauch bei einem dauerhaft laufenden Hintergrundprogramm
 (KONZEPT.md: Autostart mit Windows) unbegrenzt waechst -- eine `deque` mit
 `maxlen` verwirft aeltere Eintraege automatisch, kein manuelles Trimmen
@@ -117,8 +117,8 @@ _EREIGNIS_ALLTAGSTEXT: dict[EreignisTyp, str] = {
     EreignisTyp.PING_VERLUST_WAN: "Kurz keine Verbindung zum Internet",
     EreignisTyp.PING_VERLUST_LAN: "Kurz keine Verbindung zur FritzBox",
     EreignisTyp.LATENZSPITZE: "Kurzzeitig langsame Verbindung",
-    EreignisTyp.DELTA_MANUELL: "Delta-Fehler gemeldet",
-    EreignisTyp.DELTA_VERDACHT: "Möglicher Delta-Fehler erkannt",
+    EreignisTyp.STOERUNG_MANUELL: "Stoerung manuell gemeldet",
+    EreignisTyp.STOERUNG_VERMUTET: "Moeglicher Stoerungsfall erkannt",
 }
 """Alltagssprachliche Uebersetzung fuer die Live-Ereignisliste im
 Hauptfenster (Ticket #50, Akzeptanzkriterium (d)) -- angelehnt an
@@ -129,14 +129,14 @@ Laien im laufenden Betrieb gelesen wird und daher vollstaendige,
 alltagssprachliche Saetze braucht (analog ``TrayZustand.status_satz()``)."""
 
 
-_DELTA_EREIGNIS_TYPEN = frozenset(
-    {EreignisTyp.DELTA_MANUELL, EreignisTyp.DELTA_VERDACHT}
+_STOERUNGS_EREIGNIS_TYPEN = frozenset(
+    {EreignisTyp.STOERUNG_MANUELL, EreignisTyp.STOERUNG_VERMUTET}
 )
 
-_MINI_ZEITSTRAHL_DELTA_FARBE = "#c62828"
-"""Farbe fuer Delta-Ereignis-Marker im Mini-Zeitstrahl (Ticket #62) --
+_MINI_ZEITSTRAHL_STOERUNG_FARBE = "#c62828"
+"""Farbe fuer Vorfall-Marker im Mini-Zeitstrahl (Ticket #62) --
 dieselbe Rot-Farbe wie das ROT-Ampel-Verdikt in bericht.py, da ein
-Delta-Ereignis das fachlich zentrale Ereignis des gesamten Projekts ist
+Vorfall-Marker das fachlich zentrale Ereignis des gesamten Projekts ist
 (KONZEPT.md §1) und sich deutlich von den Leitungsereignis-Markern
 (_LEITUNGSEREIGNIS_FARBE, lila) abheben soll."""
 
@@ -144,8 +144,8 @@ Delta-Ereignis das fachlich zentrale Ereignis des gesamten Projekts ist
 def _mini_zeitstrahl_farbe(typ: EreignisTyp) -> str:
     """Marker-Farbe fuer den Mini-Zeitstrahl (Ticket #62), konsistent mit
     den in bericht.py (Ticket #60/#61) etablierten Farben."""
-    if typ in _DELTA_EREIGNIS_TYPEN:
-        return _MINI_ZEITSTRAHL_DELTA_FARBE
+    if typ in _STOERUNGS_EREIGNIS_TYPEN:
+        return _MINI_ZEITSTRAHL_STOERUNG_FARBE
     return _LEITUNGSEREIGNIS_FARBE
 
 
@@ -379,24 +379,24 @@ class TrayZustand:
         return f"seit {self._letzter_erfolgreicher_poll_wanduhr.strftime('%H:%M')}"
 
 
-def delta_knopf_gedrueckt(db_pfad: Path) -> None:
-    """Schreibt ein manuelles Delta-Ereignis (KONZEPT.md §5.4)."""
+def stoerung_markieren(db_pfad: Path) -> None:
+    """Schreibt einen manuellen Stoerungs-Marker (KONZEPT.md §5.4)."""
     with Speicher(db_pfad) as speicher:
-        speicher.ereignis_schreiben(EreignisTyp.DELTA_MANUELL)
-    logger.info("Delta-Knopf gedrueckt: delta_manuell gespeichert")
+        speicher.ereignis_schreiben(EreignisTyp.STOERUNG_MANUELL)
+    logger.info("Stoerungs-Marker gedrueckt: stoerung_manuell gespeichert")
 
 
 BERICHT_ZEITRAUM_TAGE: Final[int] = 30
 """Auswertungszeitraum fuer den Bericht-Knopf (Ticket #31).
 
 KONZEPT.md §6.3 laesst "gesamter Bestand oder letzte 30 Tage" offen.
-Entscheidung: letzte 30 Tage. Begruendung: ein Spielabend-Auswertungs-
-zeitraum ist naturgemaess kurzlebig (KONZEPT.md §1: "pro Abend"), waehrend
-der gesamte Bestand nach Monaten Betrieb zehntausende Messwerte *und*
-Dutzende Spielsitzungen umfassen wuerde -- das macht den SVG-Zeitstrahl
+Entscheidung: letzte 30 Tage. Begruendung: ein typischer Auswertungs-
+zeitraum ist naturgemaess kurzlebig, waehrend der gesamte Bestand nach
+Monaten Betrieb zehntausende Messwerte *und* zahlreiche markierte
+Nutzungszeitraeume umfassen wuerde -- das macht den SVG-Zeitstrahl
 (KONZEPT.md §6.3) unlesbar gestaucht, obwohl bericht.py fuer einzelne
 Messreihen bereits eine Statistik-Zusammenfassung ab 200 Zeilen vorsieht
-(``_ROHDATEN_ZEILEN_MAX``). 30 Tage deckt mehrere Spielabende ab (genug
+(``_ROHDATEN_ZEILEN_MAX``). 30 Tage deckt genug Auswertungszeitraeume ab (genug
 fuer das Mehrheitsbild ab 3 Ereignissen, KONZEPT.md §5.5) und bleibt dabei
 mit realen Bestandsdaten (Ticket #30: 77818 Messwerte an anderthalb Tagen)
 in einer Groessenordnung, die der Statistik-Fallback zuverlaessig auffaengt.
@@ -512,8 +512,8 @@ def bericht_erstellen(
         ]
     sitzungen = [s for s in alle_sitzungen if _sitzung_im_zeitraum(s, von_ts, bis_ts)]
     verdikt = korrelieren(ereignisse)
-    delta_typen = {EreignisTyp.DELTA_MANUELL, EreignisTyp.DELTA_VERDACHT}
-    leitungs_ereignisse = [e for e in ereignisse if e.typ not in delta_typen]
+    stoerungs_typen = {EreignisTyp.STOERUNG_MANUELL, EreignisTyp.STOERUNG_VERMUTET}
+    leitungs_ereignisse = [e for e in ereignisse if e.typ not in stoerungs_typen]
     inhalt = erzeuge_bericht(
         verdikt,
         sitzungen,
@@ -774,8 +774,8 @@ class TrayIcon:
         ).pack()
         tk.Button(
             fenster,
-            text="Delta-Fehler jetzt!",
-            command=lambda: delta_knopf_gedrueckt(self._db_pfad),
+            text="Stoerung jetzt markieren",
+            command=lambda: stoerung_markieren(self._db_pfad),
             bg="#c62828",
             fg="white",
             padx=12,
@@ -807,8 +807,8 @@ aufrufen"), aber nirgends aufgerufen wurde -- siehe Ticket-Text #47 Punkt 5.
 EREIGNISLISTE_INITIAL_ZEITRAUM_STUNDEN: Final[int] = 24
 """Zeitraum fuer die initiale Befuellung der Live-Ereignisliste beim
 Fensterstart (Ticket #50, Akzeptanzkriterium (b)) -- deckt einen typischen
-Spielabend samt Vorlauf ab (KONZEPT.md §1: "pro Abend"), ohne bei einem
-dauerhaft laufenden Hintergrundprogramm unbegrenzt viele Altdaten zu laden."""
+Nutzungszeitraum samt Vorlauf ab, ohne bei einem dauerhaft laufenden
+Hintergrundprogramm unbegrenzt viele Altdaten zu laden."""
 
 MINI_ZEITSTRAHL_FENSTER_MINUTEN: Final[int] = 30
 """Zeitfenster des kompakten Live-Zeitstrahls im Hauptfenster (Ticket #62)
@@ -1091,7 +1091,7 @@ class HauptFenster:
     Ticket #47 (KONZEPT.md §6.2, Akzeptanzkriterien (a)+(b)).
 
     Ersetzt :meth:`TrayIcon._statusfenster_oeffnen` als Ort von Ampel-
-    Status, Delta-Knopf und Bericht-Knopf -- nicht nur kurzzeitig
+    Status, Stoerungs-Marker und Bericht-Knopf -- nicht nur kurzzeitig
     on-demand, sondern von Programmstart bis zum expliziten "Beenden".
     Wiederverwendet dieselbe :class:`TrayZustand`-Fachlogik wie bisher
     (keine Duplikation der Ampel-/Knopf-Logik).
@@ -1158,7 +1158,7 @@ class HauptFenster:
     ) -> None:
         """``konfiguration``/``bei_erfolgreichem_login`` aktivieren den
         Einloggen-Knopf (Ticket #48) -- ohne sie (Standard ``None``) bleibt
-        er ausgeblendet, z. B. fuer Tests, die nur die Ampel-/Delta-/
+        er ausgeblendet, z. B. fuer Tests, die nur die Ampel-/Stoerungs-/
         Bericht-Logik pruefen wollen, ohne eine ``Konfiguration`` zu bauen.
         ``bei_beenden`` wird beim Schliessen aufgerufen (z. B. Monitor/
         Tray-Icon stoppen), bevor das Fenster tatsaechlich zerstoert wird.
@@ -1218,8 +1218,8 @@ class HauptFenster:
         self._ereignisliste_befuellen()
         tk.Button(
             rahmen,
-            text="Delta-Fehler jetzt!",
-            command=lambda: delta_knopf_gedrueckt(self._db_pfad),
+            text="Stoerung jetzt markieren",
+            command=lambda: stoerung_markieren(self._db_pfad),
             bg="#c62828",
             fg="white",
             padx=12,
@@ -1251,7 +1251,7 @@ class HauptFenster:
 
     def _ereignisliste_erstellen(self, rahmen: tk.Frame) -> tk.Listbox:
         """Baut das scrollbare Live-Ereignis-Log (Ticket #50, Akzeptanzkriterium
-        (a)) -- positioniert zwischen Einloggen-Knopf und Delta-Fehler-Knopf
+        (a)) -- positioniert zwischen Einloggen-Knopf und Stoerungs-Marker-Knopf
         (bzw. direkt unter dem Benutzer-Label ohne Einloggen-Knopf, was sich
         hier automatisch aus der Aufrufreihenfolge in ``__init__`` ergibt)."""
         listen_rahmen = tk.Frame(rahmen)
@@ -1271,10 +1271,10 @@ class HauptFenster:
     def _ereignisliste_befuellen(self) -> None:
         """Initiale Befuellung aus der Datenbank (Akzeptanzkriterium (b)).
 
-        Zeitraum letzte 24h: deckt einen typischen Spielabend samt Vorlauf
-        ab (KONZEPT.md §1: "pro Abend"), ohne bei einem dauerhaft im
-        Hintergrund laufenden Programm (Autostart mit Windows, KONZEPT.md
-        §3.1) unbegrenzt viele Eintraege auf einmal zu laden.
+        Zeitraum letzte 24h: deckt einen typischen Nutzungszeitraum samt
+        Vorlauf ab, ohne bei einem dauerhaft im Hintergrund laufenden
+        Programm (Autostart mit Windows, KONZEPT.md §3.1) unbegrenzt viele
+        Eintraege auf einmal zu laden.
         """
         bis = self._zustand.wanduhr()
         von = bis - timedelta(hours=EREIGNISLISTE_INITIAL_ZEITRAUM_STUNDEN)
@@ -1368,7 +1368,7 @@ class HauptFenster:
         for anteil, eintrag in marker:
             x = 4 + anteil * (breite - 8)
             farbe = _mini_zeitstrahl_farbe(eintrag.typ)
-            radius = 5 if eintrag.typ in _DELTA_EREIGNIS_TYPEN else 3
+            radius = 5 if eintrag.typ in _STOERUNGS_EREIGNIS_TYPEN else 3
             self._mini_zeitstrahl.create_oval(
                 x - radius,
                 mitte_y - radius,
@@ -1453,7 +1453,7 @@ class HauptFenster:
             fritzbox_adresse=self._konfiguration.fritzbox_adresse,
             fritzbox_fallback_adresse=self._konfiguration.fritzbox_fallback_adresse,
             fritzbox_benutzer=ergebnis.benutzer,
-            spiel_prozessname=self._konfiguration.spiel_prozessname,
+            anwendungs_prozessname=self._konfiguration.anwendungs_prozessname,
             ping_ziele_wan=self._konfiguration.ping_ziele_wan,
             datenverzeichnis=self._konfiguration.datenverzeichnis,
         )
@@ -1528,7 +1528,7 @@ class HauptFenster:
         bestaetigt = messagebox.askyesno(
             "Datenbank zuruecksetzen",
             "Alle bisher aufgezeichneten Messungen, Ereignisse und"
-            " Spielsitzungen werden unwiderruflich geloescht.\n\n"
+            " markierten Nutzungszeitraeume werden unwiderruflich geloescht.\n\n"
             "Wirklich fortfahren?",
             icon="warning",
         )

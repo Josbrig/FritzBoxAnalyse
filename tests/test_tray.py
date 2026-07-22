@@ -33,7 +33,7 @@ from fritzboxanalyse.tray import (  # noqa: PLC2701 (Testzugriff auf Modul-Inter
     _neue_ereignisse_seit,
     _zeilen_mit_datumstrennzeilen,
     bericht_erstellen,
-    delta_knopf_gedrueckt,
+    stoerung_markieren,
 )
 
 
@@ -334,14 +334,14 @@ def test_status_saetze_sind_alltagssprachlich() -> None:
     assert "nicht erreichbar" in zustand.status_satz().lower()
 
 
-def test_delta_knopf_schreibt_delta_manuell(tmp_path: Path) -> None:
+def test_delta_knopf_schreibt_stoerung_manuell(tmp_path: Path) -> None:
     db_pfad = tmp_path / "daten.sqlite"
-    delta_knopf_gedrueckt(db_pfad)
+    stoerung_markieren(db_pfad)
     with Speicher(db_pfad) as sp:
         ereignisse = sp.ereignisse_lesen(
             "2020-01-01T00:00:00+00:00", "2099-01-01T00:00:00+00:00"
         )
-    assert [e.typ for e in ereignisse] == [EreignisTyp.DELTA_MANUELL]
+    assert [e.typ for e in ereignisse] == [EreignisTyp.STOERUNG_MANUELL]
 
 
 # -- Bericht-Knopf (Ticket #31, KONZEPT.md §6.3) ----------------------------
@@ -370,7 +370,7 @@ def _gefuellte_db(db_pfad: Path) -> None:
             ts="2026-07-20T10:05:00+00:00",
         )
         sp.ereignis_schreiben(
-            EreignisTyp.DELTA_MANUELL, ts="2026-07-20T10:05:30+00:00"
+            EreignisTyp.STOERUNG_MANUELL, ts="2026-07-20T10:05:30+00:00"
         )
         sitzung_id = sp.sitzung_starten(ts="2026-07-20T09:55:00+00:00")
         sp.sitzung_beenden(sitzung_id, ts="2026-07-20T10:30:00+00:00")
@@ -415,7 +415,7 @@ def test_bericht_erstellen_ausserhalb_zeitraum_wird_nicht_beruecksichtigt(
     db_pfad = tmp_path / "daten.sqlite"
     with Speicher(db_pfad) as sp:
         sp.ereignis_schreiben(
-            EreignisTyp.DELTA_MANUELL, ts="2026-01-01T00:00:00+00:00"
+            EreignisTyp.STOERUNG_MANUELL, ts="2026-01-01T00:00:00+00:00"
         )
     pfad = bericht_erstellen(db_pfad, tmp_path / "Desktop", jetzt=_JETZT)
     inhalt = pfad.read_text(encoding="utf-8")
@@ -658,7 +658,7 @@ def login_konfiguration(tmp_path: Path) -> Konfiguration:
         fritzbox_adresse="fritz.box",
         fritzbox_fallback_adresse="192.168.178.1",
         fritzbox_benutzer="messuser",
-        spiel_prozessname="TheDivision2.exe",
+        anwendungs_prozessname="TheDivision2.exe",
         ping_ziele_wan=("1.1.1.1", "9.9.9.9"),
         datenverzeichnis=tmp_path,
     )
@@ -855,7 +855,7 @@ def test_bericht_erstellen_mit_explizitem_zeitraum_ignoriert_30_tage(
     db_pfad = tmp_path / "daten.sqlite"
     with Speicher(db_pfad) as sp:
         sp.ereignis_schreiben(
-            EreignisTyp.DELTA_MANUELL, ts="2026-01-01T12:00:00+00:00"
+            EreignisTyp.STOERUNG_MANUELL, ts="2026-01-01T12:00:00+00:00"
         )
     zeitraum = (
         datetime(2025, 12, 1, tzinfo=UTC),
@@ -916,15 +916,15 @@ def test_mini_zeitstrahl_marker_mehrere_sortierbar() -> None:
     jetzt = datetime(2026, 7, 22, 10, 30, tzinfo=UTC)
     eintraege = [
         EreignisEintrag(jetzt - timedelta(minutes=5), EreignisTyp.RECONNECT),
-        EreignisEintrag(jetzt - timedelta(minutes=20), EreignisTyp.DELTA_MANUELL),
+        EreignisEintrag(jetzt - timedelta(minutes=20), EreignisTyp.STOERUNG_MANUELL),
     ]
     marker = _mini_zeitstrahl_marker(eintraege, jetzt, fenster_minuten=30)
     assert len(marker) == 2
 
 
 def test_mini_zeitstrahl_farbe_delta_ereignisse_rot() -> None:
-    assert _mini_zeitstrahl_farbe(EreignisTyp.DELTA_MANUELL) == "#c62828"
-    assert _mini_zeitstrahl_farbe(EreignisTyp.DELTA_VERDACHT) == "#c62828"
+    assert _mini_zeitstrahl_farbe(EreignisTyp.STOERUNG_MANUELL) == "#c62828"
+    assert _mini_zeitstrahl_farbe(EreignisTyp.STOERUNG_VERMUTET) == "#c62828"
 
 
 def test_mini_zeitstrahl_farbe_leitungsereignisse_lila() -> None:

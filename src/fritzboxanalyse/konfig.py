@@ -32,7 +32,11 @@ KEYRING_DIENST = "fritzboxanalyse"
 
 _STANDARD_ADRESSE = "fritz.box"
 _FALLBACK_ADRESSE = "192.168.178.1"
-_STANDARD_SPIELPROZESS = "TheDivision2.exe"
+_STANDARD_ANWENDUNGSPROZESS = ""
+"""Leer = kein Anwendungs-Marker (Docs/KONZEPT.md §5.3) aktiv; die
+Leitungsueberwachung laeuft davon unabhaengig durchgehend. Der Nutzer kann
+optional einen Prozessnamen eintragen, um Nutzungszeitraeume im Bericht
+hervorzuheben."""
 _STANDARD_PING_ZIELE = ("1.1.1.1", "9.9.9.9")
 
 
@@ -47,7 +51,7 @@ class Konfiguration:
     fritzbox_adresse: str
     fritzbox_fallback_adresse: str
     fritzbox_benutzer: str
-    spiel_prozessname: str
+    anwendungs_prozessname: str
     ping_ziele_wan: tuple[str, ...]
     datenverzeichnis: Path
 
@@ -78,17 +82,23 @@ def konfiguration_laden(datenverzeichnis: Path | None = None) -> Konfiguration:
             raise KonfigFehler(f"INI {ini_pfad} ist defekt: {fehler}") from fehler
     if "fritzbox" not in parser:
         parser["fritzbox"] = {}
-    if "spiel" not in parser:
-        parser["spiel"] = {}
+    # "anwendung" ist die aktuelle Sektion fuer den optionalen Anwendungs-
+    # Marker (§5.3); "spiel" ist der Name aus aelteren Installationen und
+    # wird zum Lesen weiterhin akzeptiert (Abwaertskompatibilitaet).
+    anwendungs_sektion = "anwendung" if "anwendung" in parser else "spiel"
+    if anwendungs_sektion not in parser:
+        parser[anwendungs_sektion] = {}
     fritz = parser["fritzbox"]
-    spiel = parser["spiel"]
+    anwendung = parser[anwendungs_sektion]
     konfiguration = Konfiguration(
         fritzbox_adresse=fritz.get("adresse", _STANDARD_ADRESSE),
         fritzbox_fallback_adresse=fritz.get(
             "fallback_adresse", _FALLBACK_ADRESSE
         ),
         fritzbox_benutzer=fritz.get("benutzer", ""),
-        spiel_prozessname=spiel.get("prozessname", _STANDARD_SPIELPROZESS),
+        anwendungs_prozessname=anwendung.get(
+            "prozessname", _STANDARD_ANWENDUNGSPROZESS
+        ),
         ping_ziele_wan=_STANDARD_PING_ZIELE,
         datenverzeichnis=verzeichnis,
     )
@@ -104,7 +114,7 @@ def _ini_schreiben(ini_pfad: Path, konfiguration: Konfiguration) -> None:
         "fallback_adresse": konfiguration.fritzbox_fallback_adresse,
         "benutzer": konfiguration.fritzbox_benutzer,
     }
-    parser["spiel"] = {"prozessname": konfiguration.spiel_prozessname}
+    parser["anwendung"] = {"prozessname": konfiguration.anwendungs_prozessname}
     try:
         ini_pfad.parent.mkdir(parents=True, exist_ok=True)
         with ini_pfad.open("w", encoding="utf-8") as datei:

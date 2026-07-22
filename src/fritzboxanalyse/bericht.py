@@ -9,7 +9,7 @@ Tray-Knopf, Schreiben auf den Desktop und Öffnen im Standardbrowser ist
 Ticket #31 vorbehalten (siehe dortige Akzeptanzkriterien).
 
 Aufbau (KONZEPT.md §6.3): Gesamt-Verdikt in Alltagssprache, Zeitstrahl je
-Spielabend als SVG (Spielsitzung als Balken, Delta-Ereignisse als runde
+Zeitstrahl als SVG (markierter Nutzungszeitraum als Balken, Vorfall-Marker als runde
 Marker, alle Leitungs-Ereignisse als quadratische Marker darüber —
 unabhängig von der Korrelation, damit die volle Leitungshistorie sichtbar
 bleibt), Tabelle der Einzel-Verdikte, einklappbarer Rohdaten-Anhang.
@@ -139,10 +139,10 @@ _LEITUNGSEREIGNIS_BESCHRIFTUNG: dict[str, str] = {
 _ZEITSTRAHL_MARKEN_ZIEL_ANZAHL = 12
 """Angestrebte Anzahl Achsenmarken, unabhaengig von der Zeitraumlaenge
 (Ticket #60). Vorher erzeugte ``_stundenmarken`` fuer JEDE volle Stunde im
-gesamten Zeitraum eine Marke -- bei einem einzelnen Spielabend (2-4h) noch
+gesamten Zeitraum eine Marke -- bei einem einzelnen kurzen Zeitraum (2-4h) noch
 lesbar (6-8 Marken), bei einem realistischen Mehrwochen-Zeitraum
 (BERICHT_ZEITRAUM_TAGE=30) aber katastrophal: mit realistischen Testdaten
-(14 Spielabende ueber 15 Tage) real reproduziert und lokal (ohne externe
+(14 Nutzungszeitraeume ueber 15 Tage) real reproduziert und lokal (ohne externe
 Uebertragung) im generierten SVG-Markup verifiziert -- 283 <text>-Elemente
 auf 760px Breite (~2,3px Abstand), ein unleserlicher "Brei"
 (Nutzerbeschreibung)."""
@@ -269,11 +269,11 @@ def _korrelationsfenster_bereiche(
     breite: int,
 ) -> list[tuple[float, float, str]]:
     """Ermittelt (x1, x2, Farbe)-Bereiche fuer die Korrelationsfenster-
-    Hervorhebung auffaelliger (ROT/GELB) Delta-Verdikte (Ticket #63).
+    Hervorhebung auffaelliger (ROT/GELB) Vorfall-Verdikte (Ticket #63).
 
     Reine Funktion (GUI-/SVG-frei testbar). Das Fenster ist
     ``KORRELATIONSFENSTER_S`` (KONZEPT.md §5.5) vor und nach dem
-    Delta-Zeitpunkt -- exakt der Bereich, in dem ``korrelation.py`` nach
+    Vorfall-Zeitpunkt -- exakt der Bereich, in dem ``korrelation.py`` nach
     einem ausschlaggebenden Leitungs-Ereignis sucht. GRUEN-Verdikte
     (unauffaellig) liefern bewusst keinen Bereich.
     """
@@ -281,9 +281,9 @@ def _korrelationsfenster_bereiche(
     for v in einzelverdikte:
         if v.ampel == Ampel.GRUEN:
             continue
-        delta_zeit = _als_datetime(v.delta_ts)
-        fenster_start = delta_zeit - timedelta(seconds=KORRELATIONSFENSTER_S)
-        fenster_ende = delta_zeit + timedelta(seconds=KORRELATIONSFENSTER_S)
+        vorfall_zeit = _als_datetime(v.vorfall_ts)
+        fenster_start = vorfall_zeit - timedelta(seconds=KORRELATIONSFENSTER_S)
+        fenster_ende = vorfall_zeit + timedelta(seconds=KORRELATIONSFENSTER_S)
         x1 = max(x_dt(fenster_start), 10.0)
         x2 = min(x_dt(fenster_ende), float(breite - 10))
         if x2 <= x1:
@@ -302,11 +302,11 @@ def _zeitstrahl_svg(
     ueberwachungsluecken = ueberwachungsluecken or []
     qualitaet_messungen = qualitaet_messungen or []
     if not sitzungen and not ueberwachungsluecken and not qualitaet_messungen:
-        return "<p>Keine Spielsitzungen im Auswertungszeitraum.</p>"
+        return "<p>Keine markierten Nutzungszeitraeume im Auswertungszeitraum.</p>"
     zeiten = [_als_datetime(s.start) for s in sitzungen] + [
         _als_datetime(s.ende) for s in sitzungen if s.ende
     ]
-    zeiten += [_als_datetime(v.delta_ts) for v in verdikt.einzelverdikte]
+    zeiten += [_als_datetime(v.vorfall_ts) for v in verdikt.einzelverdikte]
     zeiten += [_als_datetime(e.ts) for e in leitungs_ereignisse]
     zeiten += [beginn for beginn, _ in ueberwachungsluecken]
     zeiten += [ende for _, ende in ueberwachungsluecken]
@@ -329,7 +329,7 @@ def _zeitstrahl_svg(
         f' xmlns="http://www.w3.org/2000/svg" font-family="sans-serif"'
         f' font-size="11">'
     ]
-    # Korrelationsfenster-Hervorhebung fuer auffaellige (ROT/GELB) Delta-
+    # Korrelationsfenster-Hervorhebung fuer auffaellige (ROT/GELB) Vorfall-
     # Verdikte (Ticket #63): macht die Kernaussage des Projekts (KONZEPT.md
     # §1 -- fiel die Leitung GENAU IN DIESEM MOMENT aus?) auf einen Blick
     # sichtbar, indem das ±KORRELATIONSFENSTER_S-Fenster als dezenter
@@ -353,7 +353,7 @@ def _zeitstrahl_svg(
         )
     for verdikt_einzel in verdikt.einzelverdikte:
         farbe = _AMPEL_FARBEN[verdikt_einzel.ampel]
-        xp = x(verdikt_einzel.delta_ts)
+        xp = x(verdikt_einzel.vorfall_ts)
         titel = html.escape(verdikt_einzel.bezeichnung)
         # Visuelle Abstufung (Ticket #63, Problembericht-Prinzip): GRUEN
         # (unauffaellig, in der Tabelle bereits verdichtet, Ticket #64)
@@ -366,8 +366,8 @@ def _zeitstrahl_svg(
             f' fill="{farbe}" opacity="{deckkraft}"><title>{titel}</title></circle>'
         )
     # Leitungs-Ereignisse als eigene Marker-Reihe oberhalb der
-    # Delta-Ereignisse (KONZEPT.md §6.3: "Leitungs-Ereignisse als Marker
-    # darueber") -- unabhaengig davon, ob sie mit einem Delta-Ereignis
+    # Vorfall-Marker (KONZEPT.md §6.3: "Leitungs-Ereignisse als Marker
+    # darueber") -- unabhaengig davon, ob sie mit einem Vorfall-Marker
     # korreliert wurden, damit der Leser die gesamte Leitungshistorie sieht.
     # Dicht beieinanderliegende Ereignisse werden geclustert (Ticket #60):
     # bei einem Mehrwochen-Zeitraum liegen mehrere Ereignisse eines Abends
@@ -624,7 +624,7 @@ Sonderbehandlung des trivialen Falls."""
 
 def _verdikt_zeile(v: EinzelVerdikt) -> str:
     return (
-        f"<tr><td>{html.escape(v.delta_ts)}</td>"
+        f"<tr><td>{html.escape(v.vorfall_ts)}</td>"
         f'<td style="color:{_AMPEL_FARBEN[v.ampel]}">{html.escape(v.bezeichnung)}</td>'
         f"<td>{html.escape(v.klartext)}</td>"
         f"<td>{html.escape(_ereignis_details_text(v.ausschlaggebend))}</td></tr>"
@@ -654,12 +654,12 @@ def _verdikt_tabelle(verdikt: GesamtVerdikt) -> str:
     gemessen" -- beide bleiben eigene, unabhaengige Abschnitte im Bericht.
     """
     if not verdikt.einzelverdikte:
-        return "<p>Keine Delta-Ereignisse im Auswertungszeitraum.</p>"
+        return "<p>Keine Vorfall-Marker im Auswertungszeitraum.</p>"
     gruene = [v for v in verdikt.einzelverdikte if v.ampel == Ampel.GRUEN]
     auffaellige = [v for v in verdikt.einzelverdikte if v.ampel != Ampel.GRUEN]
     zeilen = "".join(_verdikt_zeile(v) for v in auffaellige)
     if len(gruene) >= _VERDIKT_SAMMELN_MINDESTANZAHL:
-        zeitpunkte = ", ".join(html.escape(v.delta_ts) for v in gruene)
+        zeitpunkte = ", ".join(html.escape(v.vorfall_ts) for v in gruene)
         zeilen += (
             f'<tr><td colspan="4" style="color:{_AMPEL_FARBEN[Ampel.GRUEN]}">'
             f"{len(gruene)}× Leitung war stabil (unauffällig) — Zeitpunkte:"
@@ -758,11 +758,11 @@ def _gesamt_verdikt_text(verdikt: GesamtVerdikt) -> str:
     """Mindestens zwei Saetze Alltagssprache (KONZEPT.md §6.3): der
     Kernverdikt-Klartext (kann selbst schon mehrsaetzig sein) gefolgt von
     einem zusaetzlichen Satz, der ihn in die Gesamtzahl der aufgezeichneten
-    Delta-Ereignisse einordnet."""
+    Vorfall-Marker einordnet."""
     if verdikt.mehrheitsbild is None:
         return (
-            "Es wurden keine Delta-Ereignisse aufgezeichnet — es gibt noch"
-            " nichts auszuwerten. Sobald ein Delta-Fehler markiert wurde,"
+            "Es wurden keine Vorfaelle aufgezeichnet — es gibt noch"
+            " nichts auszuwerten. Sobald eine Stoerung markiert wurde,"
             " erscheint hier ein Verdikt."
         )
     passendes = next(
@@ -773,7 +773,7 @@ def _gesamt_verdikt_text(verdikt: GesamtVerdikt) -> str:
     anzahl_mehrheit = sum(
         1 for v in verdikt.einzelverdikte if v.ampel == verdikt.mehrheitsbild
     )
-    einheit = "Delta-Ereignis" if anzahl == 1 else "Delta-Ereignisse"
+    einheit = "Vorfall" if anzahl == 1 else "Vorfaelle"
     einordnung = (
         f"Das betrifft {anzahl_mehrheit} von {anzahl} aufgezeichneten"
         f" {einheit} in diesem Zeitraum."
@@ -809,13 +809,13 @@ def _zeitstrahl_legende(
         eintraege.append(
             '<span style="display:inline-block;width:14px;height:14px;'
             'background:#90caf9;vertical-align:middle;margin-right:4px;">'
-            "</span>Spielsitzung"
+            "</span>Markierter Nutzungszeitraum"
         )
     if hat_einzelverdikte:
         eintraege.append(
             '<span style="display:inline-block;width:12px;height:12px;'
             "border-radius:50%;background:#2e7d32;vertical-align:middle;"
-            'margin-right:4px;"></span>Delta-Verdikt: grün = Leitung stabil, '
+            'margin-right:4px;"></span>Vorfall-Verdikt: grün = Leitung stabil, '
             '<span style="display:inline-block;width:12px;height:12px;'
             "border-radius:50%;background:#dbab09;vertical-align:middle;"
             'margin:0 4px;"></span>gelb = Auffälligkeit, '
@@ -863,10 +863,10 @@ def erzeuge_bericht(
 
     ``leitungs_ereignisse`` sind alle Leitungs-Ereignisse (Reconnect,
     Resync, Fehler-Burst, Ping-Verlust, Latenzspitze) im Auswertungs-
-    zeitraum — unabhaengig davon, ob sie mit einem Delta-Ereignis
+    zeitraum — unabhaengig davon, ob sie mit einem Vorfall-Marker
     korrelieren; sie erscheinen im Zeitstrahl als eigene Marker-Reihe
-    (KONZEPT.md §6.3). Delta-Ereignisse (``delta_manuell``/
-    ``delta_verdacht``) gehoeren dort nicht hinein, da sie bereits ueber
+    (KONZEPT.md §6.3). Vorfall-Marker (``stoerung_manuell``/
+    ``stoerung_vermutet``) gehoeren dort nicht hinein, da sie bereits ueber
     ``verdikt.einzelverdikte`` abgedeckt sind.
 
     ``poll_erfolg_messungen`` (Ticket #52/#56) sind die Herzschlag-
