@@ -47,6 +47,7 @@ _COMMON_IFC_SERVICE = "WANCommonIFC1"
 FritzBox 7590 verifiziert: ``X_AVM_DE_GetDsliteStatus`` sitzt unter
 ``WANCommonIFC1``, waehrend ``GetCommonLinkProperties`` unter
 ``WANCommonInterfaceConfig1`` liegt (Ticket #70)."""
+_DEVICE_INFO_SERVICE = "DeviceInfo1"
 
 
 class FritzboxFehler(Exception):
@@ -327,6 +328,25 @@ class FritzboxZugriff:
             return None
         roh = antwort.get("NewPhysicalLinkStatus")
         return None if roh is None else roh == "Up"
+
+    def ereignisprotokoll(self) -> list[str]:
+        """Das von der FritzBox selbst gefuehrte Ereignisprotokoll im
+        Klartext (Ticket #71) -- autoritative Zweitquelle, die z. B. den
+        Vorfall aus Ticket #65 (Poll-Thread stirbt) korrekt belegt haette,
+        waehrend die eigene Messung blind war (real an einer 7590
+        verifiziert, ``DeviceInfo1/GetDeviceLog``). ``[]`` bei fehlender
+        Action -- Service-Existenz vorab geprueft (Muster wie
+        :meth:`link_up`/:meth:`dslite_aktiv`).
+        """
+        if _DEVICE_INFO_SERVICE not in self._verbindung.services:
+            return []
+        antwort = self._action(_DEVICE_INFO_SERVICE, "GetDeviceLog")
+        if antwort is None:
+            return []
+        roh = antwort.get("NewDeviceLog")
+        if not roh:
+            return []
+        return [zeile for zeile in roh.splitlines() if zeile.strip()]
 
     def dslite_aktiv(self) -> bool | None:
         """Ob der Anschluss hinter DS-Lite/CG-NAT haengt (Ticket #70).

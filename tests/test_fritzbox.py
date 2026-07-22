@@ -271,3 +271,35 @@ def test_dslite_aktiv_liefert_none_wenn_service_fehlt() -> None:
     zugriff = FritzboxZugriff(FakeVerbindung(DSL_ANTWORTEN))
     assert "WANCommonIFC1" not in zugriff._verbindung.services
     assert zugriff.dslite_aktiv() is None
+
+
+# -- FritzBox-Ereignisprotokoll (Ticket #71) ---------------------------------
+
+
+def test_ereignisprotokoll_zerlegt_in_zeilen() -> None:
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("DeviceInfo1", "GetDeviceLog")] = {
+        "NewDeviceLog": (
+            "22.07.26 14:31:29 IPv6-Praefix wurde erfolgreich aktualisiert.\n"
+            "22.07.26 14:16:34 Internetverbindung IPv6 wurde hergestellt.\n"
+            "\n"
+            "22.07.26 14:16:29 Internetverbindung wurde hergestellt.\n"
+        ),
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    zeilen = zugriff.ereignisprotokoll()
+    assert len(zeilen) == 3
+    assert zeilen[0] == "22.07.26 14:31:29 IPv6-Praefix wurde erfolgreich aktualisiert."
+
+
+def test_ereignisprotokoll_leer_ohne_service() -> None:
+    zugriff = FritzboxZugriff(FakeVerbindung(DSL_ANTWORTEN))
+    assert "DeviceInfo1" not in zugriff._verbindung.services
+    assert zugriff.ereignisprotokoll() == []
+
+
+def test_ereignisprotokoll_leer_ohne_logfeld() -> None:
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("DeviceInfo1", "GetDeviceLog")] = {}
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    assert zugriff.ereignisprotokoll() == []

@@ -34,7 +34,7 @@ from fritzboxanalyse.fritzbox import (
     WanZustand,
 )
 from fritzboxanalyse.konfig import Konfiguration
-from fritzboxanalyse.monitor import Monitor
+from fritzboxanalyse.monitor import Monitor, _neue_logzeilen
 from fritzboxanalyse.speicher import EreignisTyp, Speicher
 
 _ERFOLGREICHE_MESSWERTE = FritzboxMesswerte(
@@ -54,6 +54,9 @@ class _FakeZugriffImmerErfolgreich:
     def dslite_aktiv(self) -> bool | None:
         return None
 
+    def ereignisprotokoll(self) -> list[str]:
+        return []
+
 
 class _FakeZugriffImmerFehlschlag:
     hat_dsl = False
@@ -63,6 +66,9 @@ class _FakeZugriffImmerFehlschlag:
 
     def dslite_aktiv(self) -> bool | None:
         return None
+
+    def ereignisprotokoll(self) -> list[str]:
+        return []
 
 
 class _FakeZugriffUnerwarteteExceptionDannErfolg:
@@ -83,6 +89,9 @@ class _FakeZugriffUnerwarteteExceptionDannErfolg:
 
     def dslite_aktiv(self) -> bool | None:
         return None
+
+    def ereignisprotokoll(self) -> list[str]:
+        return []
 
 
 def _konfiguration(tmp_path: Path) -> Konfiguration:
@@ -356,6 +365,9 @@ class _FakeZugriffMitReconnect:
     def dslite_aktiv(self) -> bool | None:
         return None
 
+    def ereignisprotokoll(self) -> list[str]:
+        return []
+
 
 def test_stoerungsverdacht_entsteht_auch_ohne_aktive_sitzung(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -408,7 +420,7 @@ def test_anwendungs_marker_thread_startet_nur_mit_konfiguriertem_prozessnamen(
     try:
         monitor.starten()
         namen = {t.name for t in monitor._threads}  # noqa: SLF001
-        assert namen == {"fritzbox", "ping"}
+        assert namen == {"fritzbox", "ping", "fritzboxlog"}
     finally:
         monitor.stoppen()
 
@@ -421,7 +433,7 @@ def test_anwendungs_marker_thread_startet_mit_konfiguriertem_prozessnamen(
     try:
         monitor.starten()
         namen = {t.name for t in monitor._threads}  # noqa: SLF001
-        assert namen == {"fritzbox", "ping", "anwendungsmarker"}
+        assert namen == {"fritzbox", "ping", "fritzboxlog", "anwendungsmarker"}
     finally:
         monitor.stoppen()
 
@@ -497,3 +509,141 @@ def test_lebender_thread_wird_nicht_gemeldet(tmp_path: Path) -> None:
     finally:
         stop_event.set()
         lebender_thread.join(timeout=5)
+
+
+# -- FritzBox-Ereignisprotokoll (Ticket #71) ---------------------------------
+
+
+def test_neue_logzeilen_ohne_bekannte_liefert_alles() -> None:
+    aktuelle = ["Zeile 3", "Zeile 2", "Zeile 1"]
+    assert _neue_logzeilen(aktuelle, None) == aktuelle
+
+
+def test_neue_logzeilen_liefert_nur_neue() -> None:
+    # neueste-zuerst, wie das reale FritzBox-Log
+    aktuelle = ["Zeile 4 neu", "Zeile 3", "Zeile 2", "Zeile 1"]
+    assert _neue_logzeilen(aktuelle, "Zeile 3") == ["Zeile 4 neu"]
+
+
+def test_neue_logzeilen_ohne_neue_liefert_leer() -> None:
+    aktuelle = ["Zeile 3", "Zeile 2", "Zeile 1"]
+    assert _neue_logzeilen(aktuelle, "Zeile 3") == []
+
+
+def test_neue_logzeilen_bekannte_herausgefallen_liefert_alles() -> None:
+    # Die zuletzt bekannte Zeile ist nicht mehr im (begrenzten) Log der Box
+    # enthalten -- alles als neu behandeln statt Zeilen zu verlieren.
+    aktuelle = ["Zeile 9", "Zeile 8"]
+    assert _neue_logzeilen(aktuelle, "Zeile 1 (laengst verschwunden)") == aktuelle
+
+
+def test_neue_logzeilen_leeres_log() -> None:
+    assert _neue_logzeilen([], "irgendwas") == []
+
+
+class _FakeZugriffMitWachsendemLog:
+    hat_dsl = False
+
+    def __init__(self, log_versionen: list[list[str]]) -> None:
+        self._log_versionen = log_versionen
+        self._aufrufe = 0
+
+    def messwerte(self) -> FritzboxMesswerte:
+        return _ERFOLGREICHE_MESSWERTE
+
+    def dslite_aktiv(self) -> bool | None:
+        return None
+
+    def ereignisprotokoll(self) -> list[str]:
+        index = min(self._aufrufe, len(self._log_versionen) - 1)
+        self._aufrufe += 1
+        return self._log_versionen[index]
+
+
+def test_log_schleife_speichert_nur_neue_zeile_keine_duplikate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Akzeptanzkriterium Ticket #71: Fake liefert erst 3 Zeilen, dann
+    # dieselben 3 plus 1 neue -- nur die neue Zeile darf gespeichert werden.
+    monkeypatch.setattr(monitor_modul, "LOG_POLL_INTERVALL_S", 0.02)
+    konfiguration = _konfiguration(tmp_path)
+    log_alt = ["Zeile C", "Zeile B", "Zeile A"]
+    log_neu = ["Zeile D neu", "Zeile C", "Zeile B", "Zeile A"]
+    fake = _FakeZugriffMitWachsendemLog([log_alt, log_alt, log_neu, log_neu])
+    monitor = Monitor(konfiguration, fake)
+
+    schleifen_thread = threading.Thread(
+        target=monitor._log_schleife, daemon=True  # noqa: SLF001
+    )
+    schleifen_thread.start()
+    try:
+        ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+        texte: list[str] = []
+        while time.monotonic() < ablauf:
+            with Speicher(konfiguration.db_pfad) as sp:
+                ereignisse = sp.ereignisse_lesen("0", "9999")
+            log_ereignisse = [e for e in ereignisse if e.typ == EreignisTyp.LOG_ZEILE]
+            texte = [str(e.details["text"]) for e in log_ereignisse]
+            if "Zeile D neu" in texte:
+                break
+            time.sleep(_WARTE_INTERVALL_S)
+    finally:
+        monitor._stop.set()  # noqa: SLF001
+        schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
+
+    # Alle drei urspruenglichen Zeilen genau einmal, die neue Zeile genau
+    # einmal -- keine Duplikate trotz mehrfachem Poll mit unveraendertem Log.
+    assert sorted(texte) == sorted(["Zeile A", "Zeile B", "Zeile C", "Zeile D neu"])
+    assert texte.count("Zeile A") == 1
+
+
+def test_log_schleife_fehler_beendet_thread_nicht(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(monitor_modul, "LOG_POLL_INTERVALL_S", 0.02)
+
+    class _FakeZugriffLogWirftDannErfolg:
+        hat_dsl = False
+
+        def __init__(self) -> None:
+            self._aufrufe = 0
+
+        def messwerte(self) -> FritzboxMesswerte:
+            return _ERFOLGREICHE_MESSWERTE
+
+        def dslite_aktiv(self) -> bool | None:
+            return None
+
+        def ereignisprotokoll(self) -> list[str]:
+            self._aufrufe += 1
+            if self._aufrufe == 1:
+                raise RuntimeError("simulierter Log-Abfragefehler")
+            return ["Zeile nach Fehler"]
+
+    konfiguration = _konfiguration(tmp_path)
+    fake = _FakeZugriffLogWirftDannErfolg()
+    monitor = Monitor(konfiguration, fake)
+
+    schleifen_thread = threading.Thread(
+        target=monitor._log_schleife, daemon=True  # noqa: SLF001
+    )
+    schleifen_thread.start()
+    try:
+        ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+        gefunden = False
+        while time.monotonic() < ablauf:
+            with Speicher(konfiguration.db_pfad) as sp:
+                ereignisse = sp.ereignisse_lesen("0", "9999")
+            if any(
+                e.typ == EreignisTyp.LOG_ZEILE
+                and e.details.get("text") == "Zeile nach Fehler"
+                for e in ereignisse
+            ):
+                gefunden = True
+                break
+            time.sleep(_WARTE_INTERVALL_S)
+    finally:
+        monitor._stop.set()  # noqa: SLF001
+        schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
+
+    assert gefunden, "Log-Thread lief nach Fehler nicht weiter"

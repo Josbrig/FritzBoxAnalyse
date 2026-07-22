@@ -39,6 +39,7 @@ from fritzboxanalyse.speicher import EreignisTyp, Speicher
 __all__ = [
     "FRITZBOX_POLL_INTERVALL_S",
     "dekodiere_konsolenausgabe",
+    "LOG_POLL_INTERVALL_S",
     "PING_INTERVALL_S",
     "ANWENDUNG_POLL_INTERVALL_S",
     "Monitor",
@@ -51,6 +52,9 @@ logger = logging.getLogger(__name__)
 FRITZBOX_POLL_INTERVALL_S = 10.0
 PING_INTERVALL_S = 2.0
 ANWENDUNG_POLL_INTERVALL_S = 30.0
+LOG_POLL_INTERVALL_S = 60.0
+"""Das FritzBox-Ereignisprotokoll aendert sich selten -- 60s reichen
+(Ticket #71)."""
 _PING_TIMEOUT_MS = 1800
 
 _RTT_MUSTER = re.compile(r"[=<]\s*(\d+)\s*ms", re.IGNORECASE)
@@ -142,6 +146,37 @@ def _anwendung_laeuft(prozessname: str) -> bool:
     )
 
 
+def _neue_logzeilen(
+    aktuelle: list[str], letzte_bekannte: str | None
+) -> list[str]:
+    """Ermittelt die seit ``letzte_bekannte`` neu hinzugekommenen Zeilen des
+    FritzBox-Ereignisprotokolls (Ticket #71).
+
+    Reine Funktion (GUI-/IO-frei testbar). ``aktuelle`` ist neueste-zuerst
+    (wie ``DeviceInfo1/GetDeviceLog`` real liefert -- an einer 7590
+    verifiziert). Vergleicht gegen die zuletzt bekannte Zeile SELBST, nicht
+    gegen eine Laenge/Anzahl -- Marker-Vergleich analog zum etablierten
+    Muster in ``tray.py::_neue_ereignisse_seit`` (dort behob das einen
+    echten Bug, MR !37: ein reiner Laengenvergleich fror die Liste ein,
+    sobald eine feste Obergrenze erreicht war). Das FritzBox-Log hat zwar
+    keine bekannte Obergrenze, aber derselbe Fehlerklasse (alte Zeilen
+    fallen irgendwann aus dem von der Box gefuehrten Log heraus) gilt auch
+    hier -- ein Laengenvergleich waere ebenso fragil.
+    """
+    if not aktuelle:
+        return []
+    if letzte_bekannte is None:
+        return aktuelle
+    try:
+        position = aktuelle.index(letzte_bekannte)
+    except ValueError:
+        # Zuletzt bekannte Zeile ist aus dem Log herausgefallen (mehr neue
+        # Zeilen seit dem letzten Poll, als die Box vorhaelt) -- alles
+        # als neu behandeln statt stillschweigend Zeilen zu verlieren.
+        return aktuelle
+    return aktuelle[:position]
+
+
 @dataclass(slots=True)
 class _SitzungsZustand:
     """Threadsicher geteilter Zustand 'laeuft gerade ein markierter Zeitraum?'."""
@@ -203,6 +238,9 @@ class Monitor:
                 target=self._fritzbox_schleife, name="fritzbox", daemon=True
             ),
             threading.Thread(target=self._ping_schleife, name="ping", daemon=True),
+            threading.Thread(
+                target=self._log_schleife, name="fritzboxlog", daemon=True
+            ),
         ]
         # Anwendungs-Marker (§5.3) ist optional: ohne konfigurierten
         # Prozessnamen entfaellt der Thread ersatzlos, die durchgehende
@@ -446,3 +484,44 @@ class Monitor:
                         speicher.sitzung_beenden(self._sitzung.sitzung_id)
                         self._sitzung.sitzung_id = None
                         logger.info("Anwendungs-Nutzungszeitraum beendet")
+
+    def _log_schleife(self) -> None:
+        """Liest periodisch das FritzBox-Ereignisprotokoll und speichert
+        neue Zeilen als eigene Ereignisse (Ticket #71) -- autoritative
+        Zweitquelle, immer aktiv (nicht optional wie der Anwendungs-Marker),
+        da das Log Kernfunktionalitaet ist, kein Zusatzfeature.
+
+        Datenschutz: Log-Zeilen koennen IP-Adressen/IPv6-Praefixe enthalten
+        (real beobachtet). Rohtext wird unveraendert in der lokalen DB
+        gespeichert (KONZEPT.md §2 Punkt 6 "alle Daten bleiben lokal") --
+        die Maskierung fuer die Bericht-Anzeige ist ein separates, spaeteres
+        Ticket (noch nicht Teil dieser Aenderung).
+        """
+        letzte_bekannte_zeile: str | None = None
+        with Speicher(self._konfiguration.db_pfad) as speicher:
+            while self._warten(LOG_POLL_INTERVALL_S):
+                try:
+                    aktuelle_zeilen = self._zugriff.ereignisprotokoll()
+                except Exception:
+                    # Robust wie die uebrigen Poll-Schleifen (Ticket #66):
+                    # ein fehlgeschlagener Log-Abruf darf diesen Thread
+                    # nicht beenden.
+                    logger.exception("FritzBox-Ereignisprotokoll-Abruf fehlgeschlagen")
+                    continue
+                neue_zeilen = _neue_logzeilen(aktuelle_zeilen, letzte_bekannte_zeile)
+                # Aelteste zuerst speichern, damit die Reihenfolge in der DB
+                # der zeitlichen Reihenfolge entspricht (aktuelle_zeilen ist
+                # neueste-zuerst, neue_zeilen daher ebenfalls). Der Marker
+                # wird bewusst ERST NACH erfolgreichem Speichern aller neuen
+                # Zeilen aktualisiert: schlaegt ``ereignis_schreiben`` mitten
+                # in der Schleife fehl (z. B. DB-Fehler, wird vom aeusseren
+                # except-Zweig aufgefangen), bleibt der alte Marker bestehen
+                # -- der naechste Poll versucht dieselben Zeilen erneut,
+                # statt sie durch einen vorzeitig vorgerueckten Marker
+                # stillschweigend zu verlieren.
+                for zeile in reversed(neue_zeilen):
+                    speicher.ereignis_schreiben(
+                        EreignisTyp.LOG_ZEILE, {"text": zeile}
+                    )
+                if aktuelle_zeilen:
+                    letzte_bekannte_zeile = aktuelle_zeilen[0]
