@@ -34,7 +34,12 @@ from fritzboxanalyse.fritzbox import (
     WanZustand,
 )
 from fritzboxanalyse.konfig import Konfiguration
-from fritzboxanalyse.monitor import Monitor, _neue_logzeilen, _nic_discards_lesen
+from fritzboxanalyse.monitor import (
+    Monitor,
+    _neue_logzeilen,
+    _nic_discards_lesen,
+    _wlan_signal_lesen,
+)
 from fritzboxanalyse.speicher import EreignisTyp, Speicher
 
 _ERFOLGREICHE_MESSWERTE = FritzboxMesswerte(
@@ -738,3 +743,121 @@ def test_system_schleife_speichert_delta_bei_anstieg(
         schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
 
     assert rx_werte == [3.0]  # 5.0 - 2.0 aus dem zweiten Durchlauf
+
+
+# -- WLAN-Signalqualitaet am PC (Ticket #73) ---------------------------------
+
+
+def test_wlan_signal_lesen_deutsch(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Nachgebildet aus recherchierter realer netsh-Ausgabe (Signal wird in
+    # deutscher wie englischer Lokalisierung nicht uebersetzt).
+    ausgabe = (
+        "\r\n    Name                   : WLAN\r\n"
+        "    Beschreibung           : Intel(R) Wi-Fi 6\r\n"
+        "    Status                 : Verbunden\r\n"
+        "    SSID                   : Beispielnetz\r\n"
+        "    Signal                 : 87%\r\n"
+        "    Empfangsrate (MBit/s)  : 144,4\r\n"
+    ).encode("cp850")
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(ausgabe),
+    )
+    assert _wlan_signal_lesen() == 87
+
+
+def test_wlan_signal_lesen_englisch(monkeypatch: pytest.MonkeyPatch) -> None:
+    ausgabe = (
+        b"\r\n    Name                   : Wi-Fi\r\n"
+        b"    State                  : connected\r\n"
+        b"    SSID                   : ExampleNet\r\n"
+        b"    Signal                 : 62%\r\n"
+    )
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(ausgabe),
+    )
+    assert _wlan_signal_lesen() == 62
+
+
+def test_wlan_signal_lesen_kein_interface_liefert_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Real auf ENTWICKLUNGSRECHNER verifizierte Meldung ohne aktives WLAN-Interface --
+    # der erwartete NORMALFALL bei einer LAN-Verbindung, kein Fehler.
+    ausgabe = "Im System ist keine Drahtlosschnittstelle vorhanden.\r\n".encode(
+        "cp850"
+    )
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(ausgabe),
+    )
+    assert _wlan_signal_lesen() is None
+
+
+def test_wlan_signal_lesen_timeout_liefert_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def wirft_timeout(*a, **kw):
+        raise monitor_modul.subprocess.TimeoutExpired(cmd="x", timeout=15)
+
+    monkeypatch.setattr(monitor_modul.subprocess, "run", wirft_timeout)
+    assert _wlan_signal_lesen() is None
+
+
+def test_system_schleife_speichert_wlan_signal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(monitor_modul, "SYSTEM_POLL_INTERVALL_S", 0.02)
+    monkeypatch.setattr(monitor_modul, "_nic_discards_lesen", lambda: None)
+    monkeypatch.setattr(monitor_modul, "_wlan_signal_lesen", lambda: 75)
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+
+    schleifen_thread = threading.Thread(
+        target=monitor._system_schleife, daemon=True  # noqa: SLF001
+    )
+    schleifen_thread.start()
+    try:
+        ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+        werte: list[float] = []
+        while time.monotonic() < ablauf:
+            with Speicher(konfiguration.db_pfad) as sp:
+                gefunden = sp.messungen_lesen("wlan_signal_pct", "0", "9999")
+            werte = [w.wert for w in gefunden]
+            if werte:
+                break
+            time.sleep(_WARTE_INTERVALL_S)
+    finally:
+        monitor._stop.set()  # noqa: SLF001
+        schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
+
+    assert werte and werte[0] == 75.0
+
+
+def test_system_schleife_ohne_wlan_speichert_keinen_messwert(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(monitor_modul, "SYSTEM_POLL_INTERVALL_S", 0.02)
+    monkeypatch.setattr(monitor_modul, "_nic_discards_lesen", lambda: None)
+    monkeypatch.setattr(monitor_modul, "_wlan_signal_lesen", lambda: None)
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+
+    schleifen_thread = threading.Thread(
+        target=monitor._system_schleife, daemon=True  # noqa: SLF001
+    )
+    schleifen_thread.start()
+    # Kurze Wartezeit, damit mindestens ein Durchlauf sicher passiert ist,
+    # dann pruefen, dass NICHTS geschrieben wurde (kein positives Ergebnis
+    # abzuwarten -- daher hier ausnahmsweise ein kurzes festes Intervall
+    # plus deterministische Nachpruefung statt Ergebnis-Polling).
+    time.sleep(0.15)
+    monitor._stop.set()  # noqa: SLF001
+    schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
+    with Speicher(konfiguration.db_pfad) as sp:
+        werte = sp.messungen_lesen("wlan_signal_pct", "0", "9999")
+    assert werte == []

@@ -230,6 +230,40 @@ def _nic_discards_lesen() -> tuple[float, float] | None:
         return None
 
 
+_WLAN_SIGNAL_MUSTER = re.compile(r"signal.*?:\s*(\d+)\s*%", re.IGNORECASE)
+"""Lokalisierungsfest: das Feld heisst sowohl in deutscher als auch in
+englischer Windows-Lokalisierung "Signal" (real recherchiert, das Wort wird
+nicht uebersetzt) -- das Muster sucht bewusst nach der Kombination
+":"-Zahl-"%" in einer "signal"-Zeile statt auf ein festes Spaltenformat zu
+vertrauen (die Feldbreite/Einrueckung schwankt je nach Windows-Version)."""
+
+
+def _wlan_signal_lesen() -> int | None:
+    """Liest die WLAN-Signalstaerke des PCs in Prozent (Ticket #73) --
+    trennt ein Funkproblem am Mess-PC von einem Leitungsproblem. ``None``
+    ist der ERWARTETE Normalfall bei einer LAN-Verbindung (kein aktives
+    WLAN-Interface, real auf ENTWICKLUNGSRECHNER verifiziert: ``netsh wlan show
+    interfaces`` meldet dann "Im System ist keine Drahtlosschnittstelle
+    vorhanden.") -- dafuer wird bewusst NICHT geloggt, das waere Dauer-
+    Log-Spam auf jedem LAN-verbundenen System.
+    """
+    try:
+        ergebnis = subprocess.run(  # noqa: S603 - festes Kommando, shell=False
+            [_system32("netsh.exe"), "wlan", "show", "interfaces"],
+            capture_output=True,
+            timeout=15,
+            check=False,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    ausgabe = dekodiere_konsolenausgabe(ergebnis.stdout)
+    treffer = _WLAN_SIGNAL_MUSTER.search(ausgabe)
+    if treffer is None:
+        return None
+    return int(treffer.group(1))
+
+
 @dataclass(slots=True)
 class _SitzungsZustand:
     """Threadsicher geteilter Zustand 'laeuft gerade ein markierter Zeitraum?'."""
@@ -592,21 +626,32 @@ class Monitor:
         tx_vorher: float | None = None
         with Speicher(self._konfiguration.db_pfad) as speicher:
             while self._warten(SYSTEM_POLL_INTERVALL_S):
+                # Jede Metrik unabhaengig voneinander abfragen -- ein Fehler
+                # bei einer (z. B. NIC-Discards) darf die andere (z. B.
+                # WLAN-Signal) nicht mit blockieren (Ticket #73).
                 try:
                     discards = _nic_discards_lesen()
                 except Exception:
-                    # Robust wie die uebrigen Poll-Schleifen (Ticket #66).
-                    logger.exception("System-Metrik-Abruf fehlgeschlagen")
-                    continue
-                if discards is None:
-                    continue
-                rx_jetzt, tx_jetzt = discards
-                if rx_vorher is not None and rx_jetzt > rx_vorher:
+                    logger.exception("NIC-Discard-Abruf fehlgeschlagen")
+                    discards = None
+                if discards is not None:
+                    rx_jetzt, tx_jetzt = discards
+                    if rx_vorher is not None and rx_jetzt > rx_vorher:
+                        speicher.messung_schreiben(
+                            "system", "nic_rx_discards_delta", rx_jetzt - rx_vorher
+                        )
+                    if tx_vorher is not None and tx_jetzt > tx_vorher:
+                        speicher.messung_schreiben(
+                            "system", "nic_tx_discards_delta", tx_jetzt - tx_vorher
+                        )
+                    rx_vorher, tx_vorher = rx_jetzt, tx_jetzt
+
+                try:
+                    wlan_signal = _wlan_signal_lesen()
+                except Exception:
+                    logger.exception("WLAN-Signal-Abruf fehlgeschlagen")
+                    wlan_signal = None
+                if wlan_signal is not None:
                     speicher.messung_schreiben(
-                        "system", "nic_rx_discards_delta", rx_jetzt - rx_vorher
+                        "system", "wlan_signal_pct", float(wlan_signal)
                     )
-                if tx_vorher is not None and tx_jetzt > tx_vorher:
-                    speicher.messung_schreiben(
-                        "system", "nic_tx_discards_delta", tx_jetzt - tx_vorher
-                    )
-                rx_vorher, tx_vorher = rx_jetzt, tx_jetzt
