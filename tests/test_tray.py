@@ -15,15 +15,17 @@ from fritzboxanalyse.fritzbox import (
 )
 from fritzboxanalyse.konfig import Konfiguration
 from fritzboxanalyse.speicher import EreignisTyp, Speicher
-from fritzboxanalyse.tray import (  # noqa: PLC2701 (Testzugriff auf _bericht_knopf_gedrueckt)
+from fritzboxanalyse.tray import (  # noqa: PLC2701 (Testzugriff auf Modul-Internes)
     AUFFAELLIGKEIT_FENSTER_S,
     EREIGNISLISTE_MAX,
     NICHT_ERREICHBAR_SCHWELLE_S,
     Ampel,
+    EreignisEintrag,
     LoginZustand,
     TrayIcon,
     TrayZustand,
     _bericht_knopf_gedrueckt,
+    _neue_ereignisse_seit,
     bericht_erstellen,
     delta_knopf_gedrueckt,
 )
@@ -187,6 +189,63 @@ def test_alle_ereignistypen_haben_alltagstext() -> None:
     for eintrag in zustand.juengste_ereignisse:
         text = eintrag.alltagstext()
         assert eintrag.typ.value not in text.lower()
+
+
+# -- _neue_ereignisse_seit (Ticket #50, Regressionstests nach G10-Fund) -----
+
+
+def _eintrag(minute: int, typ: EreignisTyp = EreignisTyp.RECONNECT) -> EreignisEintrag:
+    return EreignisEintrag(datetime(2026, 7, 22, 10, minute, tzinfo=UTC), typ)
+
+
+def test_neue_ereignisse_seit_ohne_bekannten_liefert_alles() -> None:
+    aktuelle = [_eintrag(2), _eintrag(1), _eintrag(0)]
+    assert _neue_ereignisse_seit(aktuelle, None) == aktuelle
+
+
+def test_neue_ereignisse_seit_leere_liste() -> None:
+    assert _neue_ereignisse_seit([], None) == []
+    assert _neue_ereignisse_seit([], _eintrag(0)) == []
+
+
+def test_neue_ereignisse_seit_ohne_neue_ereignisse() -> None:
+    letzter = _eintrag(1)
+    aktuelle = [letzter, _eintrag(0)]
+    assert _neue_ereignisse_seit(aktuelle, letzter) == []
+
+
+def test_neue_ereignisse_seit_findet_neue_am_anfang() -> None:
+    letzter = _eintrag(1)
+    neu = _eintrag(2)
+    aktuelle = [neu, letzter, _eintrag(0)]
+    assert _neue_ereignisse_seit(aktuelle, letzter) == [neu]
+
+
+def test_neue_ereignisse_seit_bekannter_herausgefallen_liefert_alles() -> None:
+    # Regressionstest fuer den in MR !37 (G10-Selbstreview) gefundenen Bug:
+    # ist der zuletzt bekannte Eintrag nicht mehr in der (laengenbegrenzten)
+    # aktuellen Liste enthalten, muessen ALLE aktuellen Eintraege als neu
+    # gelten -- ein reiner Laengenvergleich haette die Liste an dieser
+    # Stelle fuer immer eingefroren, sobald EREIGNISLISTE_MAX erreicht ist.
+    herausgefallen = _eintrag(0)
+    aktuelle = [_eintrag(3), _eintrag(2), _eintrag(1)]
+    assert _neue_ereignisse_seit(aktuelle, herausgefallen) == aktuelle
+
+
+def test_neue_ereignisse_seit_bleibt_korrekt_ueber_ereignislisten_max_hinaus() -> None:
+    # End-zu-End-Nachbau des konkreten Bug-Szenarios: TrayZustand mit voller
+    # deque (EREIGNISLISTE_MAX Eintraege), ein weiteres Ereignis faellt ein
+    # altes heraus -- muss trotzdem als "neu" erkannt werden.
+    zustand = TrayZustand(jetzt=Uhr())
+    for _ in range(EREIGNISLISTE_MAX):
+        zustand.ereignis_gemeldet(EreignisTyp.LATENZSPITZE)
+    letzter_bekannter = zustand.juengste_ereignisse[0]
+    zustand.ereignis_gemeldet(EreignisTyp.RECONNECT)
+    aktuelle = zustand.juengste_ereignisse
+    assert len(aktuelle) == EREIGNISLISTE_MAX  # Laenge bleibt konstant...
+    neue = _neue_ereignisse_seit(aktuelle, letzter_bekannter)
+    assert len(neue) >= 1  # ...aber es wird trotzdem als neu erkannt
+    assert neue[0].typ == EreignisTyp.RECONNECT
 
 
 def test_status_saetze_sind_alltagssprachlich() -> None:

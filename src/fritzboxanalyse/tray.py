@@ -139,6 +139,38 @@ class EreignisEintrag:
         return f"{self.zeitpunkt.strftime('%H:%M')} — {beschreibung}"
 
 
+def _neue_ereignisse_seit(
+    aktuelle: list[EreignisEintrag], letzter_bekannter: EreignisEintrag | None
+) -> list[EreignisEintrag]:
+    """Ermittelt die seit ``letzter_bekannter`` neu hinzugekommenen Eintraege.
+
+    Reine Funktion (GUI-frei testbar), ausgelagert aus
+    ``HauptFenster._ereignisliste_aktualisieren`` (Ticket #50). ``aktuelle``
+    ist neueste-zuerst (wie :attr:`TrayZustand.juengste_ereignisse`
+    liefert). Vergleicht gegen den zuletzt bekannten Eintrag selbst, nicht
+    gegen eine Anzahl (G10-Selbstreview MR !37, echter Bug in der ersten
+    Fassung): sobald :data:`EREIGNISLISTE_MAX` erreicht ist, faellt bei
+    jedem neuen Ereignis ein altes aus der zugrundeliegenden ``deque``
+    heraus -- die Gesamtlaenge von ``juengste_ereignisse`` bleibt dann
+    konstant, obwohl tatsaechlich ein neues Ereignis dazukam. Ein reiner
+    Laengenvergleich haette die Liste ab diesem Punkt fuer immer
+    eingefroren.
+    """
+    if not aktuelle:
+        return []
+    if letzter_bekannter is None:
+        return aktuelle
+    try:
+        position = aktuelle.index(letzter_bekannter)
+    except ValueError:
+        # Letzter bekannter Eintrag ist aus der deque herausgefallen (mehr
+        # als EREIGNISLISTE_MAX neue Ereignisse seit dem letzten Tick) --
+        # alle aktuellen Eintraege sind dann neu gegenueber dem, was die
+        # GUI zuletzt gesehen hat.
+        return aktuelle
+    return aktuelle[:position]
+
+
 @dataclass(slots=True)
 class TrayZustand:
     """Reine Zustandslogik fuer das Tray-Icon; ohne GUI-Abhaengigkeit testbar.
@@ -853,10 +885,10 @@ class HauptFenster:
         self._ereignisliste = self._ereignisliste_erstellen(rahmen)
         # Getrennt von der Datenbank-Befuellung: TrayZustand.juengste_ereignisse
         # (In-Memory seit Programmstart) beginnt hier immer leer, unabhaengig
-        # davon, was aus der Datenbank initial angezeigt wird -- der Zaehler
+        # davon, was aus der Datenbank initial angezeigt wird -- der Marker
         # verhindert, dass _ereignisliste_aktualisieren() beim ersten
         # periodischen Tick etwas doppelt einfuegt.
-        self._ereignisliste_bekannte_anzahl = 0
+        self._ereignisliste_letzter_bekannter: EreignisEintrag | None = None
         self._ereignisliste_befuellen()
         tk.Button(
             rahmen,
@@ -939,15 +971,14 @@ class HauptFenster:
         bei jeder Aktualisierung verloren geht.
         """
         aktuelle = self._zustand.juengste_ereignisse
-        neue_anzahl = len(aktuelle) - self._ereignisliste_bekannte_anzahl
-        if neue_anzahl <= 0:
+        neue_eintraege = _neue_ereignisse_seit(
+            aktuelle, self._ereignisliste_letzter_bekannter
+        )
+        if not neue_eintraege:
             return
-        # aktuelle ist neueste-zuerst; die neuen Eintraege sind die ersten
-        # neue_anzahl Elemente, in umgekehrter Reihenfolge einfuegen, damit
-        # das insgesamt neueste am Ende ganz oben (Index 0) landet.
-        for eintrag in reversed(aktuelle[:neue_anzahl]):
+        for eintrag in reversed(neue_eintraege):
             self._ereignisliste.insert(0, eintrag.alltagstext())
-        self._ereignisliste_bekannte_anzahl = len(aktuelle)
+        self._ereignisliste_letzter_bekannter = aktuelle[0]
 
     def _benutzer_text(self) -> str:
         """Text fuer das Benutzer-Label (Akzeptanzkriterium (a)).
