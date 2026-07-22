@@ -38,6 +38,7 @@ from fritzboxanalyse.monitor import (
     Monitor,
     _neue_logzeilen,
     _nic_discards_lesen,
+    _tcp_retransmits_lesen,
     _wlan_signal_lesen,
 )
 from fritzboxanalyse.speicher import EreignisTyp, Speicher
@@ -861,3 +862,98 @@ def test_system_schleife_ohne_wlan_speichert_keinen_messwert(
     with Speicher(konfiguration.db_pfad) as sp:
         werte = sp.messungen_lesen("wlan_signal_pct", "0", "9999")
     assert werte == []
+
+
+# -- TCP-Retransmit-Statistik (Ticket #75) -----------------------------------
+
+
+def test_tcp_retransmits_lesen_deutsch(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Reale Ausgabe (gekuerzt) von "netsh interface ipv4 show tcpstats" auf
+    # ENTWICKLUNGSRECHNER -- WICHTIG: enthaelt zusaetzlich eine "Erstsynchronisier-
+    # ungen"-Zeile mit demselben Wortstamm "Neuuebertragene", die NICHT
+    # getroffen werden darf.
+    ausgabe = (
+        "TCP-Statistik\r\n"
+        "------------------------------------------------------\r\n"
+        "Eingehende Segmente:                            44601841\r\n"
+        "Ausgehende Segmente:                           53947385\r\n"
+        "Neu\xfcbertragene Segmente:                 42230\r\n"
+        "Eingehende Fehler:                              0\r\n"
+        "Neu\xfcbertragene Erstsynchronisierungen:               3242\r\n"
+    ).encode("cp850")
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(ausgabe),
+    )
+    assert _tcp_retransmits_lesen() == 42230
+
+
+def test_tcp_retransmits_lesen_englisch(monkeypatch: pytest.MonkeyPatch) -> None:
+    ausgabe = (
+        b"TCP Statistics for IPv4\r\n"
+        b"Active Opens                        = 100\r\n"
+        b"Segments Retransmitted              = 39657\r\n"
+        b"Segments Retransmitted (Fastopen)    = 0\r\n"
+    )
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(ausgabe),
+    )
+    assert _tcp_retransmits_lesen() == 39657
+
+
+def test_tcp_retransmits_lesen_ohne_treffer_liefert_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(b"unerwartete Ausgabe"),
+    )
+    assert _tcp_retransmits_lesen() is None
+
+
+def test_tcp_retransmits_lesen_timeout_liefert_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def wirft_timeout(*a, **kw):
+        raise monitor_modul.subprocess.TimeoutExpired(cmd="x", timeout=15)
+
+    monkeypatch.setattr(monitor_modul.subprocess, "run", wirft_timeout)
+    assert _tcp_retransmits_lesen() is None
+
+
+def test_system_schleife_speichert_tcp_retransmit_delta(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(monitor_modul, "SYSTEM_POLL_INTERVALL_S", 0.02)
+    monkeypatch.setattr(monitor_modul, "_nic_discards_lesen", lambda: None)
+    monkeypatch.setattr(monitor_modul, "_wlan_signal_lesen", lambda: None)
+    werte_folge = iter([100, 130, 130])
+    monkeypatch.setattr(
+        monitor_modul, "_tcp_retransmits_lesen", lambda: next(werte_folge, 130)
+    )
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+
+    schleifen_thread = threading.Thread(
+        target=monitor._system_schleife, daemon=True  # noqa: SLF001
+    )
+    schleifen_thread.start()
+    try:
+        ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+        werte: list[float] = []
+        while time.monotonic() < ablauf:
+            with Speicher(konfiguration.db_pfad) as sp:
+                gefunden = sp.messungen_lesen("tcp_retransmits_delta", "0", "9999")
+            werte = [w.wert for w in gefunden]
+            if werte:
+                break
+            time.sleep(_WARTE_INTERVALL_S)
+    finally:
+        monitor._stop.set()  # noqa: SLF001
+        schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
+
+    assert werte == [30.0]  # 130 - 100 aus dem zweiten Durchlauf

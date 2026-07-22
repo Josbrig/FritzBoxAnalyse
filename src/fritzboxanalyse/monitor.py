@@ -264,6 +264,41 @@ def _wlan_signal_lesen() -> int | None:
     return int(treffer.group(1))
 
 
+_TCP_RETRANSMIT_MUSTER = re.compile(
+    r"(?:neu.bertragene segmente|segments retransmitted)\D*(\d+)", re.IGNORECASE
+)
+"""Lokalisierungsfest fuer DE ("Neuuebertragene Segmente") und EN ("Segments
+Retransmitted"). WICHTIG (real auf ENTWICKLUNGSRECHNER verifiziert): die deutsche
+Ausgabe enthaelt ZUSAETZLICH eine Zeile "Neuuebertragene Erstsynchronisier-
+ungen" -- das Muster verlangt bewusst explizit das Wort "segmente"/
+"segments" direkt danach, um diese zweite, andersartige Zeile NICHT
+zu treffen. ``.`` statt literalem ``ü`` deckt beide moeglichen
+Kodierungen (cp850 vs. utf-8) der Windows-Konsolenausgabe ab."""
+
+
+def _tcp_retransmits_lesen() -> int | None:
+    """Liest die kumulative Anzahl neu uebertragener TCP-Segmente
+    (Ticket #75) -- Summenindikator fuer Paketverlust irgendwo auf dem
+    Pfad (noch nicht lokalisiert, aber ein Fruehwarnsignal), ohne aktiv
+    Last zu erzeugen. ``None`` bei Fehler/Timeout/unerwartetem Format.
+    """
+    try:
+        ergebnis = subprocess.run(  # noqa: S603 - festes Kommando, shell=False
+            [_system32("netsh.exe"), "interface", "ipv4", "show", "tcpstats"],
+            capture_output=True,
+            timeout=15,
+            check=False,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    ausgabe = dekodiere_konsolenausgabe(ergebnis.stdout)
+    treffer = _TCP_RETRANSMIT_MUSTER.search(ausgabe)
+    if treffer is None:
+        return None
+    return int(treffer.group(1))
+
+
 @dataclass(slots=True)
 class _SitzungsZustand:
     """Threadsicher geteilter Zustand 'laeuft gerade ein markierter Zeitraum?'."""
@@ -629,6 +664,7 @@ class Monitor:
         """
         rx_vorher: float | None = None
         tx_vorher: float | None = None
+        retransmits_vorher: int | None = None
         with Speicher(self._konfiguration.db_pfad) as speicher:
             while self._warten(SYSTEM_POLL_INTERVALL_S):
                 # Jede Metrik unabhaengig voneinander abfragen -- ein Fehler
@@ -660,3 +696,20 @@ class Monitor:
                     speicher.messung_schreiben(
                         "system", "wlan_signal_pct", float(wlan_signal)
                     )
+
+                try:
+                    retransmits_jetzt = _tcp_retransmits_lesen()
+                except Exception:
+                    logger.exception("TCP-Retransmit-Abruf fehlgeschlagen")
+                    retransmits_jetzt = None
+                if retransmits_jetzt is not None:
+                    if (
+                        retransmits_vorher is not None
+                        and retransmits_jetzt > retransmits_vorher
+                    ):
+                        speicher.messung_schreiben(
+                            "system",
+                            "tcp_retransmits_delta",
+                            float(retransmits_jetzt - retransmits_vorher),
+                        )
+                    retransmits_vorher = retransmits_jetzt
