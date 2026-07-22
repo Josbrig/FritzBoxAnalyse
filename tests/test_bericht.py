@@ -103,6 +103,109 @@ def test_einzelverdikt_erscheint_in_tabelle() -> None:
     assert "2026-07-19T20:00:00+00:00" in html_text
 
 
+# -- Problembericht-Prinzip: gruene Verdikte zusammenfassen (Ticket #64) ----
+
+
+def _gruen(delta_ts: str) -> EinzelVerdikt:
+    return EinzelVerdikt(
+        delta_ts=delta_ts,
+        ampel=Ampel.GRUEN,
+        bezeichnung="Leitung war stabil",
+        klartext="x",
+    )
+
+
+def _rot(delta_ts: str) -> EinzelVerdikt:
+    return EinzelVerdikt(
+        delta_ts=delta_ts, ampel=Ampel.ROT, bezeichnung="Leitung/Provider", klartext="x"
+    )
+
+
+def test_verdikt_tabelle_einzelnes_gruenes_verdikt_bleibt_einzeln() -> None:
+    # Ein einzelnes gruenes Verdikt bietet keinen Vorteil durch Sammlung.
+    verdikt = GesamtVerdikt(
+        einzelverdikte=(_gruen("2026-07-19T20:00:00+00:00"),),
+        mehrheitsbild=Ampel.GRUEN,
+        handlungsempfehlung=None,
+    )
+    html_text = erzeuge_bericht(verdikt, [], {})
+    assert "2026-07-19T20:00:00+00:00" in html_text
+    assert "unauffällig" not in html_text
+
+
+def test_verdikt_tabelle_mehrere_gruene_werden_zusammengefasst() -> None:
+    verdikt = GesamtVerdikt(
+        einzelverdikte=(
+            _gruen("2026-07-19T20:00:00+00:00"),
+            _gruen("2026-07-19T21:00:00+00:00"),
+            _gruen("2026-07-19T22:00:00+00:00"),
+        ),
+        mehrheitsbild=Ampel.GRUEN,
+        handlungsempfehlung=None,
+    )
+    html_text = erzeuge_bericht(verdikt, [], {})
+    assert "3× Leitung war stabil" in html_text
+    # Alle drei Zeitpunkte bleiben in der Sammelzeile nachvollziehbar.
+    assert "2026-07-19T20:00:00+00:00" in html_text
+    assert "2026-07-19T21:00:00+00:00" in html_text
+    assert "2026-07-19T22:00:00+00:00" in html_text
+    # Keine drei einzelnen Tabellenzeilen fuer die gruenen Verdikte.
+    assert html_text.count('style="color:#2e7d32"') == 1
+
+
+def test_verdikt_tabelle_rote_verdikte_bleiben_immer_einzeln() -> None:
+    verdikt = GesamtVerdikt(
+        einzelverdikte=(
+            _gruen("2026-07-19T20:00:00+00:00"),
+            _gruen("2026-07-19T21:00:00+00:00"),
+            _rot("2026-07-19T22:00:00+00:00"),
+            _rot("2026-07-19T23:00:00+00:00"),
+        ),
+        mehrheitsbild=Ampel.GRUEN,
+        handlungsempfehlung=None,
+    )
+    html_text = erzeuge_bericht(verdikt, [], {})
+    assert "2× Leitung war stabil" in html_text
+    # Beide roten Verdikte bleiben als eigene Zeilen erhalten.
+    assert html_text.count('style="color:#c62828"') == 2
+
+
+def test_verdikt_tabelle_ueberwachungsluecken_bleiben_unabhaengig() -> None:
+    # Regressionstest: die Verdichtung gruener Verdikte darf den
+    # Ueberwachungsluecken-Abschnitt nicht beruehren/vermischen.
+    poll_erfolg = [
+        Messung(
+            ts="2026-07-19T19:00:00+00:00",
+            quelle="fritzbox",
+            metrik="poll_erfolg",
+            wert=1.0,
+        ),
+        Messung(
+            ts="2026-07-19T20:00:00+00:00",
+            quelle="fritzbox",
+            metrik="poll_erfolg",
+            wert=1.0,
+        ),
+    ]
+    verdikt = GesamtVerdikt(
+        einzelverdikte=(
+            _gruen("2026-07-19T20:05:00+00:00"),
+            _gruen("2026-07-19T20:10:00+00:00"),
+        ),
+        mehrheitsbild=Ampel.GRUEN,
+        handlungsempfehlung=None,
+    )
+    html_text = erzeuge_bericht(
+        verdikt, [], {}, poll_erfolg_messungen=poll_erfolg
+    )
+    assert "Überwachungslücken" in html_text
+    assert "2× Leitung war stabil" in html_text
+    # Die beiden Abschnitte erscheinen getrennt (Luecken-Ueberschrift kommt
+    # nicht innerhalb der Verdikt-Tabelle vor).
+    tabellen_bereich = html_text.split("<h2>Einzel-Verdikte</h2>")[1]
+    assert "Überwachungslücken" not in tabellen_bereich
+
+
 def test_ausschlaggebendes_ereignis_zeigt_details() -> None:
     ausschlaggebend = Ereignis(
         ts="2026-07-19T20:00:05+00:00",

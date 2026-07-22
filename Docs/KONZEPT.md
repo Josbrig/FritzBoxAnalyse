@@ -147,6 +147,7 @@ Das **Gesamt-Verdikt** des Berichts aggregiert alle Delta-Ereignisse des Auswert
 
 - Knopf „Bericht erstellen" → HTML-Datei auf dem Desktop (`Leitungsbericht_JJJJ-MM-TT.html`), öffnet sich direkt im Browser.
 - Aufbau: ① Gesamt-Verdikt in zwei Sätzen Alltagssprache, ② Zeitstrahl je Spielabend (SVG: Spielsitzung als Balken, Delta-Ereignisse als Marker, Leitungs-Ereignisse als Marker darüber), ③ Tabelle der Einzel-Verdikte, ④ einklappbarer Rohdaten-Anhang für den versierten Leser (Sync-Raten, Fehlerzähler-Verläufe, Ping-Statistik).
+- **Problembericht-Prinzip (Ticket #64, ab v2.7):** Der Bericht ist auf Problemdiagnose ausgerichtet, nicht auf ein lückenloses Protokoll. In der Tabelle der Einzel-Verdikte (③) bleiben rote/gelbe Verdikte (tatsächliche Auffälligkeiten) immer einzeln mit vollen Details sichtbar; grüne Verdikte („Leitung war stabil") werden ab zwei gleichlautenden Einträgen zu einer Sammelzeile zusammengefasst (Anzahl + alle Zeitpunkte, aber keine eigene Zeile pro Ereignis). Überwachungslücken (§5.1, §6.2) bleiben davon strikt unberührt und immer als eigener, unabhängiger Abschnitt sichtbar — „keine Störung erkannt" und „nicht überwacht" sind zwei verschiedene Aussagen und dürfen im Bericht niemals verschmelzen oder verwechselbar werden.
 
 ---
 
