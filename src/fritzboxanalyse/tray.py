@@ -100,16 +100,27 @@ class TrayZustand:
     """Reine Zustandslogik fuer das Tray-Icon; ohne GUI-Abhaengigkeit testbar.
 
     ``jetzt`` ist injizierbar (Standard: :func:`time.monotonic`), damit
-    Tests ohne echtes Warten auskommen.
+    Tests ohne echtes Warten auskommen. ``wanduhr`` ist getrennt injizierbar
+    (Standard: ``lambda: datetime.now(UTC)``) -- ``time.monotonic()`` liefert
+    bewusst keine Wanduhrzeit (nur eine monotone Sekundenzahl fuer
+    Intervall-/Schwellwertvergleiche, unempfindlich gegen Systemuhr-
+    Verstellung), fuer die Anzeige "seit HH:MM" (Ticket #55) wird aber eine
+    echte Uhrzeit gebraucht -- daher zwei getrennte Zeitquellen statt eine
+    fuer beide Zwecke zu ueberladen.
     """
 
     jetzt: Callable[[], float] = field(default=time.monotonic)
+    wanduhr: Callable[[], datetime] = field(default=lambda: datetime.now(UTC))
     _letzte_auffaelligkeit: float | None = field(default=None, init=False)
     _letzter_erfolgreicher_poll: float | None = field(default=None, init=False)
+    _letzter_erfolgreicher_poll_wanduhr: datetime | None = field(
+        default=None, init=False
+    )
 
     def poll_erfolgreich(self) -> None:
         """Meldet einen erfolgreichen FritzBox-Poll (Erreichbarkeit)."""
         self._letzter_erfolgreicher_poll = self.jetzt()
+        self._letzter_erfolgreicher_poll_wanduhr = self.wanduhr()
 
     def ereignis_gemeldet(self, typ: EreignisTyp) -> None:
         """Meldet ein waehrend des Betriebs erkanntes Ereignis."""
@@ -149,6 +160,20 @@ class TrayZustand:
                 return "Kurz eine Auffaelligkeit auf der Leitung - wird beobachtet."
             case Ampel.GRAU:
                 return "Deine FritzBox ist seit laengerem nicht erreichbar."
+
+    def ueberwachung_unterbrochen_seit_text(self) -> str | None:
+        """``"seit HH:MM"`` seit dem letzten erfolgreichen Poll, oder ``None``.
+
+        Liefert nur einen Text, waehrend :attr:`dauerhaft_nicht_erreichbar`
+        gilt (Ticket #55) -- Grundlage fuer den Warnzusatz im "Verbunden
+        als"-Label, das bisher (vor #55) nie auf den Live-Ueberwachungs-
+        zustand reagierte, selbst wenn die Ampel schon laengst grau war.
+        """
+        if not self.dauerhaft_nicht_erreichbar:
+            return None
+        if self._letzter_erfolgreicher_poll_wanduhr is None:
+            return "seit Programmstart"
+        return f"seit {self._letzter_erfolgreicher_poll_wanduhr.strftime('%H:%M')}"
 
 
 def delta_knopf_gedrueckt(db_pfad: Path) -> None:
@@ -768,11 +793,25 @@ class HauptFenster:
         self._fenster.mainloop()
 
     def _benutzer_text(self) -> str:
-        """Text fuer das Benutzer-Label (Akzeptanzkriterium (a))."""
+        """Text fuer das Benutzer-Label (Akzeptanzkriterium (a)).
+
+        Reagiert seit Ticket #55 auf den Live-Ueberwachungszustand: bleiben
+        erfolgreiche Polls ueber die Schwelle (§6.2, ``NICHT_ERREICHBAR_
+        SCHWELLE_S``) aus, wird das statt eines dauerhaft unveraenderten
+        "Verbunden als: X" um einen Warnzusatz ergaenzt -- vorher zeigte
+        dieses Label immer denselben Text, selbst wenn die Ueberwachung
+        laengst nicht mehr aktiv war (Nutzerfeedback 2026-07-21: "es stand
+        die ganze Zeit Verbunden als ..., das laesst mich vermuten/sicher
+        sein, dass ueberwacht wurde" -- ohne belastbaren Beleg dafuer).
+        """
         if self._konfiguration is None:
             return ""
         benutzer = self._konfiguration.fritzbox_benutzer
-        return f"Verbunden als: {benutzer or '(Standardbenutzer)'}"
+        text = f"Verbunden als: {benutzer or '(Standardbenutzer)'}"
+        unterbrochen_seit = self._zustand.ueberwachung_unterbrochen_seit_text()
+        if unterbrochen_seit is not None:
+            text += f" -- Ueberwachung unterbrochen ({unterbrochen_seit})"
+        return text
 
     def _login_dialog_oeffnen(self) -> None:
         """Oeffnet den Re-Login-Dialog (Akzeptanzkriterium (b))."""
@@ -838,15 +877,19 @@ class HauptFenster:
                     ergebnis.benutzer)
 
     def _aktualisieren_periodisch(self) -> None:
-        """Aktualisiert den Ampel-Satz und plant den naechsten Aufruf erneut.
+        """Aktualisiert Ampel-Satz und Benutzer-Label, plant sich selbst erneut.
 
         Schliesst die in Ticket #47 (Punkt 5) benannte Luecke: bisher
         wurde ``TrayZustand``/Ampel nirgends periodisch neu gezeichnet.
         ``tkinter.after()`` ist der uebliche, non-blocking Mechanismus
         dafuer (laeuft im selben Thread wie ``mainloop()``, keine
-        Thread-Synchronisation noetig).
+        Thread-Synchronisation noetig). Seit Ticket #55 wird hier zusaetzlich
+        ``_benutzer_label`` aktualisiert -- ohne das wuerde der neue
+        Warnzusatz aus ``_benutzer_text()`` nie automatisch erscheinen,
+        sondern nur zufaellig bei einer anderen Aktion (z. B. Login-Wechsel).
         """
         self._status_label.config(text=self._zustand.status_satz())
+        self._benutzer_label.config(text=self._benutzer_text())
         self._fenster.after(AMPEL_AKTUALISIERUNG_MS, self._aktualisieren_periodisch)
 
     def _beenden(self) -> None:
