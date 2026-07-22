@@ -27,13 +27,20 @@ da sie in der Datenbank ohnehin nie gespeichert werden (siehe
 import html
 import logging
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fritzboxanalyse.korrelation import Ampel, GesamtVerdikt
+from fritzboxanalyse.monitor import FRITZBOX_POLL_INTERVALL_S
 from fritzboxanalyse.speicher import Ereignis, Messung, Sitzung
 
-__all__ = ["erzeuge_bericht", "maskiere_ip", "schreibe_bericht"]
+__all__ = [
+    "erzeuge_bericht",
+    "maskiere_ip",
+    "schreibe_bericht",
+    "ueberwachungsluecken_finden",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -59,10 +66,52 @@ def maskiere_ip(ip: str) -> str:
     return f"{treffer.group(1)}.xxx"
 
 
-_ZEITSTRAHL_HOEHE = 110
+UEBERWACHUNGSLUECKE_SCHWELLE_S = 2 * FRITZBOX_POLL_INTERVALL_S
+"""Ab diesem Abstand zwischen zwei ``poll_erfolg``-Messungen gilt der
+Zwischenraum als Ueberwachungsluecke (Ticket #52/#56). Faktor 2 statt exakt
+``FRITZBOX_POLL_INTERVALL_S``, damit ein einzelner, betriebstypisch leicht
+verzoegerter Poll (Scheduling-Jitter, kurzzeitige Systemlast) nicht bereits
+als Luecke gemeldet wird -- erst ein tatsaechlich ausgebliebener Poll
+(mindestens ein komplettes Intervall zusaetzlich) zaehlt."""
+
+
+def ueberwachungsluecken_finden(
+    poll_erfolg_messungen: list[Messung],
+    schwelle_s: float = UEBERWACHUNGSLUECKE_SCHWELLE_S,
+) -> list[tuple[datetime, datetime]]:
+    """Findet Zeitfenster ohne ``poll_erfolg``-Messwert (Ueberwachungsluecken).
+
+    Reine Funktion (kein IO), analog zum Rest dieses Moduls. Erwartet
+    chronologisch sortierte Messungen (wie ``Speicher.messungen_lesen``
+    liefert, ``ORDER BY ts``) -- sortiert defensiv trotzdem selbst, da eine
+    falsche Reihenfolge sonst stillschweigend falsche Luecken erzeugen
+    wuerde, statt sichtbar zu scheitern.
+
+    Liefert eine Liste von (Beginn, Ende)-Zeitpunkten je Luecke. Weniger als
+    zwei Messungen ergeben per Definition keine erkennbare Luecke (es gibt
+    nichts, wogegen ein Abstand gemessen werden koennte) -- das ist bewusst
+    kein Fehlerfall (z. B. ganz am Anfang der Ueberwachung), sondern liefert
+    einfach eine leere Liste.
+    """
+    if len(poll_erfolg_messungen) < 2:
+        return []
+    sortiert = sorted(poll_erfolg_messungen, key=lambda m: m.ts)
+    luecken: list[tuple[datetime, datetime]] = []
+    for vorher, nachher in zip(sortiert, sortiert[1:], strict=False):
+        start = _als_datetime(vorher.ts)
+        ende = _als_datetime(nachher.ts)
+        if (ende - start).total_seconds() > schwelle_s:
+            luecken.append((start, ende))
+    return luecken
+
+
+_ZEITSTRAHL_HOEHE = 170
 _ZEITSTRAHL_BALKEN_Y = 30
 _ZEITSTRAHL_LEITUNG_Y = 12
 _ZEITSTRAHL_ACHSE_Y = 70
+_ZEITSTRAHL_LUECKE_Y = 60
+_ZEITSTRAHL_QUALITAET_Y = 100
+_ZEITSTRAHL_QUALITAET_HOEHE = 40
 
 # Mindestabstand (SVG-Einheiten) einer Stundenmarke vom rechten Rand, ab dem
 # sie ausgelassen wird -- verhindert eine Ueberlappung mit der rechtsbuendigen
@@ -99,14 +148,21 @@ def _zeitstrahl_svg(
     sitzungen: list[Sitzung],
     verdikt: GesamtVerdikt,
     leitungs_ereignisse: list[Ereignis],
+    ueberwachungsluecken: list[tuple[datetime, datetime]] | None = None,
+    qualitaet_messungen: list[Messung] | None = None,
 ) -> str:
-    if not sitzungen:
+    ueberwachungsluecken = ueberwachungsluecken or []
+    qualitaet_messungen = qualitaet_messungen or []
+    if not sitzungen and not ueberwachungsluecken and not qualitaet_messungen:
         return "<p>Keine Spielsitzungen im Auswertungszeitraum.</p>"
     zeiten = [_als_datetime(s.start) for s in sitzungen] + [
         _als_datetime(s.ende) for s in sitzungen if s.ende
     ]
     zeiten += [_als_datetime(v.delta_ts) for v in verdikt.einzelverdikte]
     zeiten += [_als_datetime(e.ts) for e in leitungs_ereignisse]
+    zeiten += [beginn for beginn, _ in ueberwachungsluecken]
+    zeiten += [ende for _, ende in ueberwachungsluecken]
+    zeiten += [_als_datetime(m.ts) for m in qualitaet_messungen]
     start = min(zeiten)
     ende = max(zeiten)
     spanne_s = max((ende - start).total_seconds(), 1.0)
@@ -155,6 +211,23 @@ def _zeitstrahl_svg(
             f' width="6" height="6" fill="{_LEITUNGSEREIGNIS_FARBE}">'
             f"<title>{titel}</title></rect>"
         )
+    # Ueberwachungsluecken als graue Balken zwischen Leitungsereignissen und
+    # Zeitachse (Ticket #52/#56): macht sichtbar, dass in diesem Zeitraum
+    # NICHT gemessen wurde -- ohne diese Reihe waere ein gruenes
+    # Gesamt-Verdikt nicht von "gar nicht ueberwacht" unterscheidbar.
+    for beginn, luecken_ende in ueberwachungsluecken:
+        x1 = x_dt(beginn)
+        x2 = x_dt(luecken_ende)
+        dauer_min = round((luecken_ende - beginn).total_seconds() / 60)
+        titel = html.escape(
+            f"Ueberwachung unterbrochen: {beginn.strftime('%H:%M')} bis"
+            f" {luecken_ende.strftime('%H:%M')} (ca. {dauer_min} Min.)"
+        )
+        teile.append(
+            f'<rect x="{x1:.1f}" y="{_ZEITSTRAHL_LUECKE_Y}"'
+            f' width="{max(x2 - x1, 2):.1f}" height="6" fill="#757575">'
+            f"<title>{titel}</title></rect>"
+        )
     # Zeitachse: Grundlinie plus beschriftete Stundenmarken, damit der
     # Zeitstrahl ohne Blick in die Tabelle lesbar ist (Nutzer-Feedback).
     teile.append(
@@ -187,7 +260,44 @@ def _zeitstrahl_svg(
         f'<text x="{breite - 10}" y="14" text-anchor="end" fill="#555">'
         f"{html.escape(ende.strftime('%d.%m.%Y %H:%M'))}</text>"
     )
+    if qualitaet_messungen:
+        teile.append(_qualitaetsgraph_svg(qualitaet_messungen, x, breite))
     teile.append("</svg>")
+    return "".join(teile)
+
+
+def _qualitaetsgraph_svg(
+    qualitaet_messungen: list[Messung], x: Callable[[str], float], breite: int
+) -> str:
+    """RTT-Verlauf als Linie unterhalb des Zeitstrahls (Ergaenzung Jörg
+    2026-07-21 zu Ticket #52/#56): macht die Verbindungsqualitaet ueber die
+    Zeit sichtbar, nicht nur einzelne Ereignis-Marker. Nutzt dieselbe
+    x-Projektion wie der Rest des Zeitstrahls, damit beide Reihen exakt
+    untereinander ausgerichtet sind.
+    """
+    sortiert = sorted(qualitaet_messungen, key=lambda m: m.ts)
+    werte = [m.wert for m in sortiert]
+    minimum = min(werte)
+    maximum = max(werte)
+    spanne = max(maximum - minimum, 1.0)
+
+    def y(wert: float) -> float:
+        anteil = (wert - minimum) / spanne
+        # Hoehere RTT = schlechtere Qualitaet = weiter UNTEN im Graph
+        # (uebliche Lesart "oben ist gut"), daher (1 - anteil).
+        return _ZEITSTRAHL_QUALITAET_Y + (1 - anteil) * _ZEITSTRAHL_QUALITAET_HOEHE
+
+    punkte = " ".join(
+        f"{x(m.ts):.1f},{y(m.wert):.1f}" for m in sortiert
+    )
+    teile = [
+        f'<line x1="10" y1="{_ZEITSTRAHL_QUALITAET_Y}"'
+        f' x2="{breite - 10}" y2="{_ZEITSTRAHL_QUALITAET_Y}" stroke="#ddd" />',
+        f'<text x="10" y="{_ZEITSTRAHL_QUALITAET_Y - 4}" fill="#555">'
+        f"Verbindungsqualitaet (Ping-Laufzeit, ms)</text>",
+        f'<polyline points="{punkte}" fill="none" stroke="#1565c0"'
+        f' stroke-width="1.5" />',
+    ]
     return "".join(teile)
 
 
@@ -299,6 +409,32 @@ def _rohdaten_anhang(messungen: dict[str, list[Messung]]) -> str:
     )
 
 
+def _ueberwachungsluecken_text(
+    luecken: list[tuple[datetime, datetime]],
+) -> str:
+    """Textabschnitt fuer erkannte Ueberwachungsluecken (Ticket #52/#56).
+
+    Leere Liste liefert einen leeren String (kein Abschnitt), nicht "keine
+    Luecken gefunden" -- ein Bericht ohne jede Luecke soll nicht durch einen
+    zusaetzlichen, im Normalfall immer gleichen Absatz aufgeblaeht werden;
+    das Fehlen des Abschnitts ist selbst schon die Aussage.
+    """
+    if not luecken:
+        return ""
+    zeilen = "".join(
+        f"<li>{html.escape(beginn.strftime('%d.%m.%Y %H:%M'))} bis"
+        f" {html.escape(ende.strftime('%d.%m.%Y %H:%M'))}"
+        f" (ca. {round((ende - beginn).total_seconds() / 60)} Minuten)</li>"
+        for beginn, ende in luecken
+    )
+    return (
+        "<h2>Überwachungslücken</h2>"
+        "<p>In folgenden Zeiträumen hat das Programm nicht gemessen —"
+        " das Gesamt-Verdikt sagt für diese Zeiträume nichts aus:</p>"
+        f"<ul>{zeilen}</ul>"
+    )
+
+
 def _gesamt_verdikt_text(verdikt: GesamtVerdikt) -> str:
     """Mindestens zwei Saetze Alltagssprache (KONZEPT.md §6.3): der
     Kernverdikt-Klartext (kann selbst schon mehrsaetzig sein) gefolgt von
@@ -333,6 +469,8 @@ def erzeuge_bericht(
     leitungs_ereignisse: list[Ereignis] | None = None,
     oeffentliche_ip: str | None = None,
     erzeugt_am: str | None = None,
+    poll_erfolg_messungen: list[Messung] | None = None,
+    qualitaet_messungen: list[Messung] | None = None,
 ) -> str:
     """Baut den vollständigen HTML-Bericht als String (kein IO).
 
@@ -343,8 +481,20 @@ def erzeuge_bericht(
     (KONZEPT.md §6.3). Delta-Ereignisse (``delta_manuell``/
     ``delta_verdacht``) gehoeren dort nicht hinein, da sie bereits ueber
     ``verdikt.einzelverdikte`` abgedeckt sind.
+
+    ``poll_erfolg_messungen`` (Ticket #52/#56) sind die Herzschlag-
+    Messwerte aus ``monitor.py`` (Ticket #54) -- daraus werden Ueber-
+    wachungsluecken ermittelt und im Zeitstrahl sowie als Text ausgewiesen,
+    damit ein gruenes Gesamt-Verdikt nicht faelschlich als "durchgehend
+    ueberwacht" verstanden werden kann. ``qualitaet_messungen`` (Ergaenzung
+    Jörg 2026-07-21) sind RTT-Messungen (z. B. ``ping:fritz.box``), die als
+    Verlaufslinie parallel zum Zeitstrahl dargestellt werden. Beide optional
+    (``None``/leer bedeutet: entsprechender Bereich wird ausgelassen).
     """
     leitungs_ereignisse = leitungs_ereignisse or []
+    poll_erfolg_messungen = poll_erfolg_messungen or []
+    qualitaet_messungen = qualitaet_messungen or []
+    ueberwachungsluecken = ueberwachungsluecken_finden(poll_erfolg_messungen)
     erzeugt_am = erzeugt_am or datetime.now(UTC).isoformat(timespec="seconds")
     ip_zeile = ""
     if oeffentliche_ip:
@@ -354,6 +504,7 @@ def erzeuge_bericht(
     if verdikt.handlungsempfehlung:
         empfehlung_text = html.escape(verdikt.handlungsempfehlung)
         empfehlung_zeile = f"<h2>Empfehlung</h2><p>{empfehlung_text}</p>"
+    luecken_zeile = _ueberwachungsluecken_text(ueberwachungsluecken)
     return f"""<!DOCTYPE html>
 <html lang="de">
 <head>
@@ -374,7 +525,10 @@ details {{ margin-top: 2em; }}
 <h2>Gesamt-Verdikt</h2>
 <p>{html.escape(_gesamt_verdikt_text(verdikt))}</p>
 <h2>Zeitstrahl</h2>
-{_zeitstrahl_svg(sitzungen, verdikt, leitungs_ereignisse)}
+{_zeitstrahl_svg(
+    sitzungen, verdikt, leitungs_ereignisse, ueberwachungsluecken, qualitaet_messungen
+)}
+{luecken_zeile}
 <h2>Einzel-Verdikte</h2>
 {_verdikt_tabelle(verdikt)}
 {empfehlung_zeile}

@@ -271,6 +271,22 @@ def bericht_erstellen(
                 continue
             label = metrik if quelle == "fritzbox" else f"{metrik} ({quelle})"
             messungen[label] = werte
+        # poll_erfolg (Ticket #54) absichtlich NICHT ueber
+        # MESSUNG_QUELLEN_METRIKEN gelesen -- diese Liste speist den
+        # Rohdaten-ANHANG (fuer Fortgeschrittene), waehrend poll_erfolg fuer
+        # die Ueberwachungsluecken-Erkennung (Ticket #52/#56) gebraucht
+        # wird, einen eigenen, nicht dafuer vorgesehenen Zweck. Eigene,
+        # separate Abfrage haelt beide Verwendungen sauber getrennt.
+        poll_erfolg_messungen = [
+            w
+            for w in speicher.messungen_lesen("poll_erfolg", von_ts, bis_ts)
+            if w.quelle == "fritzbox"
+        ]
+        qualitaet_messungen = [
+            w
+            for w in speicher.messungen_lesen("rtt_ms", von_ts, bis_ts)
+            if w.quelle == "ping:fritz.box"
+        ]
     sitzungen = [s for s in alle_sitzungen if _sitzung_im_zeitraum(s, von_ts, bis_ts)]
     verdikt = korrelieren(ereignisse)
     delta_typen = {EreignisTyp.DELTA_MANUELL, EreignisTyp.DELTA_VERDACHT}
@@ -280,6 +296,8 @@ def bericht_erstellen(
         sitzungen,
         messungen,
         leitungs_ereignisse=leitungs_ereignisse,
+        poll_erfolg_messungen=poll_erfolg_messungen,
+        qualitaet_messungen=qualitaet_messungen,
     )
     # schreibe_bericht() legt das Zielverzeichnis nicht selbst an (siehe
     # bericht.py) -- unter %USERPROFILE%\Desktop ist das im Normalfall

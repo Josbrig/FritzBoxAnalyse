@@ -238,6 +238,42 @@ def test_bericht_erstellen_ohne_daten_erzeugt_trotzdem_datei(tmp_path: Path) -> 
     assert pfad.is_file()
 
 
+def test_bericht_erstellen_liest_ueberwachungsluecken_aus_poll_erfolg(
+    tmp_path: Path,
+) -> None:
+    # Ticket #56: poll_erfolg (Ticket #54) wird gelesen und Luecken werden
+    # im erzeugten Bericht ausgewiesen -- unabhaengig von den Metriken in
+    # MESSUNG_QUELLEN_METRIKEN (die den Rohdaten-Anhang speisen, nicht die
+    # Luecken-Erkennung).
+    db_pfad = tmp_path / "daten.sqlite"
+    with Speicher(db_pfad) as sp:
+        sp.messung_schreiben(
+            "fritzbox", "poll_erfolg", 1.0, ts="2026-07-20T09:00:00+00:00"
+        )
+        sp.messung_schreiben(
+            "fritzbox", "poll_erfolg", 1.0, ts="2026-07-20T11:00:00+00:00"
+        )
+    pfad = bericht_erstellen(db_pfad, tmp_path / "Desktop", jetzt=_JETZT)
+    inhalt = pfad.read_text(encoding="utf-8")
+    assert "Überwachungslücken" in inhalt
+
+
+def test_bericht_erstellen_liest_qualitaet_aus_ping_fritz_box(
+    tmp_path: Path,
+) -> None:
+    db_pfad = tmp_path / "daten.sqlite"
+    with Speicher(db_pfad) as sp:
+        sp.messung_schreiben(
+            "ping:fritz.box", "rtt_ms", 3.0, ts="2026-07-20T09:00:00+00:00"
+        )
+        sp.messung_schreiben(
+            "ping:fritz.box", "rtt_ms", 4.0, ts="2026-07-20T09:00:10+00:00"
+        )
+    pfad = bericht_erstellen(db_pfad, tmp_path / "Desktop", jetzt=_JETZT)
+    inhalt = pfad.read_text(encoding="utf-8")
+    assert "<polyline" in inhalt
+
+
 class _FakeOeffner:
     """Faelscht ``webbrowser.open`` fuer den Bericht-Knopf-Callback."""
 
