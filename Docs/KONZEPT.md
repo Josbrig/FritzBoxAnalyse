@@ -1,25 +1,28 @@
-# FritzBox-Analyse – Konzept
+# FritzBox-Leitungsdiagnose – Konzept
 
 **Arbeitstitel:** LeitungsWächter (endgültiger Name offen)
-**Stand:** 2026-07-18
+**Stand:** 2026-07-22
 **Zweck dieses Dokuments:** Vollständige Vorgabe für die Implementierung durch einen Agenten. Alle Entscheidungen, die der Implementierer nicht selbst treffen soll, stehen hier. Offene Punkte sind am Ende gesammelt.
 
 ---
 
-## 1. Ausgangslage und Diagnosefrage
+## 1. Zweck und Diagnosefrage
 
-Drei Spieler (Eckernförde, Bargteheide, Hannover) spielen gemeinsam *Tom Clancy's The Division 2*. Nur der Spieler in Eckernförde erhält pro Abend 1–3 Verbindungsabbrüche mit Fehlercode **Delta-03** („Verbindung zu den Servern verloren"), stets **zu Beginn** des Spieleabends; danach läuft die Verbindung stundenlang stabil. Das Muster besteht seit Jahren.
+Das Tool überwacht dauerhaft die Internetverbindung eines Anschlusses hinter einer **AVM FritzBox** und dient zwei Zielen:
 
-Da alle drei in derselben Session auf demselben Ubisoft-Server spielen, scheidet der Regionalserver als Ursache aus. Die Ursache liegt auf dem individuellen Pfad: PC → Heimnetz → FritzBox → Provider-Zugangsnetz.
+1. **Ein Verbindungsproblem zeitnah erkennen** und es im Nachhinein **exakt zeitlich verorten** (wann genau trat es auf, wie lange dauerte es).
+2. **Ursache und Ort des Problems eingrenzen** – also feststellen, an welchem Abschnitt der Kette das Problem entsteht: **PC → WLAN/Heimnetz → FritzBox → DSL-/Kabelleitung → Provider/Zugangsnetz → weiteres Internet/Gegenstelle**. Damit weiß der Nutzer, **wo** das Problem zu beheben ist, statt blind bei allen Beteiligten zu suchen.
 
-**Die eine Frage, die das Tool beantworten muss:**
+Ein besonders wichtiger Anwendungsfall: der **beweiskräftige Nachweis, dass die eigene Seite in Ordnung ist**. Wenn die eigene Leitung und das eigene Heimnetz nachweislich sauber sind, das Problem aber besteht, liegt es an der Gegenstelle bzw. deren Infrastruktur – und der Bericht belegt das, sodass man dem Betreiber des anderen Systems sagen kann: „Bei mir ist alles in Ordnung, sieh bei deinem System nach."
 
-> Fällt zum Zeitpunkt eines Delta-Fehlers die Internetverbindung der FritzBox aus (Neusynchronisation, Reconnect, Fehler-Burst auf der Leitung) – **oder bleibt sie stabil**?
+**Die eine Frage, die das Tool zu jedem beobachteten Verbindungsproblem beantworten muss:**
 
-- Verbindung fiel aus → Ursache ist **Leitung/Provider** (typisch: grenzwertiger Störabstand, Leitung pendelt sich unter Abendlast erst ein). Handlungsempfehlung: Provider-Störungsmeldung mit den gesammelten Belegen.
-- Verbindung blieb stabil → Abriss auf höherer Ebene, Fokus auf **NAT/DS-Lite/CG-NAT** oder Heimnetz (WLAN/Powerline). Handlungsempfehlung: NAT-Typ, UPnP/Portfreigaben, ggf. Dual-Stack beantragen.
+> Fällt zum Zeitpunkt eines beobachteten Problems die Internetverbindung der FritzBox tatsächlich aus (Neusynchronisation, Reconnect, Fehler-Burst auf der Leitung) – **oder bleibt sie stabil**? Und falls sie ausfällt: **an welchem Abschnitt der Kette**?
 
-Diese Unterscheidung halbiert den Suchraum. Alles Weitere ist Beiwerk.
+- Verbindung fiel auf der Leitung aus → Ursache ist **Leitung/Provider** (typisch: grenzwertiger Störabstand, Leitung pendelt sich unter Last erst ein). Handlungsempfehlung: Provider-Störungsmeldung mit den gesammelten Belegen.
+- Verbindung blieb stabil → das Problem liegt auf höherer Ebene bzw. außerhalb der eigenen Leitung: **Heimnetz (WLAN/Powerline/PC)**, **NAT/DS-Lite/CG-NAT** oder die **Gegenstelle**. Handlungsempfehlung je nach eingegrenztem Ort.
+
+Diese Unterscheidung und die Ortsbestimmung sind der Kern; alles Weitere ist Beiwerk.
 
 ---
 
@@ -30,8 +33,8 @@ Der Nutzer ist ein **technischer Laie** ohne Interesse an Netzwerktechnik. Darau
 1. **Eine einzige EXE**, keine Python-Installation, keine Abhängigkeiten, kein Installer mit Optionen. Doppelklick → läuft.
 2. **Ersteinrichtung als Assistent mit maximal drei Schritten** (siehe §6.1). Kein Fachvokabular: nicht „TR-064-Endpunkt", sondern „Verbindung zu deiner FritzBox".
 3. **Ampellogik statt Zahlen.** Der Nutzer sieht Grün/Gelb/Rot und einen Satz in Alltagssprache. Rohdaten existieren, sind aber hinter „Details" verborgen.
-4. **Ein großer Knopf für den Ernstfall:** „Delta-Fehler ist gerade passiert!" – ein Klick, fertig. Das ist die einzige aktive Handlung, die der Nutzer im Betrieb je ausführen muss (und selbst die ist optional, siehe §5.4).
-5. **Der Bericht erklärt sich selbst** und ist als HTML-Datei per Messenger an die Mitspieler (die technisch versierten Freunde) weiterleitbar. Adressat des Berichts ist der versierte Freund, Adressat der Oberfläche der Laie.
+4. **Ein großer Knopf für den Ernstfall:** „Störung jetzt markieren" – ein Klick, wenn dem Nutzer gerade ein Problem auffällt. Das ist die einzige aktive Handlung, die der Nutzer im Betrieb je ausführen muss (und selbst die ist optional, siehe §5.4).
+5. **Der Bericht erklärt sich selbst** und ist als HTML-Datei weiterleitbar – an eine technisch versierte Person oder an den Betreiber der Gegenstelle, um das eigene System zu entlasten. Adressat des Berichts ist der versierte Leser, Adressat der Oberfläche der Laie.
 6. Keine Cloud, kein Konto, keine Telemetrie. Alle Daten bleiben lokal.
 
 ---
@@ -42,9 +45,9 @@ Der Nutzer ist ein **technischer Laie** ohne Interesse an Netzwerktechnik. Darau
 
 - Hintergrund-Monitor (Tray-Icon), pollt die FritzBox und führt einen Ping-Monitor (Details §5).
 - Erkennung und Protokollierung von: WAN-Reconnects, DSL-Neusynchronisationen, Änderung der öffentlichen IP, CRC/FEC-Fehler-Bursts, Ping-Ausfällen/Latenzspitzen.
-- Erkennung, ob The Division 2 läuft (Prozessname), zur Markierung von „Spielabend"-Zeiträumen.
-- Delta-Knopf zur manuellen Zeitstempelung.
-- Korrelation Delta-Ereignis ↔ Leitungs-Ereignis (±2-Minuten-Fenster) mit klarem Verdikt.
+- **Optionaler Anwendungs-Marker:** Erkennung, ob eine frei konfigurierbare Anwendung (Prozessname) läuft, zur Hervorhebung des zugehörigen Nutzungszeitraums im Bericht. Rein optional – die Leitungsüberwachung läuft unabhängig davon durchgehend.
+- Störungs-Marker zur manuellen Zeitstempelung eines beobachteten Problems.
+- Korrelation Vorfall-Marker ↔ Leitungs-Ereignis (±2-Minuten-Fenster) mit klarem Verdikt.
 - HTML-Bericht (Zeitstrahl + Verdikt + Rohdaten-Anhang), erzeugbar per Knopfdruck.
 - Autostart mit Windows (opt-in im Assistenten, Standard: an).
 
@@ -102,30 +105,30 @@ ICMP-Ping (via `ping.exe`-Aufruf, um Adminrechte für Raw Sockets zu vermeiden) 
 2. 1.1.1.1 (Referenz Internet),
 3. 9.9.9.9 (zweite Referenz, gegen Fehlalarm durch Einzelziel-Ausfall).
 
-Abgeleitete Ereignisse: **Paketverlust-Fenster** (≥3 verlorene Pings in Folge je Ziel) und **Latenzspitzen** (RTT > 4× gleitender Median über 5 min). Entscheidend ist die Kombination: FritzBox erreichbar + Internet-Ziele tot ⇒ Leitung; alles tot ⇒ Heimnetz/WLAN; alles erreichbar, aber Delta-Fehler ⇒ höhere Ebene.
+Abgeleitete Ereignisse: **Paketverlust-Fenster** (≥3 verlorene Pings in Folge je Ziel) und **Latenzspitzen** (RTT > 4× gleitender Median über 5 min). Entscheidend ist die Kombination als Ortsbestimmung: FritzBox erreichbar + Internet-Ziele tot ⇒ Leitung/Provider; alles tot ⇒ Heimnetz/WLAN/PC; alles erreichbar, aber trotzdem Problem ⇒ höhere Ebene (NAT/Gegenstelle).
 
-### 5.3 Spiel-Erkennung (alle 30 s)
+### 5.3 Optionaler Anwendungs-Marker (alle 30 s)
 
-Prozessliste auf `TheDivision2.exe` prüfen (Name konfigurierbar in einer INI, da Ubisoft-Connect-/Steam-Varianten abweichen können). Start/Ende werden als „Spielsitzung" gespeichert. Der Bericht wertet primär Zeiträume innerhalb von Spielsitzungen aus.
+Optional prüft das Tool die Prozessliste auf einen **frei konfigurierbaren Prozessnamen** (INI). Läuft dieser Prozess, werden Start/Ende als „markierter Zeitraum" gespeichert; der Bericht kann solche Zeiträume hervorheben. Dies ist ein reines Kontext-Hilfsmittel – die Leitungsüberwachung läuft **durchgehend und unabhängig** davon. Ist kein Prozessname konfiguriert, entfällt dieser Zweig ersatzlos, ohne die Überwachung einzuschränken.
 
-### 5.4 Delta-Knopf und automatischer Verdacht
+### 5.4 Störungs-Marker und automatischer Verdacht
 
-- **Manuell:** Klick auf Tray-Icon → großes Fenster mit einem Knopf „Delta-Fehler jetzt!". Speichert Zeitstempel (Ereignistyp `delta_manuell`).
-- **Automatisch (Zusatznutzen, kein Ersatz):** Fällt während einer Spielsitzung ein Ping-Ausfall oder Reconnect an, wird das Ereignis auch ohne Knopfdruck als `delta_verdacht` markiert. So liefert das Tool selbst dann Ergebnisse, wenn der Laie das Drücken vergisst – damit steht und fällt die Praxistauglichkeit.
+- **Manuell:** Klick auf Tray-Icon → großes Fenster mit einem Knopf „Störung jetzt markieren". Speichert den Zeitstempel eines vom Nutzer beobachteten Problems (Ereignistyp `stoerung_manuell`).
+- **Automatisch (Zusatznutzen, kein Ersatz):** Fällt ein Ping-Ausfall oder Reconnect an, wird das Ereignis auch ohne Knopfdruck als vermuteter Vorfall (`stoerung_vermutet`) markiert. So liefert das Tool selbst dann Ergebnisse, wenn der Nutzer das Markieren vergisst. Ist ein Anwendungs-Marker (§5.3) konfiguriert, kann der automatische Verdacht auf dessen Nutzungszeiträume eingegrenzt werden, um Fehlalarme außerhalb der relevanten Zeit zu vermeiden.
 
 ### 5.5 Korrelation und Verdikt
 
-Für jedes Delta-Ereignis (manuell oder Verdacht) wird ein Fenster von **±120 s** gegen die Leitungs-Ereignisse geprüft:
+Für jeden Vorfall-Marker (manuell oder vermutet) wird ein Fenster von **±120 s** gegen die Leitungs-Ereignisse geprüft:
 
 | Befund im Fenster | Verdikt (Ampel) | Klartext im Bericht |
 |---|---|---|
-| Resync oder Reconnect | 🔴 **Leitung/Provider** | „Deine Internetverbindung ist genau in diesem Moment abgerissen. Das ist ein Fall für deinen Internetanbieter." |
+| Resync oder Reconnect | 🔴 **Leitung/Provider** | „Die Internetverbindung ist genau in diesem Moment abgerissen. Das ist ein Fall für den Internetanbieter." |
 | Fehler-Burst ohne Resync | 🟡 **Leitung grenzwertig** | „Die Leitung hatte Übertragungsfehler, brach aber nicht ganz ab." |
-| Ping-Verlust nur zu Internet-Zielen, FritzBox erreichbar | 🟡 **Provider-Netz** | „Deine FritzBox war erreichbar, das Internet dahinter kurz nicht." |
-| Ping-Verlust auch zur FritzBox | 🟡 **Heimnetz** | „Dein PC hat kurz die FritzBox nicht erreicht – WLAN/Kabel im Haus prüfen." |
-| Nichts von alledem | 🟢 **Leitung war stabil** | „Die Verbindung war zu diesem Zeitpunkt in Ordnung. Die Ursache liegt weiter hinten (Spiel/NAT) – zeig diesen Bericht deinen Mitspielern." |
+| Ping-Verlust nur zu Internet-Zielen, FritzBox erreichbar | 🟡 **Provider-Netz** | „Die FritzBox war erreichbar, das Internet dahinter kurz nicht." |
+| Ping-Verlust auch zur FritzBox | 🟡 **Heimnetz** | „Der PC hat kurz die FritzBox nicht erreicht – WLAN/Kabel im Haus prüfen." |
+| Nichts von alledem | 🟢 **Leitung war stabil** | „Die Verbindung war zu diesem Zeitpunkt nachweislich in Ordnung. Die Ursache liegt außerhalb der eigenen Leitung (NAT oder Gegenstelle) – dieser Bericht belegt das gegenüber Dritten." |
 
-Das **Gesamt-Verdikt** des Berichts aggregiert alle Delta-Ereignisse des Auswertungszeitraums (Mehrheitsbild + Auflistung der Einzelfälle). Ab drei gleichlautenden Einzel-Verdikten formuliert der Bericht eine konkrete Handlungsempfehlung (Textbausteine für die Störungsmeldung beim Provider inklusive Ereignisliste; bzw. NAT-Checkliste).
+Das **Gesamt-Verdikt** des Berichts aggregiert alle Vorfall-Marker des Auswertungszeitraums (Mehrheitsbild + Auflistung der Einzelfälle). Ab drei gleichlautenden Einzel-Verdikten formuliert der Bericht eine konkrete Handlungsempfehlung (Textbausteine für die Störungsmeldung beim Provider inklusive Ereignisliste; bzw. NAT-/Gegenstellen-Checkliste).
 
 ---
 
@@ -133,22 +136,22 @@ Das **Gesamt-Verdikt** des Berichts aggregiert alle Delta-Ereignisse des Auswert
 
 ### 6.1 Ersteinrichtung (einmalig, drei Schritte)
 
-1. **Begrüßung:** Ein Absatz, was das Tool tut („beobachtet deine Internetverbindung, während du spielst, und findet heraus, woran die Delta-Fehler liegen"). Ein Knopf: „Los geht's".
+1. **Begrüßung:** Ein Absatz, was das Tool tut („beobachtet deine Internetverbindung durchgehend und findet heraus, woran Verbindungsprobleme liegen und wo sie entstehen"). Ein Knopf: „Los geht's".
 2. **FritzBox verbinden:** Feld für das FritzBox-Passwort (+ optional Benutzername; Vorbelegung: leer, das Tool probiert die bei FritzOS 7.5+ übliche Benutzerliste über TR-064 `LANConfigSecurity` bzw. den Standardnutzer). Adresse fest `fritz.box` mit Fallback `192.168.178.1`; ein „Erweitert"-Link erlaubt abweichende Adressen. Live-Test mit deutlichem Erfolg/Fehlschlag. Bei Fehlschlag: bebilderte Hilfe, keine Fehlercodes.
-3. **Fertig:** Hinweis auf Tray-Icon und Delta-Knopf („Wenn der Fehler kommt: unten rechts aufs Symbol, großen Knopf drücken. Mehr musst du nie tun."). Checkbox „Mit Windows starten" (vorausgewählt).
+3. **Fertig:** Hinweis auf Tray-Icon und Störungs-Marker („Wenn dir ein Problem auffällt: unten rechts aufs Symbol, großen Knopf drücken. Mehr musst du nie tun."). Checkbox „Mit Windows starten" (vorausgewählt).
 
 ### 6.2 Laufender Betrieb
 
 - Tray-Icon mit Zustandsfarbe (grün: alles gut; gelb: gerade Auffälligkeit; grau: FritzBox nicht erreichbar).
-- Linksklick: Statusfenster mit Delta-Knopf, Ampel-Status in einem Satz, Knopf „Bericht erstellen".
+- Linksklick: Statusfenster mit Störungs-Marker, Ampel-Status in einem Satz, Knopf „Bericht erstellen".
 - Keine Popups, keine Benachrichtigungen im Normalbetrieb. Einzige Ausnahme: FritzBox dauerhaft (>10 min) nicht erreichbar → dezenter Hinweis, denn dann ist die Messung blind.
 
 ### 6.3 Bericht
 
 - Knopf „Bericht erstellen" → HTML-Datei auf dem Desktop (`Leitungsbericht_JJJJ-MM-TT.html`), öffnet sich direkt im Browser.
-- Aufbau: ① Gesamt-Verdikt in zwei Sätzen Alltagssprache, ② Zeitstrahl je Spielabend (SVG: Spielsitzung als Balken, Delta-Ereignisse als Marker, Leitungs-Ereignisse als Marker darüber), ③ Tabelle der Einzel-Verdikte, ④ einklappbarer Rohdaten-Anhang für den versierten Leser (Sync-Raten, Fehlerzähler-Verläufe, Ping-Statistik).
+- Aufbau: ① Gesamt-Verdikt in zwei Sätzen Alltagssprache, ② Zeitstrahl (SVG: markierte Nutzungszeiträume als Balken, Vorfall-Marker als Marker, Leitungs-Ereignisse als Marker darüber), ③ Tabelle der Einzel-Verdikte, ④ einklappbarer Rohdaten-Anhang für den versierten Leser (Sync-Raten, Fehlerzähler-Verläufe, Ping-Statistik).
 - **Problembericht-Prinzip (Ticket #64, ab v2.7):** Der Bericht ist auf Problemdiagnose ausgerichtet, nicht auf ein lückenloses Protokoll. In der Tabelle der Einzel-Verdikte (③) bleiben rote/gelbe Verdikte (tatsächliche Auffälligkeiten) immer einzeln mit vollen Details sichtbar; grüne Verdikte („Leitung war stabil") werden ab zwei gleichlautenden Einträgen zu einer Sammelzeile zusammengefasst (Anzahl + alle Zeitpunkte, aber keine eigene Zeile pro Ereignis). Überwachungslücken (§5.1, §6.2) bleiben davon strikt unberührt und immer als eigener, unabhängiger Abschnitt sichtbar — „keine Störung erkannt" und „nicht überwacht" sind zwei verschiedene Aussagen und dürfen im Bericht niemals verschmelzen oder verwechselbar werden.
-- **Zeitstrahl-Aussagekraft (Ticket #63, ab v2.7, konsequente Anwendung des Problembericht-Prinzips auf den Zeitstrahl ②):** Statt aller Marker gleichrangig darzustellen, wird optisch hervorgehoben, wo tatsächlich ein Problem vorlag. (a) Um jedes rote/gelbe Delta-Verdikt wird das ±Korrelationsfenster (§5.5, `KORRELATIONSFENSTER_S`) als dezenter Hintergrundbereich gezeichnet — macht die Kernfrage des Projekts („fiel die Leitung GENAU IN DIESEM MOMENT aus?", §1) auf einen Blick sichtbar; grüne Verdikte erhalten keinen Bereich. (b) Grüne Delta-Marker werden kleiner und blasser dargestellt als rote/gelbe, konsistent mit der Verdichtung in der Verdikt-Tabelle (③, Ticket #64). (c) Die Verbindungsqualitäts-Linie (§6.3 unten, Ticket #52/#56) erhält einen medianbasierten farbcodierten Hintergrundstreifen (grün/gelb/rot je nach Verhältnis zum Median der RTT-Werte im dargestellten Zeitraum) — durchgehend schlechte Phasen sind so erfassbar, ohne der dünnen Linie im Detail folgen zu müssen. (d) Über dem Zeitstrahl steht eine kurze Kennzahlen-Zeile (Anzahl Reconnects/Resyncs, Anzahl Problem-Verdikte, Anzahl und längste Überwachungslücke im dargestellten Zeitraum) als Einstieg vor dem Detailbild.
+- **Zeitstrahl-Aussagekraft (Ticket #63, ab v2.7, konsequente Anwendung des Problembericht-Prinzips auf den Zeitstrahl ②):** Statt aller Marker gleichrangig darzustellen, wird optisch hervorgehoben, wo tatsächlich ein Problem vorlag. (a) Um jeden roten/gelben Vorfall-Marker wird das ±Korrelationsfenster (§5.5, `KORRELATIONSFENSTER_S`) als dezenter Hintergrundbereich gezeichnet — macht die Kernfrage des Projekts („fiel die Leitung GENAU IN DIESEM MOMENT aus?", §1) auf einen Blick sichtbar; grüne Verdikte erhalten keinen Bereich. (b) Grüne Vorfall-Marker werden kleiner und blasser dargestellt als rote/gelbe, konsistent mit der Verdichtung in der Verdikt-Tabelle (③, Ticket #64). (c) Die Verbindungsqualitäts-Linie (§6.3 unten, Ticket #52/#56) erhält einen medianbasierten farbcodierten Hintergrundstreifen (grün/gelb/rot je nach Verhältnis zum Median der RTT-Werte im dargestellten Zeitraum) — durchgehend schlechte Phasen sind so erfassbar, ohne der dünnen Linie im Detail folgen zu müssen. (d) Über dem Zeitstrahl steht eine kurze Kennzahlen-Zeile (Anzahl Reconnects/Resyncs, Anzahl Problem-Verdikte, Anzahl und längste Überwachungslücke im dargestellten Zeitraum) als Einstieg vor dem Detailbild.
 
 ---
 
@@ -161,19 +164,19 @@ fritzboxanalyse/
 ├── src/fritzboxanalyse/
 │   ├── __main__.py         # Einstieg, Single-Instance-Guard
 │   ├── einrichtung.py      # Assistent (tkinter)
-│   ├── monitor.py          # Poll-Schleifen (Threads: fritzbox, ping, spiel)
+│   ├── monitor.py          # Poll-Schleifen (Threads: fritzbox, ping, anwendungs-marker)
 │   ├── fritzbox.py         # TR-064-Zugriff, Kapselung fritzconnection, Kabel-Fallback
 │   ├── ereignisse.py       # Ableitungslogik (§5.1–5.4), Schwellwerte zentral
 │   ├── korrelation.py      # Verdikt-Logik (§5.5)
 │   ├── speicher.py         # SQLite-Schicht (Schema s. u.)
 │   ├── bericht.py          # HTML/SVG-Erzeugung
-│   ├── tray.py             # pystray, Statusfenster, Delta-Knopf
+│   ├── tray.py             # pystray, Statusfenster, Störungs-Marker
 │   └── konfig.py           # INI in %LOCALAPPDATA%, keyring-Anbindung
 ├── tests/                  # pytest; fritzbox.py gegen aufgezeichnete SOAP-Antworten
 └── build/nuitka_build.ps1  # reproduzierbarer EXE-Build
 ```
 
-SQLite-Schema (Kern): Tabelle `messung` (ts, quelle, metrik, wert), Tabelle `ereignis` (ts, typ, details_json), Tabelle `sitzung` (start, ende). Ereignistypen: `reconnect`, `resync`, `fehlerburst`, `ping_verlust_wan`, `ping_verlust_lan`, `latenzspitze`, `delta_manuell`, `delta_verdacht`.
+SQLite-Schema (Kern): Tabelle `messung` (ts, quelle, metrik, wert), Tabelle `ereignis` (ts, typ, details_json), Tabelle `sitzung` (start, ende — markierte Nutzungszeiträume des optionalen Anwendungs-Markers). Ereignistypen: `reconnect`, `resync`, `fehlerburst`, `ping_verlust_wan`, `ping_verlust_lan`, `latenzspitze`, `stoerung_manuell`, `stoerung_vermutet`. (Historische Aufzeichnungen mit den früheren Typnamen `delta_manuell`/`delta_verdacht` werden beim Auswerten weiterhin abwärtskompatibel als gleichwertig erkannt.)
 
 Der Implementierer arbeitet nach dem Regelwerk des Skills `python` (inkl. Nuitka-Abschnitt).
 
@@ -182,10 +185,10 @@ Der Implementierer arbeitet nach dem Regelwerk des Skills `python` (inkl. Nuitka
 ## 8. Meilensteine
 
 1. **Kern-Messung:** `fritzbox.py` + `speicher.py` + `monitor.py` als Konsolenversion; nachweislich korrekte Erkennung von Reconnect/Resync (Test: WLAN-Call der FritzBox „Neu verbinden" auslösen und Ereignis im Log sehen).
-2. **Einrichtungsassistent + Tray + Delta-Knopf.** Screenshots für die Fehlschlag-Hilfe anfertigen (FritzBox-Oberfläche: „Zugriff für Anwendungen", Benutzerverwaltung).
+2. **Einrichtungsassistent + Tray + Störungs-Marker.** Screenshots für die Fehlschlag-Hilfe anfertigen (FritzBox-Oberfläche: „Zugriff für Anwendungen", Benutzerverwaltung).
 3. **Korrelation + Bericht.**
 4. **EXE-Build (Nuitka), Test auf jungfräulichem Windows-11-System** (keine Python-Installation, Nicht-Admin-Konto, SmartScreen-Verhalten dokumentieren).
-5. **Feldtest in Eckernförde:** Tool hinschicken, einen Spieleabend abwarten, Bericht bewerten, Schwellwerte (§5.1, §5.2) nachjustieren.
+5. **Feldtest an einem realen Anschluss:** Tool an einem Anschluss mit dem zu untersuchenden Problem betreiben, einen repräsentativen Zeitraum überwachen, Bericht bewerten, Schwellwerte (§5.1, §5.2) nachjustieren.
 
 Jeder Meilenstein endet lauffähig; nicht mit 2 beginnen, bevor 1 gegen eine echte FritzBox verifiziert ist.
 
@@ -193,8 +196,8 @@ Jeder Meilenstein endet lauffähig; nicht mit 2 beginnen, bevor 1 gegen eine ech
 
 ## 9. Risiken und offene Punkte
 
-- **FritzOS-Vielfalt:** TR-064-Actions differieren leicht zwischen Versionen. Gegenmaßnahme: fritzconnection kapselt vieles; zusätzlich defensives Abfragen (Service vorhanden? Action vorhanden?) statt Versionsweichen. Welche FritzBox (Modell, DSL oder Kabel, FritzOS-Version) in Eckernförde steht, ist **unbekannt und vor Meilenstein 1 zu erfragen** – davon hängt ab, ob der DSL-Zweig oder der Kabel-Fallback der primäre Pfad ist.
-- **SmartScreen/Virenscanner:** Unsignierte Nuitka-EXEs lösen gelegentlich Warnungen aus – für einen Laien abschreckend. Optionen: Code-Signing-Zertifikat (Kosten), oder die Mitspieler installieren das Tool beim Eckernförder per Fernwartung/Besuch. Entscheidung beim Nutzer.
-- **Delta-03-Ursache jenseits der Messreichweite:** Bleibt die Leitung nachweislich stabil (grünes Gesamt-Verdikt), ist das Tool-Ziel dennoch erreicht – der Befund „Leitung entlastet, NAT/DS-Lite prüfen" ist ein Ergebnis, kein Scheitern. Der Bericht muss das so kommunizieren.
+- **FritzOS-Vielfalt:** TR-064-Actions differieren leicht zwischen Versionen. Gegenmaßnahme: fritzconnection kapselt vieles; zusätzlich defensives Abfragen (Service vorhanden? Action vorhanden?) statt Versionsweichen. Welche FritzBox (Modell, DSL oder Kabel, FritzOS-Version) am jeweiligen Anschluss steht, ist vorab zu ermitteln – davon hängt ab, ob der DSL-Zweig oder der Kabel-Fallback der primäre Pfad ist.
+- **SmartScreen/Virenscanner:** Unsignierte Nuitka-EXEs lösen gelegentlich Warnungen aus – für einen Laien abschreckend. Optionen: Code-Signing-Zertifikat (Kosten), oder die Installation am Zielrechner durch eine versierte Person (Fernwartung/Besuch). Entscheidung beim Nutzer.
+- **Ursache jenseits der Messreichweite:** Bleibt die Leitung nachweislich stabil (grünes Gesamt-Verdikt), ist das Tool-Ziel dennoch erreicht – der Befund „Leitung entlastet, NAT/Gegenstelle prüfen" ist ein Ergebnis, kein Scheitern. Der Bericht muss das so kommunizieren.
 - **Ereignisprotokoll der FritzBox** (Lua-API) bewusst ausgeklammert (§3.2); falls Meilenstein 1 zeigt, dass Resyncs über TR-064 unzuverlässig erkannt werden, ist das der erste Erweiterungskandidat.
 - **Ping unter Windows:** `ping.exe`-Parsing ist lokalisierungsabhängig (deutsche/englische Ausgabe). Implementierung muss beide Formate parsen oder auf Rückgabecode + `-n 1 -w`-Timeout-Logik ausweichen.

@@ -15,7 +15,7 @@ vorgabe. Die verbindliche fachliche Spezifikation des Tools bleibt
 die Breite der theoretisch verfügbaren Verfahren.
 
 > **Verhältnis zur Kernfrage (KONZEPT.md §1):** Die eine Frage bleibt „Fällt zum
-> Zeitpunkt eines Delta-Fehlers die Verbindung aus — oder bleibt sie stabil?".
+> Zeitpunkt eines beobachteten Verbindungsproblems die Verbindung aus — oder bleibt sie stabil?".
 > Jede hier gelistete Methode wird danach bewertet, **wie stark sie zur
 > Beantwortung dieser Frage beiträgt** und **welchen Abschnitt der Kette sie
 > beleuchtet**. Breite Diagnose ist Mittel zum Zweck der Lokalisierung, nicht
@@ -214,8 +214,8 @@ ein „Internetproblem" aus, ist aber rein hausintern.
   `Receive/Transmit rate`, `Channel`, `BSSID`, `State` [recherchiert, mehrere
   Quellen]. Wiederholtes Abfragen macht Roaming/Signaleinbrüche sichtbar.
 - **Aussagekraft:** hoch, **falls** der PC per WLAN hängt. Ein Signaleinbruch
-  exakt zum Delta-Zeitpunkt verlagert die Ursache ins Funkfeld, nicht auf die
-  Leitung. (Ob der Ziel-PC in Eckernförde WLAN oder LAN nutzt, ist über
+  exakt zum Vorfall-Zeitpunkt verlagert die Ursache ins Funkfeld, nicht auf die
+  Leitung. (Ob der überwachte PC WLAN oder LAN nutzt, ist über
   KONZEPT.md-Ticket #8 [MENSCH] noch zu klären — die Methode ist nur relevant,
   wenn WLAN.)
 
@@ -239,7 +239,7 @@ ein „Internetproblem" aus, ist aber rein hausintern.
   `GetNumberOfDeviceEntries` / `GetGenericDeviceEntry`. Im Test:
   `NewNumberOfEntries = 0` (aktuell kein Powerline im Netz).
 - **Aussagekraft:** hoch **falls** Powerline genutzt wird; sonst leer.
-- **Machbarkeit:** nur sinnvoll, wenn beim Zielhaushalt Powerline im Spiel ist
+- **Machbarkeit:** nur sinnvoll, wenn am Anschluss Powerline im Einsatz ist
   (über Ticket #8 zu klären).
 
 ### 3.5 [LESEND] Ethernet-Link-Qualität über die FritzBox — **Bewertung C [real belegt]**
@@ -275,7 +275,7 @@ Dienst-Neustart) — abzugrenzen vom Leitungsproblem dahinter.
 - **Technik:** `DeviceInfo1/GetInfo` (Modell, FritzOS, Seriennummer, Uptime).
   Real belegt: Modell **FRITZ!Box 7590**, FritzOS **8.25** — beantwortet
   nebenbei einen Teil des [MENSCH]-Tickets #8 für **diesen** Testaufbau (das
-  Zielgerät in Eckernförde kann abweichen).
+  Zielgerät am jeweiligen Anschluss kann abweichen).
 
 ### 4.4 [LESEND] FritzBox-Ereignisprotokoll über TR-064 — **Bewertung A [real belegt] — Schlüsselfund**
 - **Erkennt:** die **von der Box selbst geführte** Chronik aller relevanten
@@ -332,7 +332,7 @@ aussagekräftigsten physikalischen Messwerte.
   - `NewUpstreamAttenuation = 140` → **14,0 dB** Upstream
   - `NewDownstreamPower = 508`, `NewUpstreamPower = 502` → Sendeleistung
   - `NewDataPath = Fast` → **Latenzpfad** (Fast vs. Interleaved; Interleaved
-    kostet Latenz, bringt Fehlerkorrektur — relevant fürs Gaming)
+    kostet Latenz, bringt Fehlerkorrektur — relevant für latenzsensiblen Verkehr)
   - `NewUpstreamMaxRate = 44870` / `NewDownstreamMaxRate = 103809` → die
     *maximal mögliche* Rate; der Abstand zur aktuellen Sync-Rate ist die
     Reserve.
@@ -341,7 +341,7 @@ aussagekräftigsten physikalischen Messwerte.
   sie müssen nur gespeichert und ausgewertet werden. Höchstes Nutzen/Aufwand-
   Verhältnis im ganzen Katalog. → eigenes Ticket, hohe Priorität.
 - **Grenze:** nur bei DSL vorhanden; Kabel (DOCSIS) liefert andere Werte (s.
-  5.4). Bei der Zielbox in Eckernförde ist der Anschlusstyp noch offen (#8).
+  5.4). Der Anschlusstyp am jeweiligen Anschluss ist vorab zu ermitteln.
 
 ### 5.2 [LESEND] CRC-/FEC-Fehlerzähler-Bursts — **Bewertung A (vorhanden)**
 - **Erkennt:** kurzzeitige Leitungsstörungen (Bursts von Prüfsummenfehlern), die
@@ -388,7 +388,7 @@ oder weiter draußen) etwas klemmt — und das vom reinen „Server down" trenne
   NewX_AVM_DE_DsliteStatus`. **Real gemessen: `False`** → dieser Anschluss ist
   **echtes Dual-Stack mit nativem IPv4**, **kein** DS-Lite/CG-NAT. Für den
   Testaufbau ist die CG-NAT-Hypothese damit **ausgeschlossen** (Befund, nicht
-  Vermutung). Für Eckernförde separat zu prüfen.
+  Vermutung). Für den jeweiligen Anschluss separat zu prüfen.
 - **Ergänzung:** `X_GetDNSServers`/`GetAddonInfos` liefern die genutzten
   DNS-Server und die öffentliche IPv6-Präfix-Info (real belegt: Telekom-DNS,
   Dual-Stack).
@@ -446,10 +446,10 @@ sicher ist das von außen nie zu klären, aber es lässt sich eingrenzen.
 
 ### 7.1 [LESEND] Erreichbarkeit mehrerer Referenzziele vergleichen — **Bewertung A**
 - **Erkennt:** ob **nur ein bestimmtes Ziel** oder **das ganze Internet**
-  betroffen ist. Wenn 1.1.1.1 und 9.9.9.9 sauber antworten, aber der Spielserver
+  betroffen ist. Wenn 1.1.1.1 und 9.9.9.9 sauber antworten, aber ein bestimmter Zielhost
   nicht ⇒ Problem liegt **beim Ziel oder auf dem spezifischen Pfad dorthin**,
   nicht bei uns. Genau diese Mehrziel-Logik hat das Tool im Ansatz schon.
-- **Erweiterung:** ein Referenzziel **nah am Spielserver** (gleiche Region/AS)
+- **Erweiterung:** ein Referenzziel **nah am fraglichen Zielhost** (gleiche Region/AS)
   trennt „Pfad zum Server kaputt" von „Server selbst kaputt".
 
 ### 7.2 [LESEND/AKTIVIEREND] TCP-Port-Reachability des Ziels — **Bewertung B**
@@ -461,7 +461,7 @@ sicher ist das von außen nie zu klären, aber es lässt sich eingrenzen.
 
 ### 7.3 [AKTIVIEREND] NAT-Typ-Bestimmung via STUN — **Bewertung B**
 - **Erkennt:** ob der eigene Anschluss „Strict/Moderate/Open"-NAT hat — bei
-  Gaming-Verbindungsabrissen (Matchmaking, Party) eine der häufigsten Ursachen
+  Verbindungsabrissen bei P2P-/Echtzeitanwendungen eine der häufigsten Ursachen
   **jenseits der Leitung** [recherchiert].
 - **Technik:** STUN-Anfragen an öffentliche STUN-Server von mehreren Ports;
   aus dem Vergleich der gemeldeten externen IP:Port folgt der NAT-Typ (Full
@@ -470,15 +470,15 @@ sicher ist das von außen nie zu klären, aber es lässt sich eingrenzen.
   Server** → laut ansagen, welcher Server, welche Daten (nur IP:Port-Mapping,
   keine Inhalte), Freigabe einholen.
 - **Aussagekraft:** hoch für die **zweite Projekt-Hypothese** (NAT-Ebene). Ein
-  „Symmetric NAT" erklärt Gaming-Abrisse, die **nichts** mit der Leitung zu tun
+  „Symmetric NAT" erklärt Verbindungsabrisse bei P2P-/Echtzeitanwendungen, die **nichts** mit der Leitung zu tun
   haben — und wäre über die reine Leitungsmessung nie sichtbar.
 - **Ergänzung FritzBox-seitig [LESEND]:** offene Portfreigaben/UPnP-Mappings
   lassen sich lokal auslesen (`GetPortMappingNumberOfEntries` /
-  `GetGenericPortMappingEntry`, real belegt vorhanden) — zeigt, ob das Spiel
+  `GetGenericPortMappingEntry`, real belegt vorhanden) — zeigt, ob die Anwendung
   überhaupt eine Portfreigabe bekommen hat.
 
 ### 7.4 [LESEND] Server-Status über offizielle Quellen — **Bewertung C**
-- **Erkennt:** ob eine **bekannte** Störung beim Betreiber vorliegt (Ubisoft
+- **Erkennt:** ob eine **bekannte** Störung beim Betreiber der Gegenstelle vorliegt (Status-Seite/API des jeweiligen Dienstes
   Server-Status-Seite/API).
 - **[externe Datenübertragung]:** Abruf einer Status-Seite = Anfrage an Dritten
   → Ansage/Freigabe. Aussagekraft situativ (nur bei offiziell gemeldeten
@@ -490,7 +490,7 @@ sicher ist das von außen nie zu klären, aber es lässt sich eingrenzen.
 
 Diese wurden vom Auftraggeber nicht explizit genannt, sind aber reale, teils
 schwer auffindbare Ursachen für „Abriss zu Beginn, danach stabil" — das genaue
-Delta-03-Muster (KONZEPT.md §1). Sie verdienen eigene Erkennungslogik.
+typische Muster „Abriss zu Beginn, danach stabil" (KONZEPT.md §1). Sie verdienen eigene Erkennungslogik.
 
 ### 8.1 IPv6-PMTUD-Blackhole — **Bewertung B [recherchiert] — passt auffällig gut zum Muster**
 - **Ursache:** Werden ICMPv6-„Packet Too Big"-Nachrichten von einer Firewall
@@ -522,7 +522,7 @@ Delta-03-Muster (KONZEPT.md §1). Sie verdienen eigene Erkennungslogik.
 
 ### 8.4 Doppel-NAT im Heimnetz — **Bewertung B [recherchiert]**
 - **Ursache:** ein zweiter Router hinter der FritzBox erzeugt eine zweite
-  NAT-Schicht → UPnP/Portfreigaben brechen, Gaming-Verbindungen reißen
+  NAT-Schicht → UPnP/Portfreigaben brechen, P2P-/Echtzeitverbindungen reißen
   [recherchiert].
 - **Erkennung:** Traceroute/Hop-Zählung im Heimnetz; taucht **vor** der
   FritzBox-IP ein weiterer privater Hop auf, liegt Doppel-NAT vor.
@@ -569,12 +569,12 @@ ausgelöste Tiefendiagnose eingeordnet.
 ## 10. Offene Punkte & ehrliche Grenzen
 
 - **Kabelanschluss-Diagnose ist die größte Lücke:** DOCSIS-Signalwerte sind über
-  TR-064 praktisch nicht erreichbar (§5.4). Steht in Eckernförde eine
+  TR-064 praktisch nicht erreichbar (§5.4). Steht am Anschluss eine
   Kabel-Box, schrumpft die Leitungsdiagnose auf WAN-Status + Ping. Das ist
   keine Schwäche des Konzepts, sondern eine Grenze der Schnittstelle — sie
   gehört offen in den Bericht, damit „wenig Leitungsdetail" nicht als „Leitung
   ok" missverstanden wird (Problembericht-Prinzip, Ticket #64/#56).
-- **Anschlusstyp/Endgerät in Eckernförde weiter unbekannt** (KONZEPT.md-Ticket
+- **Anschlusstyp/Endgerät am jeweiligen Anschluss unbekannt** (KONZEPT.md-Ticket
   #8, [MENSCH]): DSL vs. Kabel, WLAN vs. LAN, Powerline ja/nein entscheiden,
   welche der obigen Methoden dort überhaupt greifen. Der reale Testaufbau hier
   (7590, DSL, Dual-Stack, kein Powerline) ist **nicht** automatisch übertragbar.
@@ -606,7 +606,7 @@ ausgelöste Tiefendiagnose eingeordnet.
   2026-07-22**.
 - Backbone/Routing (asymmetrisches Routing, BGP, Looking Glass): Noction,
   OneUptime, NetSecCloud.
-- NAT/Gaming (STUN, NAT-Typen, CG-NAT/Doppel-NAT): SpeedTestHQ, ITU Online,
+- NAT/P2P (STUN, NAT-Typen, CG-NAT/Doppel-NAT): SpeedTestHQ, ITU Online,
   CapyToolkit, Netgate-Forum.
 - IPv6/PMTUD/Happy Eyeballs, WLAN-DFS: IETF RFC 6555, APNIC, Exoscale,
   Cisco/Meraki-DFS-Doku, Microsoft Learn (NDIS).

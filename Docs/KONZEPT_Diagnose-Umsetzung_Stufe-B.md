@@ -75,7 +75,7 @@ Metriken/Ereignistypen, kein Schema-Eingriff.
 - **§4.5 Online-Monitor (wichtigste B-FritzBox-Methode):**
   `X_AVM-DE_GetOnlineMonitor` liefert Sekundenarrays für Durchsatz und
   **QoS-Prioritätsklassen** (`prio_realtime_bps` u. a.). Damit lässt sich zum
-  Delta-Zeitpunkt **„Leitung überlastet" von „Leitung tot"** trennen — beides
+  Vorfall-Zeitpunkt **„Leitung überlastet" von „Leitung tot"** trennen — beides
   fühlt sich beim Spielen gleich an, hat aber gegensätzliche Handlungs-
   empfehlungen. Braucht Array-Parsing + Einordnung relativ zur Sync-Rate (aus A
   bekannt). Kandidat für einen eigenen Bericht-Abschnitt „Auslastung".
@@ -100,7 +100,7 @@ Gedankens „bei identifiziertem Problem genauer untersuchen".
   Hop-Verlust zählt nur, wenn er **bis zum Ziel durchgängig** bleibt
   (asymmetrisches Routing / ICMP-Ratenbegrenzung sonst = Fehlalarm).
 - **§8.1 IPv6-PMTUD-Blackhole:** `ping -f -l <size>` mit steigender Größe, IPv4
-  vs. IPv6, findet die reale Path-MTU. Passt auffällig zum Delta-Muster
+  vs. IPv6, findet die reale Path-MTU. Passt auffällig zum Vorfall-Muster
   (Handshake ok, dann Stillstand). Relevant, weil die Box real Dual-Stack ist.
 - **§7.2 TCP-Port-Reachability:** `Test-NetConnection -Port` gegen den Zieldienst
   — „Host pingbar, Dienst tot" = server-seitig.
@@ -113,7 +113,7 @@ B an; C/D nutzen ihn mit.
 
 - **§7.3 NAT-Typ via STUN — [EXTERN, Ansagepflicht]:** STUN-Anfragen an
   öffentliche Server bestimmen Strict/Moderate/Open-NAT. Ein Symmetric NAT
-  erklärt Gaming-Abrisse **ohne** Leitungsbezug — über reine Leitungsmessung nie
+  erklärt Verbindungsabrisse bei P2P-/Echtzeitanwendungen **ohne** Leitungsbezug — über reine Leitungsmessung nie
   sichtbar. **Vor Umsetzung:** klare Ansage (welcher STUN-Server, welche Daten —
   nur IP:Port-Mapping, keine Inhalte) und Nutzerfreigabe. Ergänzend lokal/lesend:
   Portfreigaben/UPnP-Mappings (`GetPortMappingNumberOfEntries` …) auslesen.

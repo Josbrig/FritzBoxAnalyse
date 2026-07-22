@@ -65,7 +65,7 @@ Einsatz ist — das Tool erkennt das selbst und hält den Strang sonst inaktiv
   Energiesparen *abschalten* ist ein Systemeingriff → nur mit Freigabe, klar als
   Änderung angesagt.
 
-## 2. Verfeinerte Ursachen-Trennung für das Delta-Muster (§8.2, §8.3, §8.5)
+## 2. Verfeinerte Ursachen-Trennung für das Vorfall-Muster (§8.2, §8.3, §8.5)
 
 Diese drei erklären jeweils ein „Abriss zu Beginn, danach stabil"-Szenario, das
 ohne sie fälschlich der Leitung angelastet würde.
@@ -77,10 +77,10 @@ ohne sie fälschlich der Leitung angelastet würde.
 - **§8.3 WLAN-DFS-Radar:** Box-Kanal überwachen (`X_AVM-DE_GetWLANExtInfo` /
   Kanalinfo, teils schon in A.6/B.2 erhoben). Ein Kanalwechsel **exakt zum
   Abriss** = 10-90 s DFS-Zwangstrennung, reines Funkthema, keine Leitung. Nutzt
-  den B-Korrelationsmechanismus (Kanalwechsel-Zeit vs. Delta-Zeit).
+  den B-Korrelationsmechanismus (Kanalwechsel-Zeit vs. Vorfall-Zeit).
 - **§8.5 Treiber-/Firmware-Aussetzer:** Kombination aus Windows-Ereignis-
   protokoll (B §2.6) und NIC-Fehlerzählern (A §2.1) — hier nur die
-  **Zusammenführung/Interpretation** („Treiber-Reset zum Delta-Zeitpunkt?").
+  **Zusammenführung/Interpretation** („Treiber-Reset zum Vorfall-Zeitpunkt?").
 
 ## 3. Ausgelöste Tiefstdiagnose & externe Statusabfrage (§2.8, §7.4)
 
@@ -88,7 +88,7 @@ ohne sie fälschlich der Leitung angelastet würde.
   Problemfenster, über den B.3-Trigger ausgelöst (nicht automatisch dauerhaft —
   Datenmenge, und die Spur enthält Verkehrsinhalte → strikt lokal, nie
   versenden, KONZEPT.md §2/§4). Höchste Detailtiefe als letzte Instanz.
-- **§7.4 Server-Status — [EXTERN, Ansagepflicht]:** offizielle Ubisoft-Status-
+- **§7.4 Server-Status — [EXTERN, Ansagepflicht]:** offizielle Betreiber-Status-
   quelle abrufen, um eine **bekannte** Betreiberstörung zu erkennen. Nutzt das
   in B.4 etablierte Freigabe-/Ansage-Muster für externe Dienste. Situativ
   (nur bei offiziell gemeldeten Störungen), daher C.
@@ -106,7 +106,7 @@ ohne sie fälschlich der Leitung angelastet würde.
 **§5.4 gehört nominell zu D** (grenzwertig/verworfen), wird hier nur erwähnt,
 weil es thematisch zur Leitungsdiagnose passt: DOCSIS-Signalwerte sind über
 TR-064 **praktisch nicht erreichbar** (nur Weboberflächen-Scraping, das das
-Konzept meidet). Konsequenz für C: steht in Eckernförde eine Kabel-Box, fallen
+Konzept meidet). Konsequenz für C: steht am Anschluss eine Kabel-Box, fallen
 mehrere DSL-spezifische Methoden (SNR/Dämpfung aus A) weg, und C kann die Lücke
 **nicht** schließen. Das muss der Bericht klar ausweisen (Problembericht-Prinzip:
 „wenig Leitungsdetail" ≠ „Leitung ok"). Die eigentliche D-Bewertung steht in
@@ -116,7 +116,7 @@ mehrere DSL-spezifische Methoden (SNR/Dämpfung aus A) weg, und C kann die Lück
 
 ```
 1. Zeit-/Zeitzonen-Klarstellung in Anzeigen (§8.6)          ← klein, sofort Nutzen, entkoppelt
-2. IPv6-Fallback- & DFS-Korrelation (§8.2/8.3)              ← nutzt B-Korrelation, erklärt Delta-Muster
+2. IPv6-Fallback- & DFS-Korrelation (§8.2/8.3)              ← nutzt B-Korrelation, erklärt das Vorfall-Muster
 3. Treiber-/Firmware-Zusammenführung (§8.5)                 ← Interpretation vorhandener Signale
 4. Bedingte Heimnetz-Diagnose (§3.4/3.5/2.7)               ← nur bei vorhandener Technik aktiv
 5. Server-Status extern (§7.4)                             ← EXTERN, nutzt B-Freigabemuster
@@ -124,20 +124,20 @@ mehrere DSL-spezifische Methoden (SNR/Dämpfung aus A) weg, und C kann die Lück
 ```
 
 Begründung: 1 ist entkoppelt und sofort wertvoll (Ehrlichkeit der Anzeige).
-2-3 liefern die Delta-Muster-Trennschärfe, für die A/B die Bausteine gelegt
+2-3 liefern die Vorfall-Muster-Trennschärfe, für die A/B die Bausteine gelegt
 haben. 4 ist bedingungsabhängig (teils #8-abhängig). 5-6 sind die „schwersten
 Geschütze" (extern bzw. aktivierend) und kommen bewusst zuletzt.
 
 ## 7. Was Stufe C für D bereitstellt / offene Punkte
 
-- **Vollständige Ursachen-Trennung des Delta-Musters** — nach C kann das Tool
+- **Vollständige Ursachen-Trennung des Vorfall-Musters** — nach C kann das Tool
   Leitung / Funk (DFS) / IPv6 / Treiber / Server sauber auseinanderhalten. D
   fügt nur noch die grenzwertigen, großflächigen bzw. verworfenen Methoden hinzu.
 - **Etabliertes [AKTIVIEREND]- und [EXTERN]-Muster** — D nutzt es für Looking
   Glass / RIPE Atlas und die verbliebenen Konfigurationseingriffe.
 
 **Offene Entscheidungen Stufe C:**
-- Welche C-Methoden für Eckernförde überhaupt relevant sind, hängt an #8
+- Welche C-Methoden am jeweiligen Anschluss überhaupt relevant sind, hängt an #8
   (WLAN/LAN/Powerline, DSL/Kabel) und wird erst mit dem Feldtest (#35/#36)
   final entscheidbar.
 - [AKTIVIEREND]-Methoden (NIC-Energiesparen abschalten, Paketspur) nur mit

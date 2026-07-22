@@ -29,7 +29,7 @@ Die A-Methoden teilen drei Eigenschaften, die sie als erste Stufe qualifizieren:
 2. **Überwiegend „teilweise umgesetzt"** — die Abfrage läuft schon, es fehlt nur
    Auslesen/Speichern/Auswerten. Minimales Risiko, maximaler Ertrag.
 3. **Direkter Beitrag zur Kernfrage** (KONZEPT.md §1) — SNR-Marge, Ereignis-
-   protokoll und Poll-Robustheit sind genau die Werkzeuge, die den Delta-03-
+   protokoll und Poll-Robustheit sind genau die Werkzeuge, die den Vorfall-
    Vorfall physikalisch belegen bzw. überhaupt erst verlässlich messbar machen.
 
 **Enthaltene A-Methoden** (aus dem Soll-Ist-Vergleich):
@@ -41,7 +41,7 @@ Die A-Methoden teilen drei Eigenschaften, die sie als erste Stufe qualifizieren:
 - §2.1 NIC-Statistik / Discard-Zähler
 - §3.2 WLAN-Qualität am PC
 - §2.3-Erweiterung: viertes Ping-Referenzziel „hinter dem Provider"
-- §7.1-Ansatz: Referenzziel nah am Spielserver (Server-vs-Pfad-Trennung)
+- §7.1-Ansatz: Referenzziel nah am fraglichen Zielhost (Server-vs-Pfad-Trennung)
 
 ---
 
@@ -100,7 +100,7 @@ folgenden Felder kommen **ohne Zusatzabfrage** mit und sind ungenutzt:
 
 **Bericht (`bericht.py`):** die SNR-Marge über die Zeit ist der ideale zweite
 Qualitätsgraph neben der Ping-Kurve (die Infrastruktur dafür existiert seit
-Ticket #52/#56/#63). Ein Margen-Einbruch **exakt zum Delta-Zeitpunkt** ist der
+Ticket #52/#56/#63). Ein Margen-Einbruch **exakt zum Vorfall-Zeitpunkt** ist der
 stärkste denkbare Beleg für „Leitung war die Ursache".
 
 **Aussagekraft/Kernfrage:** höchste. Beantwortet §1 physikalisch statt nur über
@@ -173,7 +173,7 @@ obwohl der PC selbst das Problem ist.
 **§3.2 WLAN-Qualität am PC:**
 - `netsh wlan show interfaces` parsen (Signal %, Rate, Kanal, Status).
 - **Nur aktiv, wenn der Mess-PC per WLAN hängt** — automatisch erkennen (kein
-  WLAN-Interface aktiv ⇒ Strang inaktiv, keine Fehlermeldung). Für Eckernförde
+  WLAN-Interface aktiv ⇒ Strang inaktiv, keine Fehlermeldung). Für den jeweiligen Anschluss
   hängt die Relevanz an #8 (WLAN vs. LAN unbekannt).
 - Messwerte `wlan_signal_pct`, `wlan_rate_mbps`; Ereignis bei Signaleinbruch
   oder Kanalwechsel (Letzteres greift DFS-Thema aus §8.3 vor).
@@ -192,14 +192,14 @@ dieser Stufe.
 - **Viertes Referenzziel „erster Hop hinter dem Provider":** trennt Leitung
   (D) von Provider-Zugangsnetz (E). Der erste Nicht-Privat-Hop lässt sich einmal
   per `tracert` ermitteln und dann als festes viertes Ping-Ziel führen.
-- **Referenzziel nah am Spielserver:** trennt „Pfad zum Server kaputt" von
+- **Referenzziel nah am fraglichen Zielhost:** trennt „Pfad zum Server kaputt" von
   „Server selbst kaputt" (§7.1). Erfordert Kenntnis eines stabilen Hosts in der
   Ziel-Region/AS.
 - **Architektur:** rein additiv — die Ping-Schleife iteriert bereits über eine
   Ziel-Liste; es kommen Ziele hinzu. Konfigurierbar in `konfig.py`.
 
 **Offene Entscheidung:** die beiden Zusatzziele sind sinnvoll erst final
-bestimmbar, wenn der reale Spielserver/Provider-Pfad in Eckernförde bekannt ist
+bestimmbar, wenn der reale Ziel-/Provider-Pfad am jeweiligen Anschluss bekannt ist
 (#8/#35/#36). Bis dahin generische Platzhalter (z. B. Telekom-Backbone-Hop).
 
 ---

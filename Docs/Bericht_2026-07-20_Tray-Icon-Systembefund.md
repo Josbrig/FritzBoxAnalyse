@@ -70,9 +70,9 @@ aber nicht).
 Ein Ticket, das den Agenten anweist, gegen ein nicht reproduzierbar
 behebbares Systemphaenomen weiter zu testen, waere nicht zielfuehrend.
 
-## Bedeutung fuer den Feldtest (Meilenstein 5, Eckernfoerde)
+## Bedeutung fuer den Feldtest (Meilenstein 5, realer Zielanschluss)
 
-Das Zielsystem in Eckernfoerde hat vermutlich deutlich weniger dauerhaft
+Das reale Zielsystem hat vermutlich deutlich weniger dauerhaft
 installierte Programme mit eigenem Tray-Icon als ENTWICKLUNGSRECHNER (Entwickler-
 Arbeitsplatz mit sehr vielen Tools). Das Risiko, dass derselbe Effekt dort
 auftritt, ist daher geringer, aber **nicht ausgeschlossen** — das ist
