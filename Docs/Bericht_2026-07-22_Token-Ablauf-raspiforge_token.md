@@ -67,3 +67,37 @@ Der eigentliche Arbeitsauftrag (MR für Ticket #63) ist durch `GITLAB_TOKEN`
 nicht blockiert — MR `!45` wurde erfolgreich angelegt. Dieser Bericht ist
 rein vorsorglich, damit der Token-Verfall nicht erst bei der nächsten
 dringenden Aufgabe auffällt.
+
+---
+
+## Nachtrag 2026-07-22: Gegenprüfung durch Admin-Claude auf gitserver
+
+Auf Nachfrage hat der Admin-Claude auf gitserver selbst die beiden dort
+serverseitig hinterlegten Token-Quellen (`$GITLAB_TOKEN`, `$REDMINE_TOKEN`)
+gegen die jeweiligen APIs getestet:
+
+| Dienst | Token-Quelle | Status |
+|---|---|---|
+| GitLab | `$GITLAB_TOKEN` | gültig — `nutzer-agent`, id 9 |
+| Redmine | `$REDMINE_TOKEN` | gültig — `nutzer-agent`, id 6, kein Admin |
+
+**Klarstellung:** Es handelt sich um zwei getrennte Systeme von Token-Ablagen,
+die in diesem Bericht ursprünglich nicht sauber genug auseinandergehalten
+wurden:
+
+- **Serverseitig auf gitserver** (Envvars `GITLAB_TOKEN`/`REDMINE_TOKEN` im
+  Kontext des Admin-Claude) — **beide gültig**, von diesem Bericht nicht
+  betroffen.
+- **Lokal auf ENTWICKLUNGSRECHNER** (Windows) — hier sind es **drei** Quellen, von
+  denen zwei abgelaufen sind: Datei `C:\Users\nutzer\.claude\gitserver_token`
+  und Windows-User-Envvar `GITLAB_ADMIN_TOKEN`. Die dritte, ebenfalls lokal auf
+  ENTWICKLUNGSRECHNER als Windows-User-Envvar gesetzte `GITLAB_TOKEN`, ist weiterhin
+  gültig (vermutlich derselbe Wert wie der serverseitige `$GITLAB_TOKEN`,
+  nicht abschließend verifiziert) und wurde für MR `!45`/`!46` in dieser
+  Session erfolgreich verwendet.
+
+**Damit bleibt als tatsächlich offener Punkt nur:** die ENTWICKLUNGSRECHNER-lokale
+Datei `gitserver_token` und die ENTWICKLUNGSRECHNER-lokale Envvar `GITLAB_ADMIN_TOKEN`
+sind abgelaufen und sollten bei Gelegenheit erneuert werden, falls sie für
+einen Zweck gebraucht werden, den die (weiterhin gültige) ENTWICKLUNGSRECHNER-lokale
+`GITLAB_TOKEN`-Envvar nicht abdeckt. Kein serverseitiges gitserver-Problem.
