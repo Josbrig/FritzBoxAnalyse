@@ -137,9 +137,10 @@ _ZEITSTRAHL_MARKEN_ZIEL_ANZAHL = 12
 gesamten Zeitraum eine Marke -- bei einem einzelnen Spielabend (2-4h) noch
 lesbar (6-8 Marken), bei einem realistischen Mehrwochen-Zeitraum
 (BERICHT_ZEITRAUM_TAGE=30) aber katastrophal: mit realistischen Testdaten
-(14 Spielabende ueber 15 Tage) real reproduziert und als Artifact visuell
-verifiziert -- 283 <text>-Elemente auf 760px Breite (~2,3px Abstand), ein
-unleserlicher "Brei" (Nutzerbeschreibung)."""
+(14 Spielabende ueber 15 Tage) real reproduziert und lokal (ohne externe
+Uebertragung) im generierten SVG-Markup verifiziert -- 283 <text>-Elemente
+auf 760px Breite (~2,3px Abstand), ein unleserlicher "Brei"
+(Nutzerbeschreibung)."""
 
 _MARKEN_INTERVALLE: list[tuple[timedelta, str]] = [
     (timedelta(minutes=15), "%H:%M"),
