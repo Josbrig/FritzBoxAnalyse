@@ -25,11 +25,21 @@ def messwerte(
     rate_up: int | None = 40000,
     crc: int | None = 100,
     link: bool | None = True,
+    snr_marge_down_db: float | None = None,
+    snr_marge_up_db: float | None = None,
 ) -> FritzboxMesswerte:
     return FritzboxMesswerte(
         wan=WanZustand(verbunden=True, uptime_s=uptime, externe_ip=ip),
         dsl=DslZustand(
-            status_up=dsl_up, rate_down_kbps=rate_down, rate_up_kbps=rate_up
+            status_up=dsl_up,
+            rate_down_kbps=rate_down,
+            rate_up_kbps=rate_up,
+            snr_marge_down_zehntel_db=(
+                None if snr_marge_down_db is None else round(snr_marge_down_db * 10)
+            ),
+            snr_marge_up_zehntel_db=(
+                None if snr_marge_up_db is None else round(snr_marge_up_db * 10)
+            ),
         ),
         fehler=DslFehlerzaehler(crc=crc, fec=None),
         link_up=link,
@@ -131,6 +141,62 @@ def test_kabel_modus_ohne_dsl_werte_bleibt_still() -> None:
     kabel = messwerte(dsl_up=None, rate_down=None, rate_up=None, crc=None)
     pruefer.pruefe(kabel)
     assert pruefer.pruefe(kabel) == []
+
+
+# -- SNR-Einbruch (Ticket #69) ------------------------------------------------
+
+
+def test_snr_marge_einbruch_ist_kante() -> None:
+    pruefer = FritzboxEreignisPruefer()
+    pruefer.pruefe(messwerte(snr_marge_down_db=8.0))
+    ereignisse = pruefer.pruefe(messwerte(snr_marge_down_db=4.0))
+    assert typen(ereignisse) == [EreignisTyp.SNR_EINBRUCH]
+    assert ereignisse[0].details["seite"] == "down"
+    assert ereignisse[0].details["marge_db"] == 4.0
+
+
+def test_snr_marge_einbruch_feuert_nicht_dauerhaft() -> None:
+    # Kantenerkennung: bleibt die Marge unterhalb der Schwelle, darf das
+    # Ereignis nicht bei jedem Poll erneut entstehen (Analog zum bestehenden
+    # Muster bei dsl_status_down/CRC-Burst).
+    pruefer = FritzboxEreignisPruefer()
+    pruefer.pruefe(messwerte(snr_marge_down_db=8.0))
+    erst = pruefer.pruefe(messwerte(snr_marge_down_db=4.0))
+    zweit = pruefer.pruefe(messwerte(snr_marge_down_db=3.5))
+    assert typen(erst) == [EreignisTyp.SNR_EINBRUCH]
+    assert zweit == []
+
+
+def test_snr_marge_erholung_dann_erneuter_einbruch_feuert_wieder() -> None:
+    pruefer = FritzboxEreignisPruefer()
+    pruefer.pruefe(messwerte(snr_marge_down_db=8.0))
+    pruefer.pruefe(messwerte(snr_marge_down_db=4.0))
+    pruefer.pruefe(messwerte(snr_marge_down_db=7.0))  # Erholung ueber Schwelle
+    ereignisse = pruefer.pruefe(messwerte(snr_marge_down_db=5.0))
+    assert typen(ereignisse) == [EreignisTyp.SNR_EINBRUCH]
+
+
+def test_snr_marge_up_einbruch_getrennt_von_down() -> None:
+    pruefer = FritzboxEreignisPruefer()
+    pruefer.pruefe(messwerte(snr_marge_down_db=8.0, snr_marge_up_db=8.0))
+    ereignisse = pruefer.pruefe(messwerte(snr_marge_down_db=8.0, snr_marge_up_db=3.0))
+    assert typen(ereignisse) == [EreignisTyp.SNR_EINBRUCH]
+    assert ereignisse[0].details["seite"] == "up"
+
+
+def test_snr_marge_ohne_werte_bleibt_still() -> None:
+    # Kabel-Box/kein DSL-Service: snr_marge_*_db ist None -- kein Ereignis,
+    # kein Crash.
+    pruefer = FritzboxEreignisPruefer()
+    ohne_snr = messwerte()  # snr_marge_down_db=None per Standard
+    pruefer.pruefe(ohne_snr)
+    assert pruefer.pruefe(ohne_snr) == []
+
+
+def test_snr_marge_bleibt_stabil_ueber_schwelle_ohne_ereignis() -> None:
+    pruefer = FritzboxEreignisPruefer()
+    pruefer.pruefe(messwerte(snr_marge_down_db=12.0))
+    assert pruefer.pruefe(messwerte(snr_marge_down_db=11.5)) == []
 
 
 # -- PingEreignisPruefer -----------------------------------------------------

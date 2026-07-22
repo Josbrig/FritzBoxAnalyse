@@ -73,6 +73,10 @@ class EreignisTyp(StrEnum):
     # korreliert wird -- Docs/KONZEPT.md §5.4/§5.5).
     STOERUNG_MANUELL = "stoerung_manuell"
     STOERUNG_VERMUTET = "stoerung_vermutet"
+    # SNR-Marge faellt unter einen kritischen Schwellwert (Ticket #69) --
+    # direkter physikalischer Beleg der Projekt-Kernhypothese (KONZEPT.md
+    # §1: "grenzwertiger Stoerabstand").
+    SNR_EINBRUCH = "snr_einbruch"
 
 
 # Historische Typ-Strings aus aelteren Aufzeichnungen -> aktueller Enum-Wert.

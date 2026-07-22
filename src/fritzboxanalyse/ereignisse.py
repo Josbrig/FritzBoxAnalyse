@@ -23,6 +23,7 @@ __all__ = [
     "LATENZ_MEDIAN_FENSTER_S",
     "LATENZ_MIN_STICHPROBEN",
     "PING_VERLUST_SCHWELLE",
+    "SNR_MARGE_KRITISCH_DB",
     "STOERUNGSVERDACHT_TYPEN",
     "ZAEHLER_RUECKSPRUNG_MAX",
     "AbgeleitetesEreignis",
@@ -50,6 +51,9 @@ LATENZ_MEDIAN_FENSTER_S: Final[float] = 300.0
 
 LATENZ_MIN_STICHPROBEN: Final[int] = 10
 """Mindestanzahl RTT-Stichproben, bevor Latenzspitzen bewertet werden."""
+
+SNR_MARGE_KRITISCH_DB: Final[float] = 6.0
+"""Unterhalb dieser Marge droht laut DSL-Praxis ein Resync (Ticket #69)."""
 
 STOERUNGSVERDACHT_TYPEN: Final[frozenset[EreignisTyp]] = frozenset(
     {
@@ -94,6 +98,7 @@ class FritzboxEreignisPruefer:
         ereignisse.extend(self._pruefe_reconnect(vorher, jetzt))
         ereignisse.extend(self._pruefe_resync(vorher, jetzt))
         ereignisse.extend(self._pruefe_fehlerburst(vorher, jetzt))
+        ereignisse.extend(self._pruefe_snr_einbruch(vorher, jetzt))
         return ereignisse
 
     @staticmethod
@@ -189,6 +194,33 @@ class FritzboxEreignisPruefer:
                     },
                 )
             )
+        return ereignisse
+
+    @staticmethod
+    def _pruefe_snr_einbruch(
+        vorher: FritzboxMesswerte, jetzt: FritzboxMesswerte
+    ) -> list[AbgeleitetesEreignis]:
+        """Meldet einen SNR-Marge-Einbruch nur beim UEBERGANG (Kantenerkennung,
+        siehe Moduldocstring) -- eine durchgehend niedrige Marge feuert nicht
+        bei jedem Poll erneut, sondern nur einmal beim Unterschreiten der
+        Schwelle (Ticket #69)."""
+        ereignisse: list[AbgeleitetesEreignis] = []
+        schwelle_zehntel = SNR_MARGE_KRITISCH_DB * 10
+        for seite, vorher_wert, jetzt_wert in (
+            ("down", vorher.dsl.snr_marge_down_zehntel_db,
+             jetzt.dsl.snr_marge_down_zehntel_db),
+            ("up", vorher.dsl.snr_marge_up_zehntel_db,
+             jetzt.dsl.snr_marge_up_zehntel_db),
+        ):
+            if vorher_wert is None or jetzt_wert is None:
+                continue
+            if vorher_wert >= schwelle_zehntel and jetzt_wert < schwelle_zehntel:
+                ereignisse.append(
+                    AbgeleitetesEreignis(
+                        EreignisTyp.SNR_EINBRUCH,
+                        {"seite": seite, "marge_db": jetzt_wert / 10.0},
+                    )
+                )
         return ereignisse
 
 
