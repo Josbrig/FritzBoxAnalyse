@@ -291,6 +291,29 @@ def test_zeitstrahl_hat_stundenmarken_auf_der_achse() -> None:
     assert "22:00" in svg_treffer.group(0)
 
 
+def test_zeitstrahl_stundenmarke_nahe_rechtem_rand_entfaellt() -> None:
+    # Ticket #51: Ende kurz nach einer vollen Stunde (hier 00:04) liess die
+    # letzte Stundenmarke ("00:00") mit der rechtsbuendigen Enddatum-
+    # Beschriftung ("21.07.2026 00:04") kollidieren -- im vom Nutzer
+    # erzeugten Bericht als ineinander verschachtelter Text sichtbar.
+    sitzungen = [
+        Sitzung(
+            id=1,
+            start="2026-07-19T21:00:00+00:00",
+            ende="2026-07-20T00:04:00+00:00",
+        )
+    ]
+    html_text = erzeuge_bericht(LEERES_VERDIKT, sitzungen, {})
+    svg_treffer = re.search(r"<svg.*?</svg>", html_text, re.DOTALL)
+    assert svg_treffer is not None
+    svg_text = svg_treffer.group(0)
+    # Die zu nah am Rand liegende "00:00"-Achsenbeschriftung entfaellt...
+    assert ">00:00<" not in svg_text
+    # ...die Enddatum-Beschriftung bleibt vollstaendig und eindeutig sichtbar.
+    assert "20.07.2026 00:04" in svg_text
+    ElementTree.fromstring(svg_text)  # noqa: S314
+
+
 def test_zeitstrahl_zeigt_leitungsereignisse_als_marker() -> None:
     sitzungen = [
         Sitzung(
