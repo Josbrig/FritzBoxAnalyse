@@ -100,9 +100,9 @@ _REGEL_NACH_SCHLUESSEL: Final[dict[str, tuple[Ampel, str, str]]] = {
     "leitung_stabil": (
         Ampel.GRUEN,
         "Leitung war stabil",
-        "Die Verbindung war zu diesem Zeitpunkt in Ordnung. Die Ursache"
-        " liegt weiter hinten (Spiel/NAT) – zeig diesen Bericht deinen"
-        " Mitspielern.",
+        "Die Verbindung war zu diesem Zeitpunkt nachweislich in Ordnung."
+        " Die Ursache liegt außerhalb der eigenen Leitung (NAT oder"
+        " Gegenstelle) – dieser Bericht belegt das gegenüber Dritten.",
     ),
 }
 

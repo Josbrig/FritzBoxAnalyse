@@ -30,7 +30,7 @@ Antwort von 192.168.178.20: Zielhost nicht erreichbar.
 
 PING_DE_TIMEOUT = "Zeitueberschreitung der Anforderung.\n"
 
-TASKLIST_MIT_SPIEL = '"TheDivision2.exe","4711","Console","1","2.096.128 K"\n'
+TASKLIST_MIT_PROZESS = '"Beispielanwendung.exe","4711","Console","1","2.096.128 K"\n'
 TASKLIST_LEER_DE = (
     "INFO: Es werden keine Aufgaben mit den angegebenen Kriterien ausgefuehrt.\n"
 )
@@ -57,16 +57,16 @@ def test_ping_timeout_ist_verlust() -> None:
     assert parse_ping_ausgabe(PING_DE_TIMEOUT) is None
 
 
-def test_tasklist_findet_spiel() -> None:
-    assert prozess_laeuft_in_tasklist(TASKLIST_MIT_SPIEL, "TheDivision2.exe")
+def test_tasklist_findet_prozess() -> None:
+    assert prozess_laeuft_in_tasklist(TASKLIST_MIT_PROZESS, "Beispielanwendung.exe")
 
 
 def test_tasklist_gross_klein_egal() -> None:
-    assert prozess_laeuft_in_tasklist(TASKLIST_MIT_SPIEL, "thedivision2.EXE")
+    assert prozess_laeuft_in_tasklist(TASKLIST_MIT_PROZESS, "BEISPIELANWENDUNG.exe")
 
 
-def test_tasklist_leer_ist_kein_spiel() -> None:
-    assert not prozess_laeuft_in_tasklist(TASKLIST_LEER_DE, "TheDivision2.exe")
+def test_tasklist_leer_ist_kein_prozess() -> None:
+    assert not prozess_laeuft_in_tasklist(TASKLIST_LEER_DE, "Beispielanwendung.exe")
 
 
 def test_konfiguration_legt_standard_ini_an(tmp_path: Path) -> None:

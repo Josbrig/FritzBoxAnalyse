@@ -54,7 +54,7 @@ selben Moment mitsterben.
 
 **Architektureingriff (`monitor.py`):**
 - Jede Thread-Schleife (`_fritzbox_schleife`, `_ping_schleife`,
-  `_spiel_schleife`) bekommt einen **äußeren Auffang** gegen *jede* Exception,
+  `_anwendungs_schleife`) bekommt einen **äußeren Auffang** gegen *jede* Exception,
   sodass ein einzelner fehlgeschlagener Durchlauf `poll_erfolg=0.0` schreibt und
   die Schleife weiterläuft, statt den Thread zu beenden.
 - **Zweite Verteidigungslinie:** ein leichtgewichtiger Watchdog (im
