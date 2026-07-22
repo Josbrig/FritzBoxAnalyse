@@ -38,6 +38,7 @@ import logging
 import time
 import tkinter as tk
 import webbrowser
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -95,6 +96,81 @@ class Ampel(StrEnum):
     GRAU = "grau"
 
 
+EREIGNISLISTE_MAX: Final[int] = 50
+"""Obergrenze der in :class:`TrayZustand` gehaltenen juengsten Ereignisse
+(Ticket #50, Akzeptanzkriterium (e)). 50 Eintraege decken bei den
+haeufigsten Ereignisarten (Ping-Verlust, Latenzspitze, KONZEPT.md §5.2) auch
+in einem laengeren Spielabend realistisch mehrere Stunden ab, ohne dass der
+Speicherverbrauch bei einem dauerhaft laufenden Hintergrundprogramm
+(KONZEPT.md: Autostart mit Windows) unbegrenzt waechst -- eine `deque` mit
+`maxlen` verwirft aeltere Eintraege automatisch, kein manuelles Trimmen
+noetig."""
+
+_EREIGNIS_ALLTAGSTEXT: dict[EreignisTyp, str] = {
+    EreignisTyp.RECONNECT: "Verbindung neu aufgebaut",
+    EreignisTyp.RESYNC: "Leitung neu synchronisiert",
+    EreignisTyp.FEHLERBURST: "Übertragungsfehler auf der Leitung",
+    EreignisTyp.PING_VERLUST_WAN: "Kurz keine Verbindung zum Internet",
+    EreignisTyp.PING_VERLUST_LAN: "Kurz keine Verbindung zur FritzBox",
+    EreignisTyp.LATENZSPITZE: "Kurzzeitig langsame Verbindung",
+    EreignisTyp.DELTA_MANUELL: "Delta-Fehler gemeldet",
+    EreignisTyp.DELTA_VERDACHT: "Möglicher Delta-Fehler erkannt",
+}
+"""Alltagssprachliche Uebersetzung fuer die Live-Ereignisliste im
+Hauptfenster (Ticket #50, Akzeptanzkriterium (d)) -- angelehnt an
+``bericht.py::_LEITUNGSEREIGNIS_BESCHRIFTUNG``, aber bewusst nicht
+dieselben Texte: der Bericht richtet sich an den "versierten Leser"
+(KONZEPT.md §2, z. B. "Fehler-Burst"), waehrend diese Liste direkt vom
+Laien im laufenden Betrieb gelesen wird und daher vollstaendige,
+alltagssprachliche Saetze braucht (analog ``TrayZustand.status_satz()``)."""
+
+
+@dataclass(frozen=True, slots=True)
+class EreignisEintrag:
+    """Ein einzelner Eintrag der Live-Ereignisliste (Ticket #50)."""
+
+    zeitpunkt: datetime
+    typ: EreignisTyp
+
+    def alltagstext(self) -> str:
+        """Uhrzeit + alltagssprachliche Beschreibung, z. B. ``"14:32 —
+        Verbindung neu aufgebaut"``."""
+        beschreibung = _EREIGNIS_ALLTAGSTEXT.get(self.typ, self.typ.value)
+        return f"{self.zeitpunkt.strftime('%H:%M')} — {beschreibung}"
+
+
+def _neue_ereignisse_seit(
+    aktuelle: list[EreignisEintrag], letzter_bekannter: EreignisEintrag | None
+) -> list[EreignisEintrag]:
+    """Ermittelt die seit ``letzter_bekannter`` neu hinzugekommenen Eintraege.
+
+    Reine Funktion (GUI-frei testbar), ausgelagert aus
+    ``HauptFenster._ereignisliste_aktualisieren`` (Ticket #50). ``aktuelle``
+    ist neueste-zuerst (wie :attr:`TrayZustand.juengste_ereignisse`
+    liefert). Vergleicht gegen den zuletzt bekannten Eintrag selbst, nicht
+    gegen eine Anzahl (G10-Selbstreview MR !37, echter Bug in der ersten
+    Fassung): sobald :data:`EREIGNISLISTE_MAX` erreicht ist, faellt bei
+    jedem neuen Ereignis ein altes aus der zugrundeliegenden ``deque``
+    heraus -- die Gesamtlaenge von ``juengste_ereignisse`` bleibt dann
+    konstant, obwohl tatsaechlich ein neues Ereignis dazukam. Ein reiner
+    Laengenvergleich haette die Liste ab diesem Punkt fuer immer
+    eingefroren.
+    """
+    if not aktuelle:
+        return []
+    if letzter_bekannter is None:
+        return aktuelle
+    try:
+        position = aktuelle.index(letzter_bekannter)
+    except ValueError:
+        # Letzter bekannter Eintrag ist aus der deque herausgefallen (mehr
+        # als EREIGNISLISTE_MAX neue Ereignisse seit dem letzten Tick) --
+        # alle aktuellen Eintraege sind dann neu gegenueber dem, was die
+        # GUI zuletzt gesehen hat.
+        return aktuelle
+    return aktuelle[:position]
+
+
 @dataclass(slots=True)
 class TrayZustand:
     """Reine Zustandslogik fuer das Tray-Icon; ohne GUI-Abhaengigkeit testbar.
@@ -116,6 +192,9 @@ class TrayZustand:
     _letzter_erfolgreicher_poll_wanduhr: datetime | None = field(
         default=None, init=False
     )
+    _ereignisse: deque[EreignisEintrag] = field(
+        default_factory=lambda: deque(maxlen=EREIGNISLISTE_MAX), init=False
+    )
 
     def poll_erfolgreich(self) -> None:
         """Meldet einen erfolgreichen FritzBox-Poll (Erreichbarkeit)."""
@@ -123,9 +202,21 @@ class TrayZustand:
         self._letzter_erfolgreicher_poll_wanduhr = self.wanduhr()
 
     def ereignis_gemeldet(self, typ: EreignisTyp) -> None:
-        """Meldet ein waehrend des Betriebs erkanntes Ereignis."""
-        del typ  # aktuell wird jedes Ereignis gleich behandelt (gelb)
+        """Meldet ein waehrend des Betriebs erkanntes Ereignis.
+
+        Haelt den Ereignistyp seit Ticket #50 zusaetzlich in einer
+        begrenzten Liste (:attr:`juengste_ereignisse`) fest -- vorher
+        wurde ``typ`` bewusst verworfen (``del typ``), da nur die
+        Ampellogik ihn brauchte. Fuer die Live-Ereignisliste im
+        Hauptfenster wird er jetzt zusaetzlich gebraucht.
+        """
         self._letzte_auffaelligkeit = self.jetzt()
+        self._ereignisse.appendleft(EreignisEintrag(self.wanduhr(), typ))
+
+    @property
+    def juengste_ereignisse(self) -> list[EreignisEintrag]:
+        """Bis zu :data:`EREIGNISLISTE_MAX` juengste Ereignisse, neueste zuerst."""
+        return list(self._ereignisse)
 
     @property
     def ampel(self) -> Ampel:
@@ -496,6 +587,12 @@ aufrufen"), aber nirgends aufgerufen wurde -- siehe Ticket-Text #47 Punkt 5.
 ``tkinter``s Event-Loop messbar zu belasten.
 """
 
+EREIGNISLISTE_INITIAL_ZEITRAUM_STUNDEN: Final[int] = 24
+"""Zeitraum fuer die initiale Befuellung der Live-Ereignisliste beim
+Fensterstart (Ticket #50, Akzeptanzkriterium (b)) -- deckt einen typischen
+Spielabend samt Vorlauf ab (KONZEPT.md §1: "pro Abend"), ohne bei einem
+dauerhaft laufenden Hintergrundprogramm unbegrenzt viele Altdaten zu laden."""
+
 
 @dataclass(frozen=True, slots=True)
 class LoginErgebnis:
@@ -785,6 +882,14 @@ class HauptFenster:
                 padx=12,
                 pady=4,
             ).pack(pady=(0, 12))
+        self._ereignisliste = self._ereignisliste_erstellen(rahmen)
+        # Getrennt von der Datenbank-Befuellung: TrayZustand.juengste_ereignisse
+        # (In-Memory seit Programmstart) beginnt hier immer leer, unabhaengig
+        # davon, was aus der Datenbank initial angezeigt wird -- der Marker
+        # verhindert, dass _ereignisliste_aktualisieren() beim ersten
+        # periodischen Tick etwas doppelt einfuegt.
+        self._ereignisliste_letzter_bekannter: EreignisEintrag | None = None
+        self._ereignisliste_befuellen()
         tk.Button(
             rahmen,
             text="Delta-Fehler jetzt!",
@@ -809,6 +914,71 @@ class HauptFenster:
     def ausfuehren(self) -> None:
         """Startet den blockierenden tkinter-Loop (bis 'Beenden'/Fenster-X)."""
         self._fenster.mainloop()
+
+    def _ereignisliste_erstellen(self, rahmen: tk.Frame) -> tk.Listbox:
+        """Baut das scrollbare Live-Ereignis-Log (Ticket #50, Akzeptanzkriterium
+        (a)) -- positioniert zwischen Einloggen-Knopf und Delta-Fehler-Knopf
+        (bzw. direkt unter dem Benutzer-Label ohne Einloggen-Knopf, was sich
+        hier automatisch aus der Aufrufreihenfolge in ``__init__`` ergibt)."""
+        listen_rahmen = tk.Frame(rahmen)
+        listen_rahmen.pack(pady=(0, 12), fill="both")
+        scrollbar = tk.Scrollbar(listen_rahmen)
+        scrollbar.pack(side="right", fill="y")
+        listbox = tk.Listbox(
+            listen_rahmen,
+            height=6,
+            width=42,
+            yscrollcommand=scrollbar.set,
+        )
+        listbox.pack(side="left", fill="both", expand=True)
+        scrollbar.config(command=listbox.yview)
+        return listbox
+
+    def _ereignisliste_befuellen(self) -> None:
+        """Initiale Befuellung aus der Datenbank (Akzeptanzkriterium (b)).
+
+        Zeitraum letzte 24h: deckt einen typischen Spielabend samt Vorlauf
+        ab (KONZEPT.md §1: "pro Abend"), ohne bei einem dauerhaft im
+        Hintergrund laufenden Programm (Autostart mit Windows, KONZEPT.md
+        §3.1) unbegrenzt viele Eintraege auf einmal zu laden.
+        """
+        bis = self._zustand.wanduhr()
+        von = bis - timedelta(hours=EREIGNISLISTE_INITIAL_ZEITRAUM_STUNDEN)
+        try:
+            with Speicher(self._db_pfad) as speicher:
+                ereignisse = speicher.ereignisse_lesen(
+                    von.isoformat(timespec="seconds"), bis.isoformat(timespec="seconds")
+                )
+        except Exception:
+            logger.exception(
+                "Live-Ereignisliste: initiale Befuellung aus der Datenbank"
+                " fehlgeschlagen (ignoriert, Liste startet leer)."
+            )
+            return
+        # Neueste zuerst, wie juengste_ereignisse es auch liefert -- Liste
+        # kommt bereits chronologisch aufsteigend aus der DB, daher rueckwaerts
+        # einfuegen statt am Ende anzuhaengen.
+        for ereignis in reversed(ereignisse):
+            zeitpunkt = datetime.fromisoformat(ereignis.ts)
+            eintrag = EreignisEintrag(zeitpunkt, ereignis.typ)
+            self._ereignisliste.insert(0, eintrag.alltagstext())
+
+    def _ereignisliste_aktualisieren(self) -> None:
+        """Fuegt seit dem letzten Aufruf neu gemeldete Ereignisse oben ein
+        (Akzeptanzkriterium (c)) -- haengt nur die tatsaechlich neuen
+        Eintraege an, statt die Liste bei jedem Tick komplett neu
+        aufzubauen, damit eine laufende Scroll-Position des Nutzers nicht
+        bei jeder Aktualisierung verloren geht.
+        """
+        aktuelle = self._zustand.juengste_ereignisse
+        neue_eintraege = _neue_ereignisse_seit(
+            aktuelle, self._ereignisliste_letzter_bekannter
+        )
+        if not neue_eintraege:
+            return
+        for eintrag in reversed(neue_eintraege):
+            self._ereignisliste.insert(0, eintrag.alltagstext())
+        self._ereignisliste_letzter_bekannter = aktuelle[0]
 
     def _benutzer_text(self) -> str:
         """Text fuer das Benutzer-Label (Akzeptanzkriterium (a)).
@@ -895,7 +1065,8 @@ class HauptFenster:
                     ergebnis.benutzer)
 
     def _aktualisieren_periodisch(self) -> None:
-        """Aktualisiert Ampel-Satz und Benutzer-Label, plant sich selbst erneut.
+        """Aktualisiert Ampel-Satz, Benutzer-Label und Ereignisliste, plant
+        sich selbst erneut.
 
         Schliesst die in Ticket #47 (Punkt 5) benannte Luecke: bisher
         wurde ``TrayZustand``/Ampel nirgends periodisch neu gezeichnet.
@@ -905,9 +1076,13 @@ class HauptFenster:
         ``_benutzer_label`` aktualisiert -- ohne das wuerde der neue
         Warnzusatz aus ``_benutzer_text()`` nie automatisch erscheinen,
         sondern nur zufaellig bei einer anderen Aktion (z. B. Login-Wechsel).
+        Seit Ticket #50 zusaetzlich die Live-Ereignisliste (Akzeptanz-
+        kriterium (c): neue Ereignisse erscheinen automatisch, ohne dass
+        der Nutzer etwas tun muss).
         """
         self._status_label.config(text=self._zustand.status_satz())
         self._benutzer_label.config(text=self._benutzer_text())
+        self._ereignisliste_aktualisieren()
         self._fenster.after(AMPEL_AKTUALISIERUNG_MS, self._aktualisieren_periodisch)
 
     def _beenden(self) -> None:
