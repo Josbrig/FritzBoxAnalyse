@@ -96,6 +96,43 @@ def test_ohne_poll_keine_graufaerbung() -> None:
     assert zustand.ampel is not Ampel.GRAU
 
 
+class SteuerbareWanduhr:
+    """Steuerbare Wanduhr-Zeitquelle fuer deterministische Tests (Ticket #55)."""
+
+    def __init__(self, start: datetime) -> None:
+        self.wert = start
+
+    def __call__(self) -> datetime:
+        return self.wert
+
+
+def test_ueberwachung_unterbrochen_seit_text_ohne_unterbrechung_ist_none() -> None:
+    uhr = Uhr()
+    zustand = TrayZustand(jetzt=uhr)
+    zustand.poll_erfolgreich()
+    assert zustand.ueberwachung_unterbrochen_seit_text() is None
+
+
+def test_ueberwachung_unterbrochen_seit_text_zeigt_uhrzeit_des_letzten_polls() -> None:
+    uhr = Uhr()
+    wanduhr = SteuerbareWanduhr(datetime(2026, 7, 22, 14, 37, tzinfo=UTC))
+    zustand = TrayZustand(jetzt=uhr, wanduhr=wanduhr)
+    zustand.poll_erfolgreich()
+    uhr.wert += NICHT_ERREICHBAR_SCHWELLE_S
+    assert zustand.dauerhaft_nicht_erreichbar is True
+    assert zustand.ueberwachung_unterbrochen_seit_text() == "seit 14:37"
+
+
+def test_ueberwachung_unterbrochen_seit_text_ohne_je_erfolgreichen_poll() -> None:
+    # Grauzustand wird laut test_ohne_poll_keine_graufaerbung nie erreicht,
+    # solange nie ein poll_erfolgreich() aufgerufen wurde -- dieser Test
+    # deckt trotzdem den Fallback-Text ab, falls sich die Ampel-Logik
+    # kuenftig aendert und dieser Fall doch erreichbar wird (Robustheit
+    # statt stiller Annahme).
+    zustand = TrayZustand(jetzt=Uhr())
+    assert zustand.ueberwachung_unterbrochen_seit_text() is None
+
+
 def test_status_saetze_sind_alltagssprachlich() -> None:
     uhr = Uhr()
     zustand = TrayZustand(jetzt=uhr)
