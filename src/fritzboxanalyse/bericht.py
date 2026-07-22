@@ -31,7 +31,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from fritzboxanalyse.korrelation import Ampel, GesamtVerdikt
+from fritzboxanalyse.korrelation import Ampel, EinzelVerdikt, GesamtVerdikt
 from fritzboxanalyse.monitor import FRITZBOX_POLL_INTERVALL_S
 from fritzboxanalyse.speicher import Ereignis, Messung, Sitzung
 
@@ -468,16 +468,61 @@ def _ereignis_details_text(ereignis: Ereignis | None) -> str:
     return f"{ereignis.typ.value} – " + ", ".join(teile)
 
 
-def _verdikt_tabelle(verdikt: GesamtVerdikt) -> str:
-    if not verdikt.einzelverdikte:
-        return "<p>Keine Delta-Ereignisse im Auswertungszeitraum.</p>"
-    zeilen = "".join(
+_VERDIKT_SAMMELN_MINDESTANZAHL = 2
+"""Ab dieser Anzahl gleichlautender GRUEN-Einzelverdikte werden sie in
+der Verdikt-Tabelle zu einer Sammelzeile zusammengefasst statt einzeln
+aufgelistet (Ticket #64, Problembericht-Prinzip: "Zeitraeume ohne
+nennenswerte Stoerung zusammenfassen, Stoerungen detailliert darstellen").
+Bei genau einem gruenen Verdikt bietet eine Sammelzeile keinen Vorteil
+gegenueber der normalen Zeile -- der Schwellwert verhindert unnoetige
+Sonderbehandlung des trivialen Falls."""
+
+
+def _verdikt_zeile(v: EinzelVerdikt) -> str:
+    return (
         f"<tr><td>{html.escape(v.delta_ts)}</td>"
         f'<td style="color:{_AMPEL_FARBEN[v.ampel]}">{html.escape(v.bezeichnung)}</td>'
         f"<td>{html.escape(v.klartext)}</td>"
         f"<td>{html.escape(_ereignis_details_text(v.ausschlaggebend))}</td></tr>"
-        for v in verdikt.einzelverdikte
     )
+
+
+def _verdikt_tabelle(verdikt: GesamtVerdikt) -> str:
+    """Baut die Einzel-Verdikt-Tabelle im Problembericht-Prinzip (Ticket
+    #64): ROT/GELB-Verdikte (tatsaechliche Auffaelligkeiten) bleiben
+    einzeln mit vollen Details sichtbar -- genau dort soll der Bericht
+    detailliert sein (KONZEPT.md §1: die Kernfrage ist Problemdiagnose).
+    GRUEN-Verdikte ("Leitung war stabil") werden ab
+    :data:`_VERDIKT_SAMMELN_MINDESTANZAHL` zu einer einzigen Sammelzeile
+    zusammengefasst -- der Leser braucht fuer unauffaellige Perioden keine
+    Zeile pro Ereignis, nur den Beleg, dass ueberwacht wurde und nichts
+    Nennenswertes vorlag.
+
+    Reihenfolge (G10-Selbstreview): auffaellige Zeilen stehen immer VOR der
+    gruenen Sammelzeile, unabhaengig von der chronologischen Reihenfolge im
+    Auswertungszeitraum -- bewusst so, im Sinne des Problembericht-Prinzips
+    ("Probleme zuerst sichtbar"), nicht ein Uebersehen der Zeitreihenfolge.
+
+    Diese Zusammenfassung ist strikt von den Ueberwachungsluecken
+    (:func:`_ueberwachungsluecken_text`, Ticket #52/#56) getrennt und darf
+    mit ihnen nicht verwechselt werden: "GRUEN" bedeutet "ueberwacht UND
+    unauffaellig", waehrend eine Ueberwachungsluecke bedeutet "gar nicht
+    gemessen" -- beide bleiben eigene, unabhaengige Abschnitte im Bericht.
+    """
+    if not verdikt.einzelverdikte:
+        return "<p>Keine Delta-Ereignisse im Auswertungszeitraum.</p>"
+    gruene = [v for v in verdikt.einzelverdikte if v.ampel == Ampel.GRUEN]
+    auffaellige = [v for v in verdikt.einzelverdikte if v.ampel != Ampel.GRUEN]
+    zeilen = "".join(_verdikt_zeile(v) for v in auffaellige)
+    if len(gruene) >= _VERDIKT_SAMMELN_MINDESTANZAHL:
+        zeitpunkte = ", ".join(html.escape(v.delta_ts) for v in gruene)
+        zeilen += (
+            f'<tr><td colspan="4" style="color:{_AMPEL_FARBEN[Ampel.GRUEN]}">'
+            f"{len(gruene)}× Leitung war stabil (unauffällig) — Zeitpunkte:"
+            f" {zeitpunkte}</td></tr>"
+        )
+    else:
+        zeilen += "".join(_verdikt_zeile(v) for v in gruene)
     return (
         "<table><thead><tr><th>Zeitpunkt</th><th>Verdikt</th>"
         "<th>Erklärung</th><th>Details (für Fortgeschrittene)</th>"
