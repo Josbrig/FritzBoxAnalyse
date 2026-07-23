@@ -1,5 +1,32 @@
 # FritzBox-Leitungsdiagnose (Arbeitstitel: LeitungsWächter)
 
+## Worum es geht
+
+Hattest du schon einmal eine Internet-Aussetzer beim Online-Spielen oder
+Videocall und wusstest nicht: lag das an deiner eigenen Leitung, an deinem
+WLAN oder am Provider — oder war die Gegenstelle schuld? Dieses Programm
+beantwortet genau das.
+
+Es läuft unauffällig im Hintergrund auf einem Windows-Rechner hinter einer
+AVM FritzBox, beobachtet ständig den Zustand der Internetverbindung (ganz
+ohne die FritzBox zu verändern — reiner Lesezugriff) und merkt sich, wann
+und wo genau ein Problem auftrat. Auf Knopfdruck entsteht daraus ein
+verständlicher Bericht mit einer klaren Aussage: **War es die eigene
+Leitung/das Heimnetz, oder lag es außerhalb?** Damit lässt sich im
+Streitfall belegen: „Bei mir ist alles in Ordnung, sieh bei deinem System
+nach."
+
+Gedacht für jeden, der seine Internetverbindung nutzt, ohne selbst
+Netzwerktechniker zu sein: Ampel statt Fachbegriffe, ein Knopf zum manuellen
+Markieren einer Störung, ein fertiger HTML-Bericht zum Weitergeben. Keine
+Cloud, kein Konto, keine Telemetrie — alle Daten bleiben auf dem eigenen
+Rechner. Ausführliche Beschreibung: [Docs/KONZEPT.md](Docs/KONZEPT.md)
+Abschnitt 1–2.
+
+---
+
+## Für Entwickler / Agenten
+
 Überwacht die Internetverbindung hinter einer FritzBox (TR-064, rein lesend)
 durchgehend, erkennt Verbindungsprobleme zeitnah und verortet sie im
 Nachhinein exakt zeitlich. Beobachtete Vorfälle werden mit Leitungsereignissen
