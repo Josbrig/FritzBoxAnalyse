@@ -67,6 +67,10 @@ WINDOWS_EVENT_POLL_INTERVALL_S = 120.0
 System-Metriken (Ticket #76) -- ``Get-WinEvent`` ist der teuerste Aufruf
 im System-Poll-Kanal, ein Ereignis-Log aendert sich zudem nicht im
 Sekundentakt."""
+TIEFENANALYSE_RATE_LIMIT_S = 600.0
+"""Hoechstens eine ereignisgetriggerte Tiefenanalyse alle 10 Minuten
+(Ticket #79) -- verhindert Ueberlastung bei gehaeuften Stoerungsverdachts-
+Faellen (eine Tiefenanalyse wie Pathping kann selbst Minuten dauern)."""
 _PING_TIMEOUT_MS = 1800
 
 _RTT_MUSTER = re.compile(r"[=<]\s*(\d+)\s*ms", re.IGNORECASE)
@@ -378,6 +382,15 @@ def _dns_aufloesungszeit_ms(hostname: str, resolver_ip: str) -> float | None:
     return (time.monotonic() - start) * 1000.0
 
 
+def _tiefenanalyse_platzhalter() -> dict[str, str | int | float]:
+    """Platzhalter-Analysefunktion fuer das Tiefenanalyse-Grundgeruest
+    (Ticket #79) -- die ECHTEN Analysemethoden (Pathping etc.) sind eigene
+    Folge-Tickets (B.6/B.7), die :meth:`Monitor._tiefenanalyse_ausloesen`
+    nur mit ihrer eigenen Analysefunktion aufrufen.
+    """
+    return {"status": "ausgeloest"}
+
+
 @dataclass(slots=True)
 class _SitzungsZustand:
     """Threadsicher geteilter Zustand 'laeuft gerade ein markierter Zeitraum?'."""
@@ -405,9 +418,11 @@ class Monitor:
         "_bei_ereignis",
         "_bei_poll_erfolg",
         "_konfiguration",
+        "_letzte_tiefenanalyse",
         "_sitzung",
         "_stop",
         "_threads",
+        "_tiefenanalyse_lock",
         "_zugriff",
     )
 
@@ -425,6 +440,8 @@ class Monitor:
         self._stop = threading.Event()
         self._sitzung = _SitzungsZustand(lock=threading.Lock())
         self._threads: list[threading.Thread] = []
+        self._tiefenanalyse_lock = threading.Lock()
+        self._letzte_tiefenanalyse: datetime | None = None
 
     # -- Lebenszyklus ------------------------------------------------------
 
@@ -529,6 +546,66 @@ class Monitor:
             )
             logger.warning("STOERUNGSVERDACHT (Ausloeser: %s)", typ.value)
             self._hook_aufrufen(self._bei_ereignis, EreignisTyp.STOERUNG_VERMUTET)
+            # Ereignisgetriggerte Tiefenanalyse (Ticket #79): NUR bei einem
+            # konkreten Stoerungsverdacht, nicht dauerhaft -- die konkrete
+            # Analysefunktion ist noch ein Platzhalter, echte Methoden
+            # (Pathping etc.) folgen in B.6/B.7 als eigene Aufrufer dieses
+            # Mechanismus.
+            self._tiefenanalyse_ausloesen(
+                f"stoerung_vermutet (Ausloeser: {typ.value})",
+                _tiefenanalyse_platzhalter,
+            )
+
+    def _tiefenanalyse_ausloesen(
+        self,
+        grund: str,
+        analyse: Callable[[], dict[str, str | int | float]],
+    ) -> None:
+        """Fuehrt ``analyse`` in einem neuen, kurzlebigen Thread aus und
+        speichert das Ergebnis als :attr:`EreignisTyp.TIEFENANALYSE_ERGEBNIS`
+        (Ticket #79) -- NICHT im aufrufenden Poll-Thread, da eine
+        Tiefenanalyse (z. B. Pathping) Minuten dauern kann und die 10s-Polls
+        nicht blockieren darf.
+
+        Rate-begrenzt auf hoechstens eine Ausloesung pro
+        :data:`TIEFENANALYSE_RATE_LIMIT_S`, threadsicher (mehrere Poll-
+        Threads koennen ``_ereignis_speichern`` parallel aufrufen).
+        """
+        jetzt = datetime.now(UTC)
+        with self._tiefenanalyse_lock:
+            if self._letzte_tiefenanalyse is not None and (
+                jetzt - self._letzte_tiefenanalyse
+            ).total_seconds() < TIEFENANALYSE_RATE_LIMIT_S:
+                return
+            self._letzte_tiefenanalyse = jetzt
+
+        def _thread_funktion() -> None:
+            try:
+                ergebnis = analyse()
+            except Exception:
+                logger.exception("Tiefenanalyse fehlgeschlagen (Grund: %s)", grund)
+                return
+            try:
+                # _ereignis_speichern() ist hier gefahrlos wiederverwendbar:
+                # TIEFENANALYSE_ERGEBNIS ist NICHT in STOERUNGSVERDACHT_TYPEN
+                # enthalten, kann also keine rekursive Ausloese-Kette
+                # anstossen.
+                with Speicher(self._konfiguration.db_pfad) as speicher:
+                    self._ereignis_speichern(
+                        speicher,
+                        EreignisTyp.TIEFENANALYSE_ERGEBNIS,
+                        {"grund": grund, **ergebnis},
+                    )
+            except Exception:
+                logger.exception(
+                    "Tiefenanalyse-Ergebnis konnte nicht gespeichert werden"
+                    " (Grund: %s)",
+                    grund,
+                )
+
+        threading.Thread(
+            target=_thread_funktion, name="tiefenanalyse", daemon=True
+        ).start()
 
     @staticmethod
     def _hook_aufrufen(

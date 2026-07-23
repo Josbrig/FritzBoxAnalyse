@@ -1238,3 +1238,134 @@ def test_fritzbox_schleife_online_monitor_fehler_stoert_hauptpoll_nicht(
             if w.quelle == "fritzbox"
         ]
     assert any(w.wert == 1.0 for w in poll_erfolg_werte)
+
+
+# -- Ereignisgetriggerte Tiefenanalyse (Ticket #79) --------------------------
+
+
+def test_tiefenanalyse_ausloesen_fuehrt_analyse_in_eigenem_thread_aus(
+    tmp_path: Path,
+) -> None:
+    haupt_thread_id = threading.get_ident()
+    analyse_thread_id: list[int] = []
+
+    def analyse() -> dict[str, str | int | float]:
+        analyse_thread_id.append(threading.get_ident())
+        return {"status": "ausgeloest", "wert": 42}
+
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+
+    monitor._tiefenanalyse_ausloesen("test-grund", analyse)  # noqa: SLF001
+
+    ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+    gefunden = None
+    while time.monotonic() < ablauf:
+        with Speicher(konfiguration.db_pfad) as sp:
+            ereignisse = sp.ereignisse_lesen("0", "9999")
+        treffer = [
+            e for e in ereignisse if e.typ == EreignisTyp.TIEFENANALYSE_ERGEBNIS
+        ]
+        if treffer:
+            gefunden = treffer[0]
+            break
+        time.sleep(_WARTE_INTERVALL_S)
+
+    assert gefunden is not None
+    assert gefunden.details["grund"] == "test-grund"
+    assert gefunden.details["status"] == "ausgeloest"
+    assert gefunden.details["wert"] == 42
+    assert len(analyse_thread_id) == 1
+    assert analyse_thread_id[0] != haupt_thread_id
+
+
+def test_tiefenanalyse_ausloesen_exception_crasht_aufrufer_nicht(
+    tmp_path: Path,
+) -> None:
+    def analyse_wirft_fehler() -> dict[str, str | int | float]:
+        raise RuntimeError("simulierter Analysefehler")
+
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+
+    # Kein Crash im aufrufenden (Haupt-)Thread:
+    monitor._tiefenanalyse_ausloesen("fehler-grund", analyse_wirft_fehler)  # noqa: SLF001
+
+    # Kein TIEFENANALYSE_ERGEBNIS-Ereignis, da die Analysefunktion scheiterte:
+    time.sleep(0.2)
+    with Speicher(konfiguration.db_pfad) as sp:
+        ereignisse = sp.ereignisse_lesen("0", "9999")
+    assert not any(
+        e.typ == EreignisTyp.TIEFENANALYSE_ERGEBNIS for e in ereignisse
+    )
+
+
+def test_tiefenanalyse_ausloesen_ist_ratenbegrenzt(tmp_path: Path) -> None:
+    aufrufe: list[int] = []
+
+    def analyse() -> dict[str, str | int | float]:
+        aufrufe.append(1)
+        return {"status": "ausgeloest"}
+
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+
+    monitor._tiefenanalyse_ausloesen("erster-grund", analyse)  # noqa: SLF001
+    monitor._tiefenanalyse_ausloesen("zweiter-grund", analyse)  # noqa: SLF001
+
+    ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+    while time.monotonic() < ablauf and len(aufrufe) < 1:
+        time.sleep(_WARTE_INTERVALL_S)
+    # Kurze Zusatzwartezeit, damit ein faelschlich zweiter Aufruf Zeit haette,
+    # sich ebenfalls zu melden, bevor wir final pruefen.
+    time.sleep(0.2)
+
+    assert len(aufrufe) == 1
+
+
+def test_tiefenanalyse_ausloesen_nach_ablauf_der_sperrfrist_erneut_moeglich(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(monitor_modul, "TIEFENANALYSE_RATE_LIMIT_S", 0.0)
+    aufrufe: list[int] = []
+
+    def analyse() -> dict[str, str | int | float]:
+        aufrufe.append(1)
+        return {"status": "ausgeloest"}
+
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+
+    monitor._tiefenanalyse_ausloesen("erster-grund", analyse)  # noqa: SLF001
+    ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+    while time.monotonic() < ablauf and len(aufrufe) < 1:
+        time.sleep(_WARTE_INTERVALL_S)
+    assert len(aufrufe) == 1
+
+    monitor._tiefenanalyse_ausloesen("zweiter-grund", analyse)  # noqa: SLF001
+    ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+    while time.monotonic() < ablauf and len(aufrufe) < 2:
+        time.sleep(_WARTE_INTERVALL_S)
+    assert len(aufrufe) == 2
+
+
+def test_stoerungsverdacht_loest_tiefenanalyse_aus(tmp_path: Path) -> None:
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+    with Speicher(konfiguration.db_pfad) as speicher:
+        monitor._ereignis_speichern(  # noqa: SLF001
+            speicher, EreignisTyp.PING_VERLUST_WAN, {}
+        )
+
+    ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+    gefunden = False
+    while time.monotonic() < ablauf:
+        with Speicher(konfiguration.db_pfad) as sp:
+            ereignisse = sp.ereignisse_lesen("0", "9999")
+        if any(
+            e.typ == EreignisTyp.TIEFENANALYSE_ERGEBNIS for e in ereignisse
+        ):
+            gefunden = True
+            break
+        time.sleep(_WARTE_INTERVALL_S)
+    assert gefunden

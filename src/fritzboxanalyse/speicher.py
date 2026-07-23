@@ -87,6 +87,11 @@ class EreignisTyp(StrEnum):
     # Windows-Netzwerkereignis (Ticket #76) -- unabhaengige Zweitquelle,
     # Rohtext in details["text"].
     WINDOWS_NETZWERK_EVENT = "windows_netzwerk_event"
+    # Ergebnis einer ereignisgetriggerten Tiefenanalyse (Ticket #79) --
+    # noch generischer Platzhalter-Typ; die konkreten Analysemethoden
+    # (Pathping etc.) folgen in eigenen Folge-Tickets (B.6/B.7) und
+    # schreiben ihr Ergebnis unter demselben Typ.
+    TIEFENANALYSE_ERGEBNIS = "tiefenanalyse_ergebnis"
 
 
 # Historische Typ-Strings aus aelteren Aufzeichnungen -> aktueller Enum-Wert.
