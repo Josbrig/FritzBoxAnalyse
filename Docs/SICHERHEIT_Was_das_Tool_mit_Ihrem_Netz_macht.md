@@ -24,11 +24,12 @@ nachprüfen".
   WLAN oder an Ihrem Netzwerk.
 - Es schickt Ihre Daten **an niemanden**. Keine Cloud, kein Konto, keine
   Übermittlung an den Autor oder an Dritte. Alles bleibt auf Ihrem Rechner.
-- Die einzigen „nach außen" gehenden Kontakte sind **Ping-Tests** an zwei
-  bekannte öffentliche Adressen (Cloudflare `1.1.1.1` und Quad9 `9.9.9.9`)
-  — genau das, was das Windows-Kommando `ping` auch tut, wenn Sie es selbst
-  eintippen. Dabei werden **keine Inhalte** übertragen, nur „bist du
-  erreichbar?".
+- Die „nach außen" gehenden Kontakte sind **Ping-Tests** an zwei bekannte
+  öffentliche Adressen (Cloudflare `1.1.1.1` und Quad9 `9.9.9.9`) — genau
+  das, was das Windows-Kommando `ping` auch tut, wenn Sie es selbst
+  eintippen — sowie, nur bei DNS-Messungen, eine Abfrage an den DNS-Server
+  Ihres eigenen Providers. Dabei werden **keine Inhalte** übertragen, nur
+  „bist du erreichbar / wie schnell antwortest du?".
 - Ihr FritzBox-Passwort wird im **Windows-Tresor** (Credential Manager)
   gespeichert, nie im Klartext in einer Datei, nie in einem Log, nie in
   einem Bericht.
@@ -103,17 +104,34 @@ Eingabeaufforderung `ping 1.1.1.1` eintippen.
 
 Bei einem **konkreten Störungsverdacht** führt das Programm zusätzlich eine
 Tiefen-Analyse mit dem Windows-Bordmittel `pathping` durch (zeigt, ab
-welchem Zwischenschritt eine Verbindung Pakete verliert) und prüft per
-`nslookup` gegen `1.1.1.1`, ob die Namensauflösung funktioniert. Auch das
-sind reine Diagnose-Bordmittel von Windows, keine Datenübertragung.
+welchem Zwischenschritt eine Verbindung Pakete verliert) und misst die
+Antwortzeit der Namensauflösung per `nslookup`. Dabei werden zwei
+DNS-Server abgefragt:
 
-**Diese Ziele sind die einzigen externen Adressen im Programm.** Es gibt im
-Code **keine** Verbindung zu einem Server des Autors, zu einer Cloud, zu
-einem Analyse- oder Telemetriedienst. (Technisch belegbar: der Code
-importiert keine der üblichen Bibliotheken zum Hochladen von Daten wie
-`requests`, `urllib` oder `http.client` für ausgehende Web-Aufrufe; die
-einzigen Netzwerkoperationen sind die genannten Pings, ein reiner
-TCP-Portcheck via `socket` und die TR-064-Abfragen an Ihre FritzBox.)
+- der Referenz-Resolver `1.1.1.1` (Cloudflare) und
+- **der DNS-Server, den Ihr eigener Internet-Provider Ihrer FritzBox
+  zugewiesen hat** — dessen Adresse liest das Tool aus der FritzBox aus und
+  variiert je nach Anbieter. Damit lässt sich unterscheiden, ob eine
+  langsame Namensauflösung an Ihrer Leitung oder am Resolver des Providers
+  liegt.
+
+Als Testname wird dabei ausschließlich `www.example.com` verwendet — ein
+offiziell für Testzwecke reservierter Domainname (RFC 2606), **keine echte
+Website** und bewusst **keine** Eingabe von Ihnen; damit kann über diese
+Funktion niemals ein von außen bestimmter Name angefragt werden. Auch das
+sind reine Diagnose-Bordmittel von Windows, es werden keine Inhalte
+übertragen.
+
+**Damit sind die externen Ziele des Programms vollständig:** Ihre FritzBox
+(lokal), die festen Ping-Referenzen 1.1.1.1 / 9.9.9.9 (bzw. deren
+IPv6-Pendant), und — nur bei DNS-Messungen — der von Ihrem Provider
+zugewiesene DNS-Server. Es gibt im Code **keine** Verbindung zu einem
+Server des Autors, zu einer Cloud, zu einem Analyse- oder Telemetriedienst.
+(Technisch belegbar: der Code importiert keine der üblichen Bibliotheken
+zum Hochladen von Daten wie `requests`, `urllib` oder `http.client` für
+ausgehende Web-Aufrufe; die einzigen Netzwerkoperationen sind die genannten
+Pings/DNS-Abfragen, ein reiner TCP-Portcheck via `socket` und die
+TR-064-Abfragen an Ihre FritzBox.)
 
 ### 2.2 Es liest ein paar lokale Systemwerte (nur lesend)
 
@@ -197,8 +215,9 @@ Sie müssen mir nichts glauben. Sie können jeden Punkt oben überprüfen:
 
 - **Windows-Ressourcenmonitor / Task-Manager → Reiter „Netzwerk":** Sehen
   Sie sich an, mit welchen Adressen das Programm spricht. Sie werden nur
-  Ihre FritzBox und die genannten Ping-Ziele (1.1.1.1, 9.9.9.9) sehen —
-  keine unbekannten Server.
+  Ihre FritzBox, die genannten Ping-Ziele (1.1.1.1, 9.9.9.9) und — bei
+  DNS-Messungen — den DNS-Server Ihres eigenen Providers sehen; keine
+  unbekannten oder fremden Server.
 - **Windows-Firewall:** Sie können dem Programm den Internetzugang ganz oder
   teilweise per Firewall-Regel entziehen (siehe 6.2) und beobachten, dass es
   weiterhin nur versucht, die bekannten Ziele zu erreichen.
