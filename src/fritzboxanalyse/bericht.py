@@ -840,6 +840,38 @@ def _kabel_anschluss_erkannt(messungen: dict[str, list[Messung]]) -> bool:
     return "uptime_s" in messungen and "rate_down_kbps" not in messungen
 
 
+_LOOKING_GLASS_HINWEIS_TEXT = (
+    "Die Tiefenanalyse deutet auf einen möglichen Verlust jenseits der"
+    " eigenen Leitung hin. Zur weiteren Prüfung kann ein öffentlicher"
+    " Looking-Glass-Dienst genutzt werden (z. B. Suche nach 'looking"
+    " glass' + Name des Internetanbieters)."
+)
+"""Hinweistext bei Backbone-Verdacht (Ticket #91) -- BEWUSST kein
+konkreter externer Link/Dienst-Name fest verdrahtet (das waere eine
+Empfehlung fuer einen spezifischen Dritt-Anbieter ohne vorherige
+Nutzerfreigabe) und BEWUSST kein automatischer externer Abruf -- die
+Pruefung wird an den menschlichen (versierten) Leser des Berichts
+delegiert (Docs/KONZEPT_Verbindungsdiagnose_Methodenkatalog.md
+Abschnitt 6.6)."""
+
+
+def _backbone_verdacht_erkannt(leitungs_ereignisse: list[Ereignis]) -> bool:
+    """Erkennt einen Backbone-Verdacht (Ticket #91) aus dem Ergebnis der
+    Pathping-Tiefenanalyse (Ticket B.6/#80): ein
+    ``EreignisTyp.TIEFENANALYSE_ERGEBNIS``-Ereignis mit
+    ``details["verlust_bis_ziel"] is True`` (durchgaengiger Verlust bis
+    zum Endziel, siehe ``monitor.py::_pathping_analyse`` -- ein Verlust
+    an einem blossen Zwischenhop zaehlt dort bewusst NICHT als Befund,
+    daher genuegt hier eine reine Vorhandenspruefung ohne weitere
+    Interpretation des ``hops_gesamt``-Werts).
+    """
+    return any(
+        e.typ is EreignisTyp.TIEFENANALYSE_ERGEBNIS
+        and e.details.get("verlust_bis_ziel") is True
+        for e in leitungs_ereignisse
+    )
+
+
 def _zeitstrahl_legende(
     hat_sitzungen: bool,
     hat_einzelverdikte: bool,
@@ -953,6 +985,11 @@ def erzeuge_bericht(
     kabel_hinweis_zeile = ""
     if _kabel_anschluss_erkannt(messungen):
         kabel_hinweis_zeile = f"<p>{html.escape(_KABEL_HINWEIS_TEXT)}</p>"
+    looking_glass_hinweis_zeile = ""
+    if _backbone_verdacht_erkannt(leitungs_ereignisse):
+        looking_glass_hinweis_zeile = (
+            f"<p>{html.escape(_LOOKING_GLASS_HINWEIS_TEXT)}</p>"
+        )
     luecken_zeile = _ueberwachungsluecken_text(ueberwachungsluecken)
     legende = _zeitstrahl_legende(
         hat_sitzungen=bool(sitzungen),
@@ -983,6 +1020,7 @@ details {{ margin-top: 2em; }}
 <h2>Gesamt-Verdikt</h2>
 <p>{html.escape(_gesamt_verdikt_text(verdikt))}</p>
 {kabel_hinweis_zeile}
+{looking_glass_hinweis_zeile}
 <h2>Zeitstrahl</h2>
 {_kennzahlen_zeile(verdikt, leitungs_ereignisse, ueberwachungsluecken)}
 {_zeitstrahl_svg(

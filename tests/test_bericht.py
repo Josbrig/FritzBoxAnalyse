@@ -1,5 +1,6 @@
 """Tests des HTML/SVG-Berichts (Docs/KONZEPT.md §6.3), kein Dateisystemzugriff."""
 
+import html
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -8,8 +9,10 @@ from xml.etree import ElementTree
 
 from fritzboxanalyse.bericht import (
     _KABEL_HINWEIS_TEXT,
+    _LOOKING_GLASS_HINWEIS_TEXT,
     _ZEITSTRAHL_MARKEN_ZIEL_ANZAHL,
     _achsenmarken,
+    _backbone_verdacht_erkannt,
     _kabel_anschluss_erkannt,
     _kennzahlen_zeile,
     _korrelationsfenster_bereiche,
@@ -1252,3 +1255,71 @@ def test_bericht_zeigt_keinen_kabel_hinweis_bei_dsl() -> None:
 def test_bericht_zeigt_keinen_kabel_hinweis_ohne_messungen() -> None:
     html_text = erzeuge_bericht(LEERES_VERDIKT, [], {})
     assert _KABEL_HINWEIS_TEXT not in html_text
+
+
+# -- Looking-Glass-Hinweis bei Backbone-Verdacht (Ticket #91) -----------------
+
+
+def _tiefenanalyse_ereignis(verlust_bis_ziel: bool) -> Ereignis:
+    return Ereignis(
+        ts="2026-07-20T10:00:00+00:00",
+        typ=EreignisTyp.TIEFENANALYSE_ERGEBNIS,
+        details={
+            "grund": "stoerung_vermutet (Ausloeser: ping_verlust_wan)",
+            "hops_gesamt": 7,
+            "verlust_bis_ziel": verlust_bis_ziel,
+        },
+    )
+
+
+def test_backbone_verdacht_erkannt_bei_verlust_bis_ziel() -> None:
+    ereignisse = [_tiefenanalyse_ereignis(True)]
+    assert _backbone_verdacht_erkannt(ereignisse) is True
+
+
+def test_backbone_verdacht_nicht_erkannt_ohne_verlust_bis_ziel() -> None:
+    # Ticket #80-Regel: Verlust an einem Zwischenhop allein (verlust_bis_
+    # ziel=False) zaehlt bewusst NICHT als Befund.
+    ereignisse = [_tiefenanalyse_ereignis(False)]
+    assert _backbone_verdacht_erkannt(ereignisse) is False
+
+
+def test_backbone_verdacht_nicht_erkannt_ohne_tiefenanalyse_ereignis() -> None:
+    ereignisse = [
+        Ereignis(
+            ts="2026-07-20T10:00:00+00:00", typ=EreignisTyp.RECONNECT, details={}
+        )
+    ]
+    assert _backbone_verdacht_erkannt(ereignisse) is False
+
+
+def test_backbone_verdacht_nicht_erkannt_ohne_ereignisse() -> None:
+    assert _backbone_verdacht_erkannt([]) is False
+
+
+def test_bericht_zeigt_looking_glass_hinweis_bei_backbone_verdacht() -> None:
+    ereignisse = [_tiefenanalyse_ereignis(True)]
+    html_text = erzeuge_bericht(
+        LEERES_VERDIKT, [], {}, leitungs_ereignisse=ereignisse
+    )
+    # HTML-escaped vergleichen: der Rohtext enthaelt ein Apostroph
+    # ('looking glass'), das im Bericht als &#x27; erscheint.
+    assert html.escape(_LOOKING_GLASS_HINWEIS_TEXT) in html_text
+    assert "Looking-Glass-Dienst" in html_text
+    # Ticket #91: kein konkreter Dienst-/Anbietername fest verdrahtet.
+    assert "stun.l.google.com" not in html_text
+
+
+def test_bericht_zeigt_keinen_looking_glass_hinweis_ohne_backbone_verdacht() -> (
+    None
+):
+    ereignisse = [_tiefenanalyse_ereignis(False)]
+    html_text = erzeuge_bericht(
+        LEERES_VERDIKT, [], {}, leitungs_ereignisse=ereignisse
+    )
+    assert _LOOKING_GLASS_HINWEIS_TEXT not in html_text
+
+
+def test_bericht_zeigt_keinen_looking_glass_hinweis_ohne_ereignisse() -> None:
+    html_text = erzeuge_bericht(LEERES_VERDIKT, [], {})
+    assert _LOOKING_GLASS_HINWEIS_TEXT not in html_text
