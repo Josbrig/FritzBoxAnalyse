@@ -31,6 +31,19 @@ LEERES_VERDIKT = GesamtVerdikt(
 )
 
 
+def _hhmm(utc_zeitpunkt: datetime) -> str:
+    """Lokale ``HH:MM``-Darstellung eines UTC-Zeitpunkts (Ticket #83) --
+    Zeitstrahl-Achsenbeschriftungen zeigen jetzt Lokalzeit, der erwartete
+    Wert wird bewusst per ``astimezone()`` abgeleitet statt hartcodiert,
+    damit Tests unabhaengig von der Zeitzone der Testmaschine bleiben."""
+    return utc_zeitpunkt.astimezone().strftime("%H:%M")
+
+
+def _ddmmyyyy_hhmm(utc_zeitpunkt: datetime) -> str:
+    """Lokale ``TT.MM.JJJJ HH:MM``-Darstellung, siehe :func:`_hhmm`."""
+    return utc_zeitpunkt.astimezone().strftime("%d.%m.%Y %H:%M")
+
+
 def test_maskiere_ip_kuerzt_letztes_oktett() -> None:
     assert maskiere_ip("203.0.113.42") == "203.0.113.xxx"
 
@@ -405,55 +418,52 @@ def test_zeitstrahl_svg_ist_gueltiges_xml() -> None:
 
 
 def test_zeitstrahl_zeigt_start_und_ende_als_uhrzeit() -> None:
+    start_utc = datetime(2026, 7, 19, 20, 0, tzinfo=UTC)
+    ende_utc = datetime(2026, 7, 19, 22, 0, tzinfo=UTC)
     sitzungen = [
-        Sitzung(
-            id=1,
-            start="2026-07-19T20:00:00+00:00",
-            ende="2026-07-19T22:00:00+00:00",
-        )
+        Sitzung(id=1, start=start_utc.isoformat(), ende=ende_utc.isoformat())
     ]
     html_text = erzeuge_bericht(LEERES_VERDIKT, sitzungen, {})
     svg_text = re.search(r"<svg.*?</svg>", html_text, re.DOTALL)
     assert svg_text is not None
-    assert "20:00" in svg_text.group(0)
-    assert "22:00" in svg_text.group(0)
+    # Ticket #83: Start-/Endbeschriftung zeigt Lokalzeit.
+    assert _hhmm(start_utc) in svg_text.group(0)
+    assert _hhmm(ende_utc) in svg_text.group(0)
 
 
 def test_zeitstrahl_hat_stundenmarken_auf_der_achse() -> None:
+    start_utc = datetime(2026, 7, 19, 20, 0, tzinfo=UTC)
+    ende_utc = datetime(2026, 7, 19, 23, 0, tzinfo=UTC)
     sitzungen = [
-        Sitzung(
-            id=1,
-            start="2026-07-19T20:00:00+00:00",
-            ende="2026-07-19T23:00:00+00:00",
-        )
+        Sitzung(id=1, start=start_utc.isoformat(), ende=ende_utc.isoformat())
     ]
     html_text = erzeuge_bericht(LEERES_VERDIKT, sitzungen, {})
     svg_treffer = re.search(r"<svg.*?</svg>", html_text, re.DOTALL)
     assert svg_treffer is not None
-    assert "21:00" in svg_treffer.group(0)
-    assert "22:00" in svg_treffer.group(0)
+    # Ticket #83: Achsenmarken zeigen Lokalzeit.
+    assert _hhmm(start_utc + timedelta(hours=1)) in svg_treffer.group(0)
+    assert _hhmm(start_utc + timedelta(hours=2)) in svg_treffer.group(0)
 
 
 def test_zeitstrahl_stundenmarke_nahe_rechtem_rand_entfaellt() -> None:
-    # Ticket #51: Ende kurz nach einer vollen Stunde (hier 00:04) liess die
-    # letzte Stundenmarke ("00:00") mit der rechtsbuendigen Enddatum-
-    # Beschriftung ("21.07.2026 00:04") kollidieren -- im vom Nutzer
-    # erzeugten Bericht als ineinander verschachtelter Text sichtbar.
+    # Ticket #51: Ende kurz nach einer vollen Stunde liess die letzte
+    # Stundenmarke mit der rechtsbuendigen Enddatum-Beschriftung
+    # kollidieren -- im vom Nutzer erzeugten Bericht als ineinander
+    # verschachtelter Text sichtbar.
+    start_utc = datetime(2026, 7, 19, 21, 0, tzinfo=UTC)
+    ende_utc = datetime(2026, 7, 20, 0, 4, tzinfo=UTC)
     sitzungen = [
-        Sitzung(
-            id=1,
-            start="2026-07-19T21:00:00+00:00",
-            ende="2026-07-20T00:04:00+00:00",
-        )
+        Sitzung(id=1, start=start_utc.isoformat(), ende=ende_utc.isoformat())
     ]
     html_text = erzeuge_bericht(LEERES_VERDIKT, sitzungen, {})
     svg_treffer = re.search(r"<svg.*?</svg>", html_text, re.DOTALL)
     assert svg_treffer is not None
     svg_text = svg_treffer.group(0)
-    # Die zu nah am Rand liegende "00:00"-Achsenbeschriftung entfaellt...
-    assert ">00:00<" not in svg_text
+    # Die zu nah am Rand liegende Stundenmarke am lokalen Ende entfaellt...
+    ende_lokal_hhmm = _hhmm(ende_utc.replace(minute=0, second=0))
+    assert f">{ende_lokal_hhmm}<" not in svg_text
     # ...die Enddatum-Beschriftung bleibt vollstaendig und eindeutig sichtbar.
-    assert "20.07.2026 00:04" in svg_text
+    assert _ddmmyyyy_hhmm(ende_utc) in svg_text
     ElementTree.fromstring(svg_text)  # noqa: S314
 
 
@@ -510,8 +520,10 @@ def test_achsenmarken_kurzer_zeitraum_stundenintervall() -> None:
     ende = datetime(2026, 7, 19, 23, 0, tzinfo=UTC)
     marken = _achsenmarken(start, ende)
     texte = [text for _, text in marken]
-    assert "21:00" in texte
-    assert "22:00" in texte
+    # Ticket #83: die formatierten Marken-Texte zeigen Lokalzeit (der
+    # Zeitpunkt marken[i][0] selbst bleibt UTC fuer die Positionierung).
+    assert _hhmm(start + timedelta(hours=1)) in texte
+    assert _hhmm(start + timedelta(hours=2)) in texte
     assert len(marken) <= _ZEITSTRAHL_MARKEN_ZIEL_ANZAHL
 
 
@@ -743,16 +755,19 @@ def test_bericht_mit_luecke_zeigt_luecken_abschnitt_und_marker() -> None:
             ende="2026-07-19T22:00:00+00:00",
         )
     ]
+    luecke_beginn = datetime(2026, 7, 19, 20, 0, tzinfo=UTC)
+    luecke_ende = datetime(2026, 7, 19, 21, 0, tzinfo=UTC)
     poll_erfolg = [
-        _poll_erfolg_messung("2026-07-19T20:00:00+00:00"),
-        _poll_erfolg_messung("2026-07-19T21:00:00+00:00"),
+        _poll_erfolg_messung(luecke_beginn.isoformat()),
+        _poll_erfolg_messung(luecke_ende.isoformat()),
     ]
     html_text = erzeuge_bericht(
         LEERES_VERDIKT, sitzungen, {}, poll_erfolg_messungen=poll_erfolg
     )
     assert "Überwachungslücken" in html_text
-    assert "19.07.2026 20:00" in html_text
-    assert "19.07.2026 21:00" in html_text
+    # Ticket #83: die Luecken-Zeitangaben im Text zeigen Lokalzeit.
+    assert _ddmmyyyy_hhmm(luecke_beginn) in html_text
+    assert _ddmmyyyy_hhmm(luecke_ende) in html_text
     svg_treffer = re.search(r"<svg.*?</svg>", html_text, re.DOTALL)
     assert svg_treffer is not None
     ElementTree.fromstring(svg_treffer.group(0))  # noqa: S314
