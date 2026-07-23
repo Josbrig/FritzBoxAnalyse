@@ -1,16 +1,37 @@
-# Teilkonzept: Nutzung der beiden projekteigenen Wikis (Redmine + GitLab)
+# Teilkonzept: Wiki- und Informationslandschaft dieses Projekts
 
-**Status:** ENTWURF v1 — Teilkonzept zu
+**Status:** ENTWURF v2 — Teilkonzept zu
 [`KONZEPT_Projektorganisation_Redmine_GitLab_KI-Agent.md`](KONZEPT_Projektorganisation_Redmine_GitLab_KI-Agent.md)
-(dort Abschnitt 2 „Arbeitsteilung: Was liegt wo"), erstellt 2026-07-23.
-Erprobungsumgebung wie im Hauptkonzept: Redmine-Projekt `fritzboxanalyse`
-(ID 2), GitLab-Projekt `tools/fritzboxanalyse` (ID 123) auf gitserver.
+(dort Abschnitt 2 „Arbeitsteilung: Was liegt wo"), erstellt 2026-07-23,
+erweitert 2026-07-23. Erprobungsumgebung wie im Hauptkonzept: Redmine-
+Projekt `fritzboxanalyse` (ID 2), GitLab-Projekt `tools/fritzboxanalyse`
+(ID 123) auf gitserver.
 
-**Anlass:** Redmine und GitLab bieten in diesem Projekt **beide** ein
+**Anlass v1:** Redmine und GitLab bieten in diesem Projekt **beide** ein
 eigenes Wiki-Modul. Ohne klare Aufteilung entsteht entweder doppelte
 Pflege derselben Information (Inkonsistenzrisiko: welche Fassung stimmt?)
 oder ein Wiki verwaist, weil unklar ist, wofür es zuständig ist — genau das
 ist real bereits eingetreten (siehe Abschnitt 1).
+
+**Anlass v2 (Erweiterung, Jörgs Rückfrage 2026-07-23):** Zwei Lücken in v1
+aufgedeckt, die beide dieselbe Grundfrage betreffen wie Abschnitt 1–3
+(wer soll wo was finden), aber eine bisher unberücksichtigte Zielgruppe
+bzw. einen dritten möglichen Wiki-Ort einbeziehen:
+
+1. Alle bisher betrachteten Orte (Repo-`Docs/`, Redmine-Wiki, GitLab-Wiki)
+   richten sich an Entwickler oder Agenten. Es fehlte eine explizite
+   Antwort auf die Frage, wo sich ein **Mensch ohne Entwicklerhintergrund**
+   — der eigentliche Zielnutzer laut `KONZEPT.md` §2 — über das Projekt
+   informieren kann.
+2. Bei einer möglichen künftigen Veröffentlichung auf **GitHub** gibt es
+   dort nur **ein** Wiki fürs Projekt — nicht zwei wie bei Redmine+GitLab.
+   Die bisherige Zwei-Wikis-Aufteilung (Abschnitt 3) funktioniert dort
+   nicht unverändert; es braucht eine eigene Überlegung, was in dieses
+   eine GitHub-Wiki gehört.
+
+Beide Punkte werden unten in eigenen Abschnitten (6 und 7) behandelt, ohne
+Abschnitt 1–5 (Redmine-Wiki vs. GitLab-Wiki auf gitserver) zu verändern —
+die dortige Aufteilung bleibt gültig und unabhängig von den neuen Punkten.
 
 ---
 
@@ -225,7 +246,183 @@ gewählt:
 
 ---
 
-## 6. Offene Punkte
+## 6. Der fehlende Ort: wo informiert sich ein Mensch ohne Entwicklerhintergrund?
+
+### 6.1 Die Lücke
+
+Alle bisher betrachteten Orte — Repo-`Docs/`, Redmine-Wiki, GitLab-Wiki —
+haben eine gemeinsame Eigenschaft: Ihre Zielgruppe ist immer jemand, der
+bereits im Entwickler- oder Agenten-Kontext steckt (Git-Zugriff, Redmine-
+Zugang, oder zumindest die Bereitschaft, technische Markdown-Dateien zu
+lesen). Das steht im Spannungsverhältnis zu `KONZEPT.md` §2, das den
+eigentlichen **Zielnutzer des fertigen Programms** ausdrücklich als
+„technischen Laien ohne Interesse an Netzwerktechnik" beschreibt.
+
+Real geprüft: Das bisherige [`README.md`](../README.md) im Repo-Root — der
+Ort, den sowohl GitLab als auch (im Falle einer Veröffentlichung) GitHub
+automatisch als Projekt-Landingpage anzeigen — enthielt bis 2026-07-23
+ausschließlich Entwickler-Inhalte (venv-Setup, `pytest`/`ruff`/`mypy`-
+Befehle). Ein Mensch, der nur wissen will „was ist das für ein Programm,
+brauche ich das, was macht es", fand dort nichts Passendes — er hätte sich
+durch `Docs/KONZEPT.md` (eine vollständige technische Spezifikation mit
+FritzBox-Fachbegriffen, TR-064-Tabellen etc.) durcharbeiten müssen.
+
+### 6.2 Warum README.md der richtige Ort ist (und kein neues Wiki)
+
+Geprüfte Alternativen:
+
+- **Eigene neue Datei** (z. B. `Docs/UEBER_DAS_PROJEKT.md`): technisch
+  möglich, aber schlechter auffindbar — GitLab/GitHub zeigen automatisch
+  nur die `README.md` im Root prominent an, keine beliebige `Docs/`-Datei.
+  Ein Laie, der das Repo zum ersten Mal öffnet, sieht ohnehin zuerst genau
+  diese Seite.
+- **Redmine-Wiki oder GitLab-Wiki:** ungeeignet, da beide laut Abschnitt 3
+  bewusst an einen Arbeitskontext (Ticketverlauf bzw. Repo-Technik)
+  gebunden sind und außerdem — bei privaten Redmine-/GitLab-Projekten wie
+  hier — für einen unbeteiligten Menschen ohne Zugang gar nicht erreichbar
+  wären. `README.md` ist dagegen der einzige Ort, der garantiert sichtbar
+  ist, sobald jemand das Repository überhaupt öffnen kann.
+
+Entscheidung: **`README.md` bekommt einen kurzen, laienverständlichen
+Abschnitt „Worum es geht" ganz am Anfang**, vor dem bisherigen
+Entwickler-Teil (der als „Für Entwickler / Agenten" abgegrenzt bleibt).
+Kein neuer Ort, keine neue Pflege-Verantwortung — nur eine Erweiterung des
+bereits vorhandenen, ohnehin am besten sichtbaren Dokuments um die bisher
+fehlende Zielgruppe.
+
+### 6.3 Inhalt und Abgrenzung
+
+Der Laien-Abschnitt in `README.md`:
+
+- beantwortet „was macht das Programm und für wen", in Alltagssprache,
+  ohne TR-064/DSL-Fachbegriffe (analog zur Ampellogik-Vorgabe aus
+  `KONZEPT.md` §2 für die Programmoberfläche selbst — dieselbe Haltung
+  gilt konsequent auch für die Projektbeschreibung),
+- verweist am Ende auf `Docs/KONZEPT.md` für alle, die tiefer einsteigen
+  wollen, dupliziert dessen Inhalt aber nicht,
+- enthält **keine** Installations-/Entwickleranleitung — das bleibt im
+  Abschnitt „Für Entwickler / Agenten" darunter. Ein Laie bekommt ohnehin
+  die fertige `.exe` (siehe
+  [`Bericht_2026-07-23_EXE-Build-Erklaerung.md`](Bericht_2026-07-23_EXE-Build-Erklaerung.md)),
+  nicht das Repository.
+
+Umgesetzt in dieser Session (siehe Abschnitt 8, Umsetzung v2).
+
+---
+
+## 7. Vorsorge: das eine GitHub-Wiki bei einer möglichen Veröffentlichung
+
+### 7.1 Ausgangslage — nichts hiervon ist bereits entschieden
+
+Für dieses Projekt existiert **kein GitHub-Remote**, und ob und wohin
+eines zeigen soll, ist laut `CLAUDE.md` ausdrücklich noch nicht
+entschieden. Dieser Abschnitt trifft **keine** Veröffentlichungsentscheidung
+und löst **keinen** technischen Schritt aus (kein `git remote add`, kein
+Push) — er beschreibt ausschließlich, *falls* es einmal zu einer
+GitHub-Veröffentlichung kommt, was dann mit dem dortigen Wiki geschehen
+sollte, damit diese Frage nicht erst im Moment der Veröffentlichung unter
+Zeitdruck beantwortet werden muss. Für die Veröffentlichung selbst gilt
+unverändert das projektübergreifende Regelwerk im DokuWiki
+(`claude:regeln:git_github_ruleset`, `claude:regeln:github_publication_policy`,
+siehe Hauptkonzept Abschnitt 2 „Rangfolge bei Widersprüchen" — für
+Infrastruktur-/Publikationsregeln bleibt das DokuWiki autoritativ).
+
+### 7.2 Der strukturelle Unterschied zu Redmine+GitLab
+
+Der Grund, warum Abschnitt 3 hier nicht einfach übertragbar ist: Redmine
+und GitLab sind zwei **getrennte Systeme** mit je einem eigenen Wiki —
+die Aufteilung in Abschnitt 3 funktioniert, weil es zwei Behälter für zwei
+Zwecke gibt. **Auf GitHub gibt es nur ein einziges Wiki pro Repository.**
+Es kann also nicht dieselbe Zweiteilung (Entscheidungslog hier, technisches
+Handbuch dort) auf zwei GitHub-Wiki-Bereiche verteilt werden — es gibt nur
+einen.
+
+### 7.3 Was demnach ins GitHub-Wiki gehört — und was nicht
+
+Weil GitHub nur einen Behälter bietet, muss dieser eine Behälter nach
+**Zielgruppe der Veröffentlichung** befüllt werden, nicht nach der bisherigen
+Redmine/GitLab-Logik. Bei einer Veröffentlichung ist die Zielgruppe des
+GitHub-Wikis **nicht** Jörg selbst (der hat Redmine/gitserver) und **nicht**
+ein Agent mit Zugriff auf dieses gitserver-Repo (der hat das Hauptkonzept
+und `scripts/`) — sondern ein außenstehender Mensch (Entwickler oder
+interessierter Nutzer), der das Projekt ausschließlich über GitHub kennt.
+
+Daraus folgt:
+
+- **Ins GitHub-Wiki gehört:** eine öffentliche, für Außenstehende
+  verständliche Kurzfassung — im Kern eine englischsprachige Variante
+  dessen, was Abschnitt 6 für `README.md` beschreibt (was macht das
+  Programm, für wen), ergänzt um das, was ein externer Mitwirkender
+  braucht: wie man beiträgt (Contribution-Hinweise), wie man das Projekt
+  lokal baut (die öffentlich verwertbare Teilmenge von
+  [`Bericht_2026-07-23_EXE-Build-Erklaerung.md`](Bericht_2026-07-23_EXE-Build-Erklaerung.md)
+  — Nuitka/C-Compiler-Erklärung ist bewusst nicht geheim), Lizenzhinweis.
+  Die inhaltliche Bereinigungspflicht (Englisch, keine internen
+  Hostnamen/Pfade/Credentials, kein `.claude/`-Verzeichnis) folgt
+  unverändert dem DokuWiki-Regelwerk, nicht diesem Teilkonzept.
+- **Nicht ins GitHub-Wiki gehört:** alles, was diesem Teilkonzept zufolge
+  ins Redmine-Wiki gehört (interner Entscheidungsverlauf, Ticketbezüge —
+  Redmine selbst bleibt gitserver-intern, wird nicht mitveröffentlicht)
+  oder was als reines Agenten-Arbeitswissen gilt (die G1–G18-Regeln, der
+  gesamte Autonomie-/Selbstorganisations-Apparat dieses Teilkonzepts und
+  des Hauptkonzepts). Dieser gesamte Governance-Rahmen ist **Bauplan der
+  Projekt-*Entstehung*, nicht Teil des veröffentlichten *Produkts*** —
+  ein Leser des GitHub-Wikis will wissen, wie das Programm funktioniert,
+  nicht, wie der KI-Agent, der es gebaut hat, sich selbst organisiert. Für
+  Interessierte an genau diesem Organisationsexperiment (das durchaus
+  öffentlich vorzeigbar wäre) wäre allenfalls ein expliziter Verweis auf
+  eine spätere, bereinigte Fassung denkbar — keine automatische
+  Mitveröffentlichung als Nebeneffekt.
+- **Struktureller Grundsatz, unverändert aus Abschnitt 3–4 übertragen:**
+  auch das GitHub-Wiki dupliziert nicht, was bereits versioniert im Repo
+  steht (z. B. `Docs/KONZEPT.md`, sofern mitveröffentlicht) — es verweist
+  darauf. Genau wie bei Redmine-Wiki/GitLab-Wiki gilt: ein Behälter, eine
+  klar benannte Zuständigkeit, kein Spiegeln.
+
+### 7.4 Zusammenfassend: die Drei-Wiki-Landkarte, falls es je zu allen dreien kommt
+
+| Wiki | Zielgruppe | Inhalt-Kern |
+|---|---|---|
+| Redmine-Wiki (gitserver, intern) | Jörg + Agent-Sessions mit Redmine-Kontext | Entscheidungs-/Meilensteinlog dieses Projekts |
+| GitLab-Wiki (gitserver, intern) | Jeder Agent mit `git clone`-Zugriff aufs interne Repo | Technisches Agenten-Handbuch für dieses Repo |
+| GitHub-Wiki (**falls** veröffentlicht, öffentlich) | Externe Entwickler/Nutzer ohne jeden internen Zugang | Öffentliche Projektbeschreibung + Beitrags-/Bau-Anleitung, bereinigt nach DokuWiki-Publikationsregeln |
+
+Diese drei sind bewusst getrennt nach **Zugriffsebene** (gitserver-intern
+vs. öffentlich) — nicht nach Redmine/GitLab/GitHub als Selbstzweck. Sollte
+irgendwann auch gitserver-GitLab ein Redmine-Äquivalent verlieren oder
+gewinnen, bliebe die Logik (Entscheidungslog / technisches Handbuch /
+öffentliche Kurzfassung) unverändert — nur die Zuordnung zu konkreten
+Systemen würde sich anpassen.
+
+---
+
+## 8. Umsetzung
+
+**v1 (2026-07-23):**
+
+1. **GitLab-Wiki-Seite `FritzBoxAnalyse_Home` neu befüllt** (ersetzt den
+   bisherigen Platzhalter) mit Kurz-Setup, Verweis auf
+   `scripts/README.md`, Verweis auf dieses Teilkonzept und das
+   Hauptkonzept, Verweis auf `Docs/KONZEPT.md`.
+2. **Redmine-Wiki-Seite `Restplanung` als überholt gekennzeichnet**
+   (Hinweiszeile am Seitenanfang, Inhalt selbst bleibt als historisches
+   Dokument stehen statt gelöscht zu werden — passend zur generellen
+   Traceability-Haltung dieses Projekts, G12/G13).
+3. **Dieses Teilkonzept** als eigenständige, verlinkte Datei angelegt
+   (statt Abschnitt 2 des Hauptkonzepts aufzublähen) und dort verlinkt.
+
+**v2 (2026-07-23, Erweiterung):**
+
+4. **`README.md` um einen laienverständlichen Abschnitt „Worum es geht"**
+   ergänzt (Abschnitt 6), vor dem bestehenden, weiterhin unveränderten
+   Entwickler-Teil.
+5. **Abschnitt 7 (GitHub-Wiki-Vorsorge)** als reine Konzeptüberlegung
+   ergänzt — keine technische Umsetzung, da keine GitHub-Veröffentlichung
+   ansteht oder entschieden ist.
+
+---
+
+## 9. Offene Punkte
 
 - Die Redmine-Wiki-Seite `Wiki` (Statuslog) wurde seit 2026-07-18 nicht
   fortgeschrieben, obwohl G8 „nach jedem Meilenstein" verlangt. Ob das
@@ -241,3 +438,8 @@ gewählt:
   (weitere „Piloten" analog `luft-analyse`/`fritzboxanalyse`), ist zu
   prüfen, ob die hier getroffene Aufteilung unverändert übertragbar ist
   oder projektspezifisch angepasst werden muss.
+- Abschnitt 7 ist ungetestete Vorsorge — sobald tatsächlich eine GitHub-
+  Veröffentlichung ansteht, sollte dieser Abschnitt anhand des dann
+  gültigen DokuWiki-Publikationsregelwerks (das sich bis dahin geändert
+  haben könnte) noch einmal gegengeprüft werden, statt blind übernommen
+  zu werden.

@@ -1,11 +1,12 @@
 # Konzept: Autonome Projektbearbeitung mit Redmine + GitLab durch einen KI-Agenten
 
-**Status:** ENTWURF v2.8 — wird am Projekt FritzBoxAnalyse erprobt; nach
+**Status:** ENTWURF v2.9 — wird am Projekt FritzBoxAnalyse erprobt; nach
 Bewährung Übernahme ins DokuWiki.
 
 **Teilkonzepte:**
 [`KONZEPT_Projektorganisation_Wiki-Nutzung.md`](KONZEPT_Projektorganisation_Wiki-Nutzung.md)
-(Aufteilung Redmine-Wiki vs. GitLab-Wiki).
+(Wiki- und Informationslandschaft: Redmine-Wiki vs. GitLab-Wiki, Info-Ort
+für Laien-Nutzer, Vorsorge für ein mögliches GitHub-Wiki).
 
 **Versionsübersicht** (Details je Version am Dateiende unter
 „Änderungsverlauf"):
@@ -22,6 +23,7 @@ Bewährung Übernahme ins DokuWiki.
 | v2.6 | 2026-07-20 | 2. Retrospektive (M3+M4) — G15 (fokus-neutrale GUI-Tests), Testkonzept-Stufe 4 |
 | v2.7 | 2026-07-23 | 3. Retrospektive (M6–M9) — G16 (Live-Verifikation), G17 (Status sofort setzen), G18 (Skripte versionieren) |
 | v2.8 | 2026-07-23 | Teilkonzept Wiki-Nutzung: Redmine-Wiki vs. GitLab-Wiki, beide Wikis befüllt/korrigiert |
+| v2.9 | 2026-07-23 | Teilkonzept Wiki-Nutzung erweitert (v2): Info-Ort für Laien-Nutzer (`README.md`), Vorsorge-Kapitel für ein mögliches künftiges GitHub-Wiki |
 
 **Erprobungsumgebung:** Redmine-Projekt `fritzboxanalyse` (ID 2) +
 GitLab-Projekt `tools/fritzboxanalyse` (ID 123) auf gitserver.
@@ -453,14 +455,19 @@ der falschen Stelle.
 | **GitLab-Wiki** | Technisches Agenten-Handbuch: wie arbeitet man *in diesem Repo* (Branch-Namen, Testbefehle, Eigenheiten) | Jeder Agent, der dieses Repo per `git clone` frisch aufmacht — auch ohne Redmine-Zugriff | Wenn sich etwas an der technischen Arbeitsweise selbst ändert (neue Testbefehle, neue Eigenheiten wie `--ssl-no-revoke`) |
 | **DokuWiki wiki.example.invalid** | Projektübergreifendes, quasi-öffentliches Gedächtnis über Sessions/Rechner/Zeit hinweg | Jörg + jeder künftige Agent auf jedem System, nicht nur diesem Repo | **Nur an zwei Zeitpunkten** (siehe unten) — nie laufend |
 
-**Redmine-Wiki vs. GitLab-Wiki im Detail** (Zuständigkeiten, Abgrenzung,
-Verifikation am realen System, Umsetzung): siehe eigenes Teilkonzept
+**Wiki- und Informationslandschaft im Detail** (Redmine-Wiki vs. GitLab-Wiki,
+plus wo sich ein Mensch ohne Entwicklerhintergrund informiert, plus Vorsorge
+für ein mögliches künftiges GitHub-Wiki): siehe eigenes Teilkonzept
 [`KONZEPT_Projektorganisation_Wiki-Nutzung.md`](KONZEPT_Projektorganisation_Wiki-Nutzung.md).
 Kurzfassung: Redmine-Wiki für alles, was an den Ticket-/Meilensteinverlauf
 gebunden ist; GitLab-Wiki für technisches Repo-Wissen, das auch ganz ohne
-Redmine-Kontext (reiner `git clone`) erreichbar sein muss. Kein
-Spiegeln/Verlinken zwischen beiden — beide verweisen stattdessen auf
-dasselbe Hauptkonzept-Dokument hier im Repo.
+Redmine-Kontext (reiner `git clone`) erreichbar sein muss; `README.md` trägt
+zusätzlich einen laienverständlichen Einstieg für den eigentlichen
+Programm-Zielnutzer; ein mögliches künftiges GitHub-Wiki (bei bislang nicht
+entschiedener Veröffentlichung) wäre der öffentliche, von internem
+Governance-Wissen bereinigte Ort für Externe. Kein Spiegeln/Verlinken
+zwischen den internen Wikis — beide verweisen stattdessen auf dasselbe
+Hauptkonzept-Dokument hier im Repo.
 
 ### DokuWiki: nur an zwei Zeitpunkten (Vorgabe Jörg 2026-07-19)
 
@@ -1070,3 +1077,4 @@ Kopie.
 | v2.6 | 2026-07-20 | **2. Retrospektive** nach den Tickets #29–#48 (M3 Korrelation+Bericht, M4 EXE-Build). Neue Regel G15 — reale GUI-Tests dürfen die aktive Nutzer-Sitzung nicht stören (Anlass: `SetForegroundWindow` riss dem Nutzer bei Ticket #48 sein Arbeitsfenster weg; korrigiert auf fokus-neutrale tkinter-Testmethode). Testkonzept (4.4) um Stufe 4 „GUI-Realtest, fokus-neutral" ergänzt (`.invoke()`/`after()`/`threading.Event` statt `SendMessage`/`PostMessage`, die gegen tkinter-Widgets nachweislich nicht zuverlässig wirken). Neue Regel „vor einem Bug-Ticket aus einem Realtest-Befund den eigenen Testaufbau als Ursache ausschließen" (G11-Grundgedanke auf die Testumgebung übertragen). Neuer Lessons-Learned-Abschnitt (0a) mit fünf bewährten Mustern (u. a. Architektur-Lücken wie Realtest-Bugs behandeln, Root-Cause-Eingrenzung durch Ausschlussverfahren, Nutzerfeedback kann zu Recht eine Architekturregel statt nur einen Bugfix auslösen — Ticket #34→#47) und vier zu korrigierenden Mustern (Subagenten-Abbruch durch Session-Limit ohne Datenverlust; Fokus-Störung bei GUI-Tests; `SendMessage`/`BM_CLICK` wirkungslos gegen tkinter; Testartefakte vs. echte Bugs). |
 | v2.7 | 2026-07-23 | **3. Retrospektive** nach den Tickets #65 sowie #75–#91 (M6–M9, Diagnose-Ausbau in vier Stufen, 27 Tickets/MRs, durchgehend autonom ohne Rückfragen unter einem langen Dauerauftrag abgearbeitet). Neue Regel G16 — Live-Verifikation jeder konkreten technischen Einzelannahme eines Ticket-Texts vor der Umsetzung (nicht nur der grundsätzlichen Machbarkeit), mit drei Reaktionsstufen je nach Tragweite der Abweichung (Implementierungsdetail eigenständig lösen+dokumentieren; Zielkonflikt zwischen Wortlaut und erkennbarem Zweck aktiv beim Nutzer rückfragen; reine Signaturlücken ohne Rückfrage korrigieren) — Anlass: sechs reale Ticket-Text-vs-Realität-Abweichungen (u. a. falsch vermutete TR-064-Actions, IPv6-Ping-Parsing ohne `TTL=`-Feld, WLAN-Kanalwechsel-Vorgabe mit falschem Frequenzband für den im Ticket-Titel benannten DFS-Zweck — Letzteres per aktiver Rückfrage geklärt). Neue Regel G17 — Ticket-Status wechselt auf „In Bearbeitung" als erster Schritt nach dem Branch-Anlegen, nicht erst kurz vor dem Commit (Anlass: Nutzer konnte über das Dashboard während laufender Bearbeitung keinen Fortschritt erkennen). Neue Regel G18 — Workflow-Skripte werden versioniert im Repo abgelegt (`scripts/redmine/`, `scripts/gitlab/`) statt nur im Scratchpad (Anlass: direkter Nutzerhinweis). Neuer Lessons-Learned-Unterabschnitt (0a) mit drei bewährten Mustern (disziplinierte Rückfrage-freie Abarbeitung eines langen Dauerauftrags; G10-Selbstreview fand real einen Bug durch aktives Durchsuchen aller Verwendungsstellen eines geänderten Enums; kombinierte Analysefunktionen statt konkurrierender Einzelregistrierungen am selben Auslöser). |
 | v2.8 | 2026-07-23 | Neues Teilkonzept [`KONZEPT_Projektorganisation_Wiki-Nutzung.md`](KONZEPT_Projektorganisation_Wiki-Nutzung.md): klärt die bisher offene Lücke, wofür Redmine-Wiki und GitLab-Wiki jeweils zuständig sind, nach realer Bestandsaufnahme (Redmine-Wiki seit 2026-07-19 verwaist, GitLab-Wiki nur Platzhalter). Redmine-Wiki bleibt Entscheidungs-/Meilensteinlog dieses Projekts, GitLab-Wiki wird technisches Agenten-Handbuch für Zugriff ganz ohne Redmine-Kontext. Beide Wikis in dieser Session entsprechend befüllt/korrigiert; Abschnitt 2 hier auf das Teilkonzept verschlankt statt Inhalte doppelt zu pflegen. |
+| v2.9 | 2026-07-23 | Teilkonzept Wiki-Nutzung um zwei Punkte erweitert (Jörgs Rückfrage): (1) fehlender Info-Ort für einen Menschen ohne Entwicklerhintergrund identifiziert — `README.md` bekommt einen laienverständlichen Abschnitt „Worum es geht" vor dem bisherigen, unveränderten Entwickler-Teil, kein neues Dokument; (2) Vorsorge-Kapitel für den Fall einer künftigen GitHub-Veröffentlichung, bei der es (anders als bei Redmine+GitLab) nur ein einziges Wiki gibt — Zuordnung nach Zugriffsebene (gitserver-intern vs. öffentlich) statt nach System, GitHub-Wiki würde bereinigte, öffentliche Kurzfassung enthalten, keinen internen Governance-Apparat. Reine Konzeptarbeit, keine GitHub-Anbindung ausgelöst — CLAUDE.md-Vorgabe (Veröffentlichung noch nicht entschieden) bleibt unberührt. |
