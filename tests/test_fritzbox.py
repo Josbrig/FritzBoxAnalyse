@@ -361,3 +361,67 @@ def test_provider_dns_server_none_ohne_feld() -> None:
 def test_provider_dns_server_none_ohne_action() -> None:
     zugriff = FritzboxZugriff(FakeVerbindung(DSL_ANTWORTEN))
     assert zugriff.provider_dns_server() is None
+
+
+# -- Online-Monitor (Durchsatz/QoS, Ticket #78) -------------------------------
+
+
+def _online_monitor_antwort(anzahl_werte: int = 20) -> dict[str, str]:
+    def reihe(basis: int) -> str:
+        return ",".join(str(basis + i) for i in range(anzahl_werte))
+
+    return {
+        "Newds_current_bps": reihe(1000),
+        "Newus_current_bps": reihe(2000),
+        "Newprio_realtime_bps": reihe(10),
+        "Newprio_high_bps": reihe(20),
+        "Newprio_default_bps": reihe(30),
+        "Newprio_low_bps": reihe(40),
+    }
+
+
+def test_online_monitor_parst_alle_sechs_felder() -> None:
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[
+        ("WANCommonInterfaceConfig1", "X_AVM-DE_GetOnlineMonitor")
+    ] = _online_monitor_antwort()
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    ergebnis = zugriff.online_monitor()
+    assert ergebnis is not None
+    assert len(ergebnis["Newds_current_bps"]) == 20
+    assert ergebnis["Newds_current_bps"][0] == 1000
+    assert ergebnis["Newds_current_bps"][-1] == 1019
+    assert ergebnis["Newprio_realtime_bps"][-1] == 29
+
+
+def test_online_monitor_none_ohne_service() -> None:
+    ohne_link_service = {
+        schluessel: wert
+        for schluessel, wert in DSL_ANTWORTEN.items()
+        if schluessel[0] != "WANCommonInterfaceConfig1"
+    }
+    zugriff = FritzboxZugriff(
+        FakeVerbindung(
+            ohne_link_service,
+            services=["WANPPPConnection1", "WANDSLInterfaceConfig1"],
+        )
+    )
+    assert "WANCommonInterfaceConfig1" not in zugriff._verbindung.services
+    assert zugriff.online_monitor() is None
+
+
+def test_online_monitor_none_ohne_action() -> None:
+    zugriff = FritzboxZugriff(FakeVerbindung(DSL_ANTWORTEN))
+    assert "WANCommonInterfaceConfig1" in zugriff._verbindung.services
+    assert zugriff.online_monitor() is None
+
+
+def test_online_monitor_none_bei_fehlendem_feld() -> None:
+    antworten = dict(DSL_ANTWORTEN)
+    unvollstaendig = _online_monitor_antwort()
+    del unvollstaendig["Newprio_low_bps"]
+    antworten[
+        ("WANCommonInterfaceConfig1", "X_AVM-DE_GetOnlineMonitor")
+    ] = unvollstaendig
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    assert zugriff.online_monitor() is None

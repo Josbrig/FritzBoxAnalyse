@@ -613,6 +613,37 @@ class Monitor:
                     self._ereignis_speichern(
                         speicher, ereignis.typ, ereignis.details
                     )
+                # Eigenstaendig behandelt (Ticket #73-Muster): ein Fehler
+                # beim Online-Monitor-Abruf darf den Hauptpoll (der bereits
+                # erfolgreich war) nicht nachtraeglich als Fehlschlag
+                # erscheinen lassen.
+                try:
+                    self._online_monitor_speichern(speicher)
+                except Exception:
+                    logger.exception("Online-Monitor-Abruf fehlgeschlagen")
+
+    def _online_monitor_speichern(self, speicher: Speicher) -> None:
+        """Speichert nur den jeweils LETZTEN (aktuellsten) Wert jeder
+        Online-Monitor-Zeitreihe (Ticket #78) -- alle 20 Sekundenwerte pro
+        Feld und Poll zu speichern waere eine Datenexplosion. Bewusst nur
+        die drei aussagekraeftigsten Felder fuer den Anfang (Durchsatz
+        down/up, QoS-Klasse "Echtzeit"); prio_high/default/low koennen bei
+        Bedarf in einem Folge-Ticket ergaenzt werden.
+        """
+        online_monitor = self._zugriff.online_monitor()
+        if online_monitor is None:
+            return
+        werte: list[tuple[str, str]] = [
+            ("durchsatz_down_bps", "Newds_current_bps"),
+            ("durchsatz_up_bps", "Newus_current_bps"),
+            ("prio_realtime_bps", "Newprio_realtime_bps"),
+        ]
+        for metrik, feld in werte:
+            zeitreihe = online_monitor.get(feld)
+            if zeitreihe:
+                speicher.messung_schreiben(
+                    "fritzbox", metrik, float(zeitreihe[-1])
+                )
 
     @staticmethod
     def _messwerte_speichern(

@@ -69,6 +69,9 @@ class _FakeZugriffImmerErfolgreich:
     def provider_dns_server(self) -> str | None:
         return None
 
+    def online_monitor(self) -> dict[str, list[int]] | None:
+        return None
+
 
 class _FakeZugriffImmerFehlschlag:
     hat_dsl = False
@@ -83,6 +86,9 @@ class _FakeZugriffImmerFehlschlag:
         return []
 
     def provider_dns_server(self) -> str | None:
+        return None
+
+    def online_monitor(self) -> dict[str, list[int]] | None:
         return None
 
 
@@ -109,6 +115,9 @@ class _FakeZugriffUnerwarteteExceptionDannErfolg:
         return []
 
     def provider_dns_server(self) -> str | None:
+        return None
+
+    def online_monitor(self) -> dict[str, list[int]] | None:
         return None
 
 
@@ -252,6 +261,9 @@ class _FakeZugriffMitDslite:
     def dslite_aktiv(self) -> bool | None:
         return self._dslite_wert
 
+    def online_monitor(self) -> dict[str, list[int]] | None:
+        return None
+
 
 def test_dslite_status_wird_einmalig_beim_threadstart_gespeichert(
     tmp_path: Path,
@@ -385,6 +397,12 @@ class _FakeZugriffMitReconnect:
 
     def ereignisprotokoll(self) -> list[str]:
         return []
+
+    def provider_dns_server(self) -> str | None:
+        return None
+
+    def online_monitor(self) -> dict[str, list[int]] | None:
+        return None
 
 
 def test_stoerungsverdacht_entsteht_auch_ohne_aktive_sitzung(
@@ -1154,3 +1172,69 @@ def test_system_schleife_speichert_dns_aufloesungszeiten(
     assert referenz_gefunden
     assert ("www.example.com", "217.237.150.205") in aufrufe
     assert ("www.example.com", "1.1.1.1") in aufrufe
+
+
+# -- Online-Monitor Durchsatz/QoS (Ticket #78) -------------------------------
+
+
+def test_fritzbox_schleife_speichert_nur_letzten_wert_je_zeitreihe(
+    tmp_path: Path,
+) -> None:
+    class _FakeZugriffMitOnlineMonitor(_FakeZugriffImmerErfolgreich):
+        def online_monitor(self) -> dict[str, list[int]] | None:
+            return {
+                "Newds_current_bps": [111, 222, 333],
+                "Newus_current_bps": [444, 555, 666],
+                "Newprio_realtime_bps": [7, 8, 9],
+                "Newprio_high_bps": [0, 0, 0],
+                "Newprio_default_bps": [1, 2, 3],
+                "Newprio_low_bps": [4, 5, 6],
+            }
+
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffMitOnlineMonitor())
+    _einen_durchlauf_ausfuehren(monitor, konfiguration)
+
+    with Speicher(konfiguration.db_pfad) as sp:
+        down = sp.messungen_lesen("durchsatz_down_bps", "0", "9999")
+        up = sp.messungen_lesen("durchsatz_up_bps", "0", "9999")
+        prio = sp.messungen_lesen("prio_realtime_bps", "0", "9999")
+
+    assert len(down) == 1
+    assert down[0].wert == 333.0
+    assert len(up) == 1
+    assert up[0].wert == 666.0
+    assert len(prio) == 1
+    assert prio[0].wert == 9.0
+
+
+def test_fritzbox_schleife_online_monitor_none_speichert_nichts(
+    tmp_path: Path,
+) -> None:
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+    _einen_durchlauf_ausfuehren(monitor, konfiguration)
+
+    with Speicher(konfiguration.db_pfad) as sp:
+        down = sp.messungen_lesen("durchsatz_down_bps", "0", "9999")
+    assert down == []
+
+
+def test_fritzbox_schleife_online_monitor_fehler_stoert_hauptpoll_nicht(
+    tmp_path: Path,
+) -> None:
+    class _FakeZugriffOnlineMonitorWirftFehler(_FakeZugriffImmerErfolgreich):
+        def online_monitor(self) -> dict[str, list[int]] | None:
+            raise RuntimeError("simulierter Online-Monitor-Fehler")
+
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffOnlineMonitorWirftFehler())
+    # Kein Crash, poll_erfolg wird trotzdem geschrieben:
+    _einen_durchlauf_ausfuehren(monitor, konfiguration)
+    with Speicher(konfiguration.db_pfad) as sp:
+        poll_erfolg_werte = [
+            w
+            for w in sp.messungen_lesen("poll_erfolg", "0", "9999")
+            if w.quelle == "fritzbox"
+        ]
+    assert any(w.wert == 1.0 for w in poll_erfolg_werte)
