@@ -454,3 +454,49 @@ def test_wlan_statistik_none_bei_fehlendem_feld() -> None:
     }
     zugriff = FritzboxZugriff(FakeVerbindung(antworten))
     assert zugriff.wlan_statistik() is None
+
+
+# -- WLAN-Kanal (Ticket #85) ---------------------------------------------------
+
+
+def test_wlan_kanal_liest_new_channel_feld() -> None:
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("WLANConfiguration1", "GetChannelInfo")] = {
+        "NewChannel": 6,
+        "NewPossibleChannels": "1,2,3,4,5,6,7,8,9,10,11,12,13",
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    assert zugriff.wlan_kanal() == 6
+
+
+def test_wlan_kanal_none_ohne_service() -> None:
+    zugriff = FritzboxZugriff(FakeVerbindung(DSL_ANTWORTEN))
+    assert "WLANConfiguration1" not in zugriff._verbindung.services
+    assert zugriff.wlan_kanal() is None
+
+
+def test_wlan_kanal_none_bei_fehlendem_feld() -> None:
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("WLANConfiguration1", "GetChannelInfo")] = {}
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    assert zugriff.wlan_kanal() is None
+
+
+def test_wlan_kanal_5ghz_liest_new_channel_feld() -> None:
+    # Real an einer 7590 verifiziert: WLANConfiguration2 = 5-GHz-Band,
+    # Kanaele im DFS-Bereich (36-140).
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("WLANConfiguration2", "GetChannelInfo")] = {
+        "NewChannel": 44,
+        "NewPossibleChannels": (
+            "36,40,44,48,52,56,60,64,100,104,108,112,116,120,124,128,132,136,140"
+        ),
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    assert zugriff.wlan_kanal_5ghz() == 44
+
+
+def test_wlan_kanal_5ghz_none_ohne_service() -> None:
+    zugriff = FritzboxZugriff(FakeVerbindung(DSL_ANTWORTEN))
+    assert "WLANConfiguration2" not in zugriff._verbindung.services
+    assert zugriff.wlan_kanal_5ghz() is None

@@ -92,6 +92,10 @@ class EreignisTyp(StrEnum):
     # (Pathping etc.) folgen in eigenen Folge-Tickets (B.6/B.7) und
     # schreiben ihr Ergebnis unter demselben Typ.
     TIEFENANALYSE_ERGEBNIS = "tiefenanalyse_ergebnis"
+    # WLAN-Kanalwechsel (Ticket #85) -- typischerweise DFS-Radarerkennung,
+    # trennt Clients 10-90s und wird sonst faelschlich als Leitungsabriss
+    # gedeutet. Details {"kanal_vorher": ..., "kanal_nachher": ...}.
+    WLAN_KANALWECHSEL = "wlan_kanalwechsel"
 
 
 # Historische Typ-Strings aus aelteren Aufzeichnungen -> aktueller Enum-Wert.

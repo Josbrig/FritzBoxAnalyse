@@ -51,9 +51,17 @@ FritzBox 7590 verifiziert: ``X_AVM_DE_GetDsliteStatus`` sitzt unter
 _DEVICE_INFO_SERVICE = "DeviceInfo1"
 _WLAN_SERVICE_2GHZ = "WLANConfiguration1"
 """Es kann bis zu drei WLAN-Configs geben (WLANConfiguration1/2/3, je nach
-Band/Gastnetz) -- fuer dieses Ticket (#82) reicht das 2,4-GHz-Band
-(WLANConfiguration1) als Ausgangspunkt; Mehrband-Unterstuetzung ist ein
-moegliches Folge-Ticket."""
+Band/Gastnetz) -- fuer Ticket #82 (WLAN-Statistik) reicht das 2,4-GHz-Band
+(WLANConfiguration1) als Ausgangspunkt; volle Mehrband-Unterstuetzung
+(z. B. fuer die Statistik) bleibt ein moegliches Folge-Ticket."""
+_WLAN_SERVICE_5GHZ = "WLANConfiguration2"
+"""5-GHz-Band -- real an einer 7590 verifiziert (Kanaele 36-140, DFS-
+Bereich). Fachlich relevant fuer Ticket #85 (WLAN-Kanalwechsel-Erkennung
+"DFS-Zwangstrennung"): DFS-Radarerkennung betrifft AUSSCHLIESSLICH das
+5-GHz-Band, ein Kanalwechsel im 2,4-GHz-Band hat i. d. R. eine andere
+Ursache (manuelle Aenderung, Auto-Channel-Optimierung) -- die im Ticket-
+Text vorgegebene alleinige Nutzung von WLANConfiguration1 haette den
+eigentlichen DFS-Fall NICHT erfasst, deshalb bewusst zusaetzlich hier."""
 
 
 class FritzboxFehler(Exception):
@@ -142,6 +150,8 @@ class FritzboxMesswerte:
     fehler: DslFehlerzaehler
     link_up: bool | None
     geraete_uptime_s: int | None = None
+    wlan_kanal: int | None = None
+    wlan_kanal_5ghz: int | None = None
 
 
 def _als_int(wert: Any) -> int | None:
@@ -493,6 +503,39 @@ class FritzboxZugriff:
             return None
         return {"pakete_gesendet": gesendet, "pakete_empfangen": empfangen}
 
+    def _wlan_kanal_fuer_service(self, service: str) -> int | None:
+        if service not in self._verbindung.services:
+            return None
+        antwort = self._action(service, "GetChannelInfo")
+        if antwort is None:
+            return None
+        return _als_int(antwort.get("NewChannel"))
+
+    def wlan_kanal(self) -> int | None:
+        """Aktueller WLAN-Kanal des 2,4-GHz-Bands (Ticket #85).
+
+        Real an einer 7590 verifiziert: ``WLANConfiguration1/
+        GetChannelInfo`` liefert ``NewChannel`` als Ganzzahl. ``None`` bei
+        fehlendem Service/Action. Ein Kanalwechsel hier hat i. d. R. eine
+        andere Ursache als DFS (manuelle Aenderung, Auto-Channel-
+        Optimierung) -- fuer DFS-Radarerkennung siehe
+        :meth:`wlan_kanal_5ghz`.
+        """
+        return self._wlan_kanal_fuer_service(_WLAN_SERVICE_2GHZ)
+
+    def wlan_kanal_5ghz(self) -> int | None:
+        """Aktueller WLAN-Kanal des 5-GHz-Bands (Ticket #85) -- ein
+        Kanalwechsel HIER ist das eigentliche Ziel des Tickets ("DFS-
+        Zwangstrennung"): DFS-Radarerkennung betrifft ausschliesslich das
+        5-GHz-Band (Kanaele 36-140 an einer 7590, real verifiziert) und
+        trennt Clients typischerweise 10-90 Sekunden, tritt dabei scheinbar
+        zufaellig auf -- ohne diese Erkennung wuerde das faelschlich als
+        Leitungsabriss gedeutet.
+
+        ``None`` bei fehlendem Service/Action (z. B. reine 2,4-GHz-Boxen).
+        """
+        return self._wlan_kanal_fuer_service(_WLAN_SERVICE_5GHZ)
+
     def messwerte(self) -> FritzboxMesswerte:
         """Vollstaendiger Schnappschuss fuer einen Poll-Durchlauf."""
         return FritzboxMesswerte(
@@ -501,6 +544,8 @@ class FritzboxZugriff:
             fehler=self.dsl_fehlerzaehler(),
             link_up=self.link_up(),
             geraete_uptime_s=self.geraete_uptime_s(),
+            wlan_kanal=self.wlan_kanal(),
+            wlan_kanal_5ghz=self.wlan_kanal_5ghz(),
         )
 
 
