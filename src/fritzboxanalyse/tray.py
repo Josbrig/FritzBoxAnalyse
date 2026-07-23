@@ -123,6 +123,7 @@ _EREIGNIS_ALLTAGSTEXT: dict[EreignisTyp, str] = {
     EreignisTyp.LOG_ZEILE: "Neuer Eintrag im FritzBox-Ereignisprotokoll",
     EreignisTyp.GERAET_NEUSTART: "FritzBox wurde neu gestartet",
     EreignisTyp.WINDOWS_NETZWERK_EVENT: "Windows meldet ein Netzwerkereignis",
+    EreignisTyp.TIEFENANALYSE_ERGEBNIS: "Automatische Tiefenanalyse durchgefuehrt",
 }
 """Alltagssprachliche Uebersetzung fuer die Live-Ereignisliste im
 Hauptfenster (Ticket #50, Akzeptanzkriterium (d)) -- angelehnt an
