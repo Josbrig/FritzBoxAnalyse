@@ -100,6 +100,7 @@ class FritzboxEreignisPruefer:
         ereignisse.extend(self._pruefe_fehlerburst(vorher, jetzt))
         ereignisse.extend(self._pruefe_snr_einbruch(vorher, jetzt))
         ereignisse.extend(self._pruefe_geraet_neustart(vorher, jetzt))
+        ereignisse.extend(self._pruefe_wlan_kanalwechsel(vorher, jetzt))
         return ereignisse
 
     @staticmethod
@@ -250,6 +251,45 @@ class FritzboxEreignisPruefer:
                 )
             ]
         return []
+
+    @staticmethod
+    def _pruefe_wlan_kanalwechsel(
+        vorher: FritzboxMesswerte, jetzt: FritzboxMesswerte
+    ) -> list[AbgeleitetesEreignis]:
+        """Erkennt einen WLAN-Kanalwechsel auf BEIDEN Baendern (Ticket #85)
+        -- typischerweise durch DFS-Radarerkennung ausgeloest (betrifft
+        AUSSCHLIESSLICH das 5-GHz-Band, real an einer 7590 verifiziert:
+        Kanaele 36-140), trennt Clients 10-90 Sekunden und tritt scheinbar
+        zufaellig auf; ohne diese Erkennung wuerde das faelschlich als
+        Leitungsabriss gedeutet. Ein Kanalwechsel im 2,4-GHz-Band wird
+        ebenfalls erfasst (details["band"] unterscheidet), hat aber
+        i. d. R. eine andere Ursache (manuelle Aenderung, Auto-Channel-
+        Optimierung) als DFS.
+
+        Bewusst jeder Wechsel (auch ein Ruecksprung auf einen frueheren
+        Kanal), nicht nur ein Anstieg -- anders als z. B. beim Geraete-
+        Neustart gibt es hier keine "erwartete Richtung" der Aenderung."""
+        ereignisse: list[AbgeleitetesEreignis] = []
+        for band, kanal_vorher, kanal_jetzt in (
+            ("2.4GHz", vorher.wlan_kanal, jetzt.wlan_kanal),
+            ("5GHz", vorher.wlan_kanal_5ghz, jetzt.wlan_kanal_5ghz),
+        ):
+            if (
+                kanal_vorher is not None
+                and kanal_jetzt is not None
+                and kanal_vorher != kanal_jetzt
+            ):
+                ereignisse.append(
+                    AbgeleitetesEreignis(
+                        EreignisTyp.WLAN_KANALWECHSEL,
+                        {
+                            "band": band,
+                            "kanal_vorher": kanal_vorher,
+                            "kanal_nachher": kanal_jetzt,
+                        },
+                    )
+                )
+        return ereignisse
 
 
 @dataclass(slots=True)

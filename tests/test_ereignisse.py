@@ -28,6 +28,8 @@ def messwerte(
     snr_marge_down_db: float | None = None,
     snr_marge_up_db: float | None = None,
     geraete_uptime: int | None = None,
+    wlan_kanal: int | None = None,
+    wlan_kanal_5ghz: int | None = None,
 ) -> FritzboxMesswerte:
     return FritzboxMesswerte(
         wan=WanZustand(verbunden=True, uptime_s=uptime, externe_ip=ip),
@@ -45,6 +47,8 @@ def messwerte(
         fehler=DslFehlerzaehler(crc=crc, fec=None),
         link_up=link,
         geraete_uptime_s=geraete_uptime,
+        wlan_kanal=wlan_kanal,
+        wlan_kanal_5ghz=wlan_kanal_5ghz,
     )
 
 
@@ -241,6 +245,76 @@ def test_geraete_uptime_normaler_anstieg_ohne_ereignis() -> None:
     pruefer.pruefe(messwerte(geraete_uptime=1000))
     ereignisse = pruefer.pruefe(messwerte(geraete_uptime=1010))
     assert EreignisTyp.GERAET_NEUSTART not in typen(ereignisse)
+
+
+# -- WLAN-Kanalwechsel (Ticket #85) -------------------------------------------
+
+
+def test_wlan_kanalwechsel_2ghz_wird_erkannt() -> None:
+    # Akzeptanzkriterium Ticket #85: Kanal 36 -> 100 (hier: 2,4-GHz-Band,
+    # das Akzeptanzkriterium selbst nennt keine bandtypischen Kanalwerte).
+    pruefer = FritzboxEreignisPruefer()
+    pruefer.pruefe(messwerte(wlan_kanal=36))
+    ereignisse = pruefer.pruefe(messwerte(wlan_kanal=100))
+    assert typen(ereignisse) == [EreignisTyp.WLAN_KANALWECHSEL]
+    assert ereignisse[0].details == {
+        "band": "2.4GHz",
+        "kanal_vorher": 36,
+        "kanal_nachher": 100,
+    }
+
+
+def test_wlan_kanalwechsel_5ghz_dfs_wird_erkannt() -> None:
+    # Der eigentliche DFS-Fall (Ticket-Titel "DFS-Zwangstrennung"): DFS-
+    # Radarerkennung betrifft ausschliesslich das 5-GHz-Band (real an einer
+    # 7590 verifiziert: Kanaele 36-140).
+    pruefer = FritzboxEreignisPruefer()
+    pruefer.pruefe(messwerte(wlan_kanal_5ghz=44))
+    ereignisse = pruefer.pruefe(messwerte(wlan_kanal_5ghz=100))
+    assert typen(ereignisse) == [EreignisTyp.WLAN_KANALWECHSEL]
+    assert ereignisse[0].details == {
+        "band": "5GHz",
+        "kanal_vorher": 44,
+        "kanal_nachher": 100,
+    }
+
+
+def test_wlan_kanalwechsel_beide_baender_gleichzeitig() -> None:
+    pruefer = FritzboxEreignisPruefer()
+    pruefer.pruefe(messwerte(wlan_kanal=1, wlan_kanal_5ghz=36))
+    ereignisse = pruefer.pruefe(messwerte(wlan_kanal=6, wlan_kanal_5ghz=100))
+    assert typen(ereignisse) == [
+        EreignisTyp.WLAN_KANALWECHSEL,
+        EreignisTyp.WLAN_KANALWECHSEL,
+    ]
+    baender = {e.details["band"] for e in ereignisse}
+    assert baender == {"2.4GHz", "5GHz"}
+
+
+def test_wlan_kanal_gleichbleibend_ohne_ereignis() -> None:
+    # Akzeptanzkriterium Ticket #85: gleichbleibender Kanal -> kein Ereignis.
+    pruefer = FritzboxEreignisPruefer()
+    pruefer.pruefe(messwerte(wlan_kanal=6, wlan_kanal_5ghz=44))
+    ereignisse = pruefer.pruefe(messwerte(wlan_kanal=6, wlan_kanal_5ghz=44))
+    assert EreignisTyp.WLAN_KANALWECHSEL not in typen(ereignisse)
+
+
+def test_wlan_kanal_ruecksprung_wird_ebenfalls_erkannt() -> None:
+    # Bewusst jeder Wechsel, nicht nur ein Anstieg (siehe Docstring von
+    # _pruefe_wlan_kanalwechsel).
+    pruefer = FritzboxEreignisPruefer()
+    pruefer.pruefe(messwerte(wlan_kanal_5ghz=100))
+    ereignisse = pruefer.pruefe(messwerte(wlan_kanal_5ghz=36))
+    assert typen(ereignisse) == [EreignisTyp.WLAN_KANALWECHSEL]
+    assert ereignisse[0].details["kanal_vorher"] == 100
+    assert ereignisse[0].details["kanal_nachher"] == 36
+
+
+def test_wlan_kanal_ohne_werte_bleibt_still() -> None:
+    pruefer = FritzboxEreignisPruefer()
+    ohne_kanal = messwerte(wlan_kanal=None, wlan_kanal_5ghz=None)
+    pruefer.pruefe(ohne_kanal)
+    assert pruefer.pruefe(ohne_kanal) == []
 
 
 # -- PingEreignisPruefer -----------------------------------------------------
