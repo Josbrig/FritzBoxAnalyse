@@ -1,6 +1,7 @@
 """Tests der Korrelations-/Verdikt-Logik (Docs/KONZEPT.md §5.5)."""
 
 from fritzboxanalyse.korrelation import (
+    _INTERLEAVING_HINWEIS_TEXT,
     HANDLUNGSEMPFEHLUNG_SCHWELLE,
     KORRELATIONSFENSTER_S,
     TREIBER_AUSSETZER_FENSTER_S,
@@ -282,3 +283,68 @@ def test_treiber_aussetzer_mehrere_windows_events_mehrere_nic_spitzen() -> None:
     ]
     funde = treiber_aussetzer_korrelieren(ereignisse, messungen)
     assert len(funde) == 2
+
+
+# -- Interleaving-Hinweis bei SNR-Einbruch (Ticket #90) -----------------------
+
+
+def test_interleaving_hinweis_bei_snr_einbruch() -> None:
+    # Akzeptanzkriterium Ticket #90: SNR_EINBRUCH-Ereignis unter den
+    # zugrundeliegenden Daten -> Interleaving-Hinweis in der Empfehlung.
+    ereignisse = [
+        e(EreignisTyp.STOERUNG_MANUELL, 0),
+        e(EreignisTyp.SNR_EINBRUCH, 5),
+    ]
+    ergebnis = korrelieren(ereignisse)
+    assert ergebnis.handlungsempfehlung is not None
+    assert _INTERLEAVING_HINWEIS_TEXT in ergebnis.handlungsempfehlung
+
+
+def test_kein_interleaving_hinweis_ohne_snr_einbruch() -> None:
+    # Akzeptanzkriterium Ticket #90: kein SNR_EINBRUCH -> kein Hinweis.
+    ereignisse = [e(EreignisTyp.STOERUNG_MANUELL, 0)]
+    ergebnis = korrelieren(ereignisse)
+    if ergebnis.handlungsempfehlung is not None:
+        assert _INTERLEAVING_HINWEIS_TEXT not in ergebnis.handlungsempfehlung
+
+
+def test_interleaving_hinweis_ergaenzt_bestehende_empfehlung() -> None:
+    # Additiv: eine bereits bestehende (haeufigkeitsbasierte) Empfehlung
+    # bleibt erhalten, der Interleaving-Hinweis wird ergaenzt, nicht
+    # ersetzt.
+    ereignisse = [e(EreignisTyp.SNR_EINBRUCH, -5)]
+    for i in range(HANDLUNGSEMPFEHLUNG_SCHWELLE):
+        versatz = i * 1000
+        ereignisse.append(e(EreignisTyp.STOERUNG_MANUELL, versatz))
+        ereignisse.append(e(EreignisTyp.RECONNECT, versatz + 1))
+    ergebnis = korrelieren(ereignisse)
+    assert ergebnis.handlungsempfehlung is not None
+    assert "Störungsmeldung" in ergebnis.handlungsempfehlung
+    assert _INTERLEAVING_HINWEIS_TEXT in ergebnis.handlungsempfehlung
+
+
+def test_interleaving_hinweis_allein_ohne_schwellen_empfehlung() -> None:
+    # Ein einzelner SNR_EINBRUCH ohne genug Vorfaelle fuer die
+    # haeufigkeitsbasierte Empfehlung soll den Hinweis trotzdem allein
+    # liefern koennen.
+    ereignisse = [
+        e(EreignisTyp.STOERUNG_MANUELL, 0),
+        e(EreignisTyp.SNR_EINBRUCH, 1),
+    ]
+    ergebnis = korrelieren(ereignisse)
+    assert ergebnis.handlungsempfehlung == _INTERLEAVING_HINWEIS_TEXT
+
+
+def test_snr_einbruch_ausserhalb_jedes_fensters_zaehlt_trotzdem() -> None:
+    # Ticket #90: leitungs_ereignisse wird VOLLSTAENDIG geprueft, nicht
+    # nur die je Einzelverdikt "ausschlaggebenden" Ereignisse -- ein
+    # SNR_EINBRUCH weit ausserhalb jedes Korrelationsfensters zaehlt
+    # trotzdem, da er als eigenstaendiger Nachweis (nicht als
+    # Vorfall-Erklaerung) gilt.
+    ereignisse = [
+        e(EreignisTyp.STOERUNG_MANUELL, 0),
+        e(EreignisTyp.SNR_EINBRUCH, KORRELATIONSFENSTER_S + 500),
+    ]
+    ergebnis = korrelieren(ereignisse)
+    assert ergebnis.handlungsempfehlung is not None
+    assert _INTERLEAVING_HINWEIS_TEXT in ergebnis.handlungsempfehlung
