@@ -190,7 +190,7 @@ def korrelieren(ereignisse: list[Ereignis]) -> GesamtVerdikt:
         einzelverdikte.append(_einzelverdikt(marker.ts, vorfall_zeit, fenster))
 
     mehrheitsbild = _mehrheitsbild(einzelverdikte)
-    handlungsempfehlung = _handlungsempfehlung(einzelverdikte)
+    handlungsempfehlung = _handlungsempfehlung(einzelverdikte, leitungs_ereignisse)
     return GesamtVerdikt(
         einzelverdikte=tuple(einzelverdikte),
         mehrheitsbild=mehrheitsbild,
@@ -207,7 +207,45 @@ def _mehrheitsbild(einzelverdikte: list[EinzelVerdikt]) -> Ampel | None:
     return max(zaehler, key=lambda a: zaehler[a])
 
 
-def _handlungsempfehlung(einzelverdikte: list[EinzelVerdikt]) -> str | None:
+_INTERLEAVING_HINWEIS_TEXT = (
+    "Die Störabstandsmarge der Leitung war zeitweise grenzwertig niedrig."
+    " Empfehlung: beim Provider eine höhere Fehlerkorrektur (Interleaving)"
+    " für mehr Stabilität anfragen — das kostet etwas Latenz, verringert"
+    " aber Aussetzer."
+)
+"""Handlungsempfehlung bei nachgewiesenem SNR-Einbruch (Ticket #90) --
+richtet sich an den MENSCHEN (Anfrage beim Provider), das Tool selbst
+aendert nie die FritzBox-Konfiguration (Leitplanke "reiner Lesezugriff",
+KONZEPT.md §3.2)."""
+
+
+def _handlungsempfehlung(
+    einzelverdikte: list[EinzelVerdikt], leitungs_ereignisse: list[Ereignis]
+) -> str | None:
+    """Ermittelt die Handlungsempfehlung -- ``leitungs_ereignisse`` (Ticket
+    #90) sind ALLE Leitungs-Ereignisse im Auswertungszeitraum (nicht nur
+    die je Einzelverdikt "ausschlaggebenden"), da ``EreignisTyp.
+    SNR_EINBRUCH`` in keinem der bestehenden ``_TYPEN_JE_SCHLUESSEL``-
+    Schluessel vorkommt und deshalb nie als ``EinzelVerdikt.
+    ausschlaggebend`` ausgewaehlt wuerde -- ohne den vollstaendigen
+    Ereignisbestand koennte ein SNR-Einbruch hier nie erkannt werden,
+    selbst wenn er tatsaechlich vorlag.
+
+    Der Interleaving-Hinweis ist bewusst ADDITIV: er kann zusaetzlich zur
+    regulaeren, haeufigkeitsbasierten Empfehlung erscheinen (beide
+    Ursachen -- Leitungsproblem UND grenzwertige SNR-Marge -- koennen
+    gleichzeitig zutreffen und sind fuer den Leser unabhaengig
+    interessant), nicht als Ersatz dafuer.
+    """
+    empfehlung = _regulaere_handlungsempfehlung(einzelverdikte)
+    if any(e.typ is EreignisTyp.SNR_EINBRUCH for e in leitungs_ereignisse):
+        if empfehlung is None:
+            return _INTERLEAVING_HINWEIS_TEXT
+        return f"{empfehlung} {_INTERLEAVING_HINWEIS_TEXT}"
+    return empfehlung
+
+
+def _regulaere_handlungsempfehlung(einzelverdikte: list[EinzelVerdikt]) -> str | None:
     zaehler: dict[str, int] = {}
     for v in einzelverdikte:
         zaehler[v.bezeichnung] = zaehler.get(v.bezeichnung, 0) + 1
