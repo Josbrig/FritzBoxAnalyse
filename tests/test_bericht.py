@@ -7,8 +7,10 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 from fritzboxanalyse.bericht import (
+    _KABEL_HINWEIS_TEXT,
     _ZEITSTRAHL_MARKEN_ZIEL_ANZAHL,
     _achsenmarken,
+    _kabel_anschluss_erkannt,
     _kennzahlen_zeile,
     _korrelationsfenster_bereiche,
     _leitungsereignisse_clustern,
@@ -1199,3 +1201,54 @@ def test_kennzahlen_zeile_escaped_html() -> None:
     # reine Textzeile, aber Escaping-Pfad soll nicht ueberrascht werden
     assert "<p" in zeile
     assert "</p>" in zeile
+
+
+# -- DOCSIS-Kabel-Luecke ehrlich ausweisen (Ticket #89) -----------------------
+
+
+def _messung(metrik: str) -> Messung:
+    return Messung(
+        ts="2026-07-20T10:00:00+00:00", quelle="fritzbox", metrik=metrik, wert=1.0
+    )
+
+
+def test_kabel_anschluss_erkannt_ohne_rate_down_kbps() -> None:
+    # uptime_s vorhanden (es wurde gemessen), aber niemals rate_down_kbps
+    # -- das Delta-Speichermuster in monitor.py schreibt dieses Feld nur
+    # bei einer DSL-Box.
+    messungen = {"uptime_s": [_messung("uptime_s")]}
+    assert _kabel_anschluss_erkannt(messungen) is True
+
+
+def test_kabel_anschluss_nicht_erkannt_mit_rate_down_kbps() -> None:
+    messungen = {
+        "uptime_s": [_messung("uptime_s")],
+        "rate_down_kbps": [_messung("rate_down_kbps")],
+    }
+    assert _kabel_anschluss_erkannt(messungen) is False
+
+
+def test_kabel_anschluss_nicht_erkannt_ohne_jegliche_fritzbox_messungen() -> None:
+    # Ohne Vergleichsgrundlage (z. B. ganz neue Installation) wird bewusst
+    # NICHT auf Kabel geschlossen.
+    assert _kabel_anschluss_erkannt({}) is False
+
+
+def test_bericht_zeigt_kabel_hinweis_bei_kabelanschluss() -> None:
+    messungen = {"uptime_s": [_messung("uptime_s")]}
+    html_text = erzeuge_bericht(LEERES_VERDIKT, [], messungen)
+    assert _KABEL_HINWEIS_TEXT in html_text
+
+
+def test_bericht_zeigt_keinen_kabel_hinweis_bei_dsl() -> None:
+    messungen = {
+        "uptime_s": [_messung("uptime_s")],
+        "rate_down_kbps": [_messung("rate_down_kbps")],
+    }
+    html_text = erzeuge_bericht(LEERES_VERDIKT, [], messungen)
+    assert _KABEL_HINWEIS_TEXT not in html_text
+
+
+def test_bericht_zeigt_keinen_kabel_hinweis_ohne_messungen() -> None:
+    html_text = erzeuge_bericht(LEERES_VERDIKT, [], {})
+    assert _KABEL_HINWEIS_TEXT not in html_text

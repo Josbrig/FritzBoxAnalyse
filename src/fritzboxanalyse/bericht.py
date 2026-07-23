@@ -806,6 +806,40 @@ def _gesamt_verdikt_text(verdikt: GesamtVerdikt) -> str:
     return f"{passendes.klartext} {einordnung}"
 
 
+_KABEL_HINWEIS_TEXT = (
+    "Kabelanschluss erkannt — detaillierte Leitungssignalwerte"
+    " (Störabstand, Dämpfung) sind bei Kabelanschlüssen über die"
+    " Standardschnittstelle nicht auslesbar. Diese Diagnose stützt sich"
+    " bei Kabelanschlüssen auf WAN-Status und Ping-Messung."
+)
+"""Hinweistext bei Kabel-Anschluss (Ticket #89) -- DOCSIS-Signalwerte sind
+ueber TR-064 praktisch nicht erreichbar (dokumentierte Sackgasse, siehe
+Docs/KONZEPT_Diagnose-Umsetzung_Stufe-D.md Abschnitt 2). Ohne diesen
+Hinweis wuerde "wenig Leitungsdetail" faelschlich als "Leitung ok"
+erscheinen (Problembericht-Prinzip)."""
+
+
+def _kabel_anschluss_erkannt(messungen: dict[str, list[Messung]]) -> bool:
+    """Erkennt einen Kabel-Anschluss INDIREKT aus dem Rohdaten-Bestand
+    (Ticket #89) -- zum Zeitpunkt der Bericht-Erzeugung besteht KEINE
+    aktive TR-064-Verbindung mehr (``bericht_erstellen()`` arbeitet rein
+    aus der Datenbank), ``FritzboxZugriff.hat_dsl`` ist daher hier nicht
+    verfuegbar und wird nicht extra mitgespeichert.
+
+    Stattdessen: ``monitor.py::_messwerte_speichern`` schreibt
+    ``rate_down_kbps`` NUR, wenn ``messwerte.dsl.rate_down_kbps`` nicht
+    ``None`` ist -- bei einer reinen Kabel-Box (kein DSL-Service) bleibt
+    dieses Feld immer ``None``, es wird also NIE ein ``rate_down_kbps``-
+    Messwert geschrieben. Liegen also regulaere ``fritzbox``-Messwerte vor
+    (``uptime_s`` als verlaesslicher Beleg dafuer, dass ueberhaupt
+    gemessen wurde) OHNE jemals einen ``rate_down_kbps``-Wert, ist das ein
+    Kabel-Anschluss. Ohne jegliche ``fritzbox``-Messwerte (z. B. ganz neue
+    Installation) wird bewusst NICHT auf Kabel geschlossen -- dafuer fehlt
+    die Vergleichsgrundlage.
+    """
+    return "uptime_s" in messungen and "rate_down_kbps" not in messungen
+
+
 def _zeitstrahl_legende(
     hat_sitzungen: bool,
     hat_einzelverdikte: bool,
@@ -916,6 +950,9 @@ def erzeuge_bericht(
     if verdikt.handlungsempfehlung:
         empfehlung_text = html.escape(verdikt.handlungsempfehlung)
         empfehlung_zeile = f"<h2>Empfehlung</h2><p>{empfehlung_text}</p>"
+    kabel_hinweis_zeile = ""
+    if _kabel_anschluss_erkannt(messungen):
+        kabel_hinweis_zeile = f"<p>{html.escape(_KABEL_HINWEIS_TEXT)}</p>"
     luecken_zeile = _ueberwachungsluecken_text(ueberwachungsluecken)
     legende = _zeitstrahl_legende(
         hat_sitzungen=bool(sitzungen),
@@ -945,6 +982,7 @@ details {{ margin-top: 2em; }}
 {ip_zeile}
 <h2>Gesamt-Verdikt</h2>
 <p>{html.escape(_gesamt_verdikt_text(verdikt))}</p>
+{kabel_hinweis_zeile}
 <h2>Zeitstrahl</h2>
 {_kennzahlen_zeile(verdikt, leitungs_ereignisse, ueberwachungsluecken)}
 {_zeitstrahl_svg(
