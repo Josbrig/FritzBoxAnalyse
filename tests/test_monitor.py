@@ -76,6 +76,9 @@ class _FakeZugriffImmerErfolgreich:
     def online_monitor(self) -> dict[str, list[int]] | None:
         return None
 
+    def wlan_statistik(self) -> dict[str, int] | None:
+        return None
+
 
 class _FakeZugriffImmerFehlschlag:
     hat_dsl = False
@@ -93,6 +96,9 @@ class _FakeZugriffImmerFehlschlag:
         return None
 
     def online_monitor(self) -> dict[str, list[int]] | None:
+        return None
+
+    def wlan_statistik(self) -> dict[str, int] | None:
         return None
 
 
@@ -122,6 +128,9 @@ class _FakeZugriffUnerwarteteExceptionDannErfolg:
         return None
 
     def online_monitor(self) -> dict[str, list[int]] | None:
+        return None
+
+    def wlan_statistik(self) -> dict[str, int] | None:
         return None
 
 
@@ -268,6 +277,9 @@ class _FakeZugriffMitDslite:
     def online_monitor(self) -> dict[str, list[int]] | None:
         return None
 
+    def wlan_statistik(self) -> dict[str, int] | None:
+        return None
+
 
 def test_dslite_status_wird_einmalig_beim_threadstart_gespeichert(
     tmp_path: Path,
@@ -406,6 +418,9 @@ class _FakeZugriffMitReconnect:
         return None
 
     def online_monitor(self) -> dict[str, list[int]] | None:
+        return None
+
+    def wlan_statistik(self) -> dict[str, int] | None:
         return None
 
 
@@ -1702,3 +1717,119 @@ def test_ping_verlust_wan_mit_zielhost_ergaenzt_port_erreichbar(
 
     assert gefunden is not None
     assert gefunden.details["port_erreichbar"] == "false"
+
+
+# -- WLAN-Paket-Delta (Ticket #82) --------------------------------------------
+
+
+class _FakeZugriffMitWlanStatistik(_FakeZugriffImmerErfolgreich):
+    def __init__(self, werte: list[dict[str, int] | None]) -> None:
+        self._werte = list(werte)
+        self._index = 0
+
+    def wlan_statistik(self) -> dict[str, int] | None:
+        wert = self._werte[min(self._index, len(self._werte) - 1)]
+        self._index += 1
+        return wert
+
+
+def test_wlan_statistik_speichern_meldet_ruecksprung_von_aktiv_zu_ruhe(
+    tmp_path: Path,
+) -> None:
+    # Erster Poll: Basiswert (kein Delta bildbar). Zweiter Poll: deutliches
+    # Delta (aktive Uebertragung, weit ueber der Schwelle). Dritter Poll:
+    # Delta faellt auf (nahezu) 0 -- genau der Uebergang, der laut Ticket
+    # gemeldet werden soll.
+    fake = _FakeZugriffMitWlanStatistik(
+        [
+            {"pakete_gesendet": 1000, "pakete_empfangen": 1000},
+            {"pakete_gesendet": 2000, "pakete_empfangen": 2000},  # Delta 2000
+            {"pakete_gesendet": 2001, "pakete_empfangen": 2001},  # Delta 2
+        ]
+    )
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, fake)
+
+    with Speicher(konfiguration.db_pfad) as speicher:
+        pakete, delta = monitor._wlan_statistik_speichern(  # noqa: SLF001
+            speicher, None, None
+        )
+        assert delta is None  # erster Durchlauf: kein Delta bildbar
+        pakete, delta = monitor._wlan_statistik_speichern(  # noqa: SLF001
+            speicher, pakete, delta
+        )
+        assert delta == 2000
+        pakete, delta = monitor._wlan_statistik_speichern(  # noqa: SLF001
+            speicher, pakete, delta
+        )
+        assert delta == 2
+
+    with Speicher(konfiguration.db_pfad) as sp:
+        werte = sp.messungen_lesen("wlan_pakete_delta", "0", "9999")
+    assert len(werte) == 1
+    assert werte[0].wert == 2.0
+
+
+def test_wlan_statistik_speichern_meldet_nicht_bei_dauerhaft_idle(
+    tmp_path: Path,
+) -> None:
+    # Kleine Deltas ueber mehrere Polls (z. B. gelegentliche Broadcast-
+    # Pakete) duerfen NIEMALS als "Rueckgang" gemeldet werden -- es gab nie
+    # eine aktive Uebertragung, von der man haette "zurueckfallen" koennen.
+    fake = _FakeZugriffMitWlanStatistik(
+        [
+            {"pakete_gesendet": 1000, "pakete_empfangen": 1000},
+            {"pakete_gesendet": 1002, "pakete_empfangen": 1002},
+            {"pakete_gesendet": 1005, "pakete_empfangen": 1005},
+            {"pakete_gesendet": 1006, "pakete_empfangen": 1006},
+        ]
+    )
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, fake)
+
+    with Speicher(konfiguration.db_pfad) as speicher:
+        pakete, delta = None, None
+        for _ in range(4):
+            pakete, delta = monitor._wlan_statistik_speichern(  # noqa: SLF001
+                speicher, pakete, delta
+            )
+
+    with Speicher(konfiguration.db_pfad) as sp:
+        werte = sp.messungen_lesen("wlan_pakete_delta", "0", "9999")
+    assert werte == []
+
+
+def test_wlan_statistik_speichern_none_laesst_zustand_unveraendert(
+    tmp_path: Path,
+) -> None:
+    fake = _FakeZugriffMitWlanStatistik([None])
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, fake)
+    with Speicher(konfiguration.db_pfad) as speicher:
+        pakete, delta = monitor._wlan_statistik_speichern(  # noqa: SLF001
+            speicher, 500, 100
+        )
+    assert pakete == 500
+    assert delta == 100
+
+
+def test_wlan_statistik_speichern_zaehler_ruecksprung_kein_delta(
+    tmp_path: Path,
+) -> None:
+    # Geraete-Neustart: der kumulative Zaehler faellt zurueck -- kein
+    # sinnvolles Delta bildbar, darf nicht als riesiger negativer Wert
+    # interpretiert werden.
+    fake = _FakeZugriffMitWlanStatistik(
+        [{"pakete_gesendet": 10, "pakete_empfangen": 10}]
+    )
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, fake)
+    with Speicher(konfiguration.db_pfad) as speicher:
+        pakete, delta = monitor._wlan_statistik_speichern(  # noqa: SLF001
+            speicher, 100000, 5000
+        )
+    assert pakete == 20
+    assert delta is None
+    with Speicher(konfiguration.db_pfad) as sp:
+        werte = sp.messungen_lesen("wlan_pakete_delta", "0", "9999")
+    assert werte == []

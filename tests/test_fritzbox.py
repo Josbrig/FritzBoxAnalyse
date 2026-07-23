@@ -425,3 +425,32 @@ def test_online_monitor_none_bei_fehlendem_feld() -> None:
     ] = unvollstaendig
     zugriff = FritzboxZugriff(FakeVerbindung(antworten))
     assert zugriff.online_monitor() is None
+
+
+# -- WLAN-Statistik (2,4-GHz-Band, Ticket #82) --------------------------------
+
+
+def test_wlan_statistik_parst_gesendete_und_empfangene_pakete() -> None:
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("WLANConfiguration1", "GetStatistics")] = {
+        "NewTotalPacketsSent": 12345,
+        "NewTotalPacketsReceived": 67890,
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    ergebnis = zugriff.wlan_statistik()
+    assert ergebnis == {"pakete_gesendet": 12345, "pakete_empfangen": 67890}
+
+
+def test_wlan_statistik_none_ohne_service() -> None:
+    zugriff = FritzboxZugriff(FakeVerbindung(DSL_ANTWORTEN))
+    assert "WLANConfiguration1" not in zugriff._verbindung.services
+    assert zugriff.wlan_statistik() is None
+
+
+def test_wlan_statistik_none_bei_fehlendem_feld() -> None:
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("WLANConfiguration1", "GetStatistics")] = {
+        "NewTotalPacketsSent": 12345,
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    assert zugriff.wlan_statistik() is None
