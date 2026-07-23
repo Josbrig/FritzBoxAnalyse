@@ -54,6 +54,8 @@ class Konfiguration:
     anwendungs_prozessname: str
     ping_ziele_wan: tuple[str, ...]
     datenverzeichnis: Path
+    diagnose_zielhost: str = ""
+    diagnose_zielport: int | None = None
 
     @property
     def db_pfad(self) -> Path:
@@ -88,8 +90,13 @@ def konfiguration_laden(datenverzeichnis: Path | None = None) -> Konfiguration:
     anwendungs_sektion = "anwendung" if "anwendung" in parser else "spiel"
     if anwendungs_sektion not in parser:
         parser[anwendungs_sektion] = {}
+    if "diagnose" not in parser:
+        parser["diagnose"] = {}
     fritz = parser["fritzbox"]
     anwendung = parser[anwendungs_sektion]
+    diagnose = parser["diagnose"]
+    zielport_roh = diagnose.get("zielport", "")
+    zielport = int(zielport_roh) if zielport_roh.strip().isdigit() else None
     konfiguration = Konfiguration(
         fritzbox_adresse=fritz.get("adresse", _STANDARD_ADRESSE),
         fritzbox_fallback_adresse=fritz.get(
@@ -101,6 +108,8 @@ def konfiguration_laden(datenverzeichnis: Path | None = None) -> Konfiguration:
         ),
         ping_ziele_wan=_STANDARD_PING_ZIELE,
         datenverzeichnis=verzeichnis,
+        diagnose_zielhost=diagnose.get("zielhost", ""),
+        diagnose_zielport=zielport,
     )
     if not ini_pfad.is_file():
         _ini_schreiben(ini_pfad, konfiguration)
@@ -115,6 +124,13 @@ def _ini_schreiben(ini_pfad: Path, konfiguration: Konfiguration) -> None:
         "benutzer": konfiguration.fritzbox_benutzer,
     }
     parser["anwendung"] = {"prozessname": konfiguration.anwendungs_prozessname}
+    parser["diagnose"] = {
+        "zielhost": konfiguration.diagnose_zielhost,
+        "zielport": (
+            "" if konfiguration.diagnose_zielport is None
+            else str(konfiguration.diagnose_zielport)
+        ),
+    }
     try:
         ini_pfad.parent.mkdir(parents=True, exist_ok=True)
         with ini_pfad.open("w", encoding="utf-8") as datei:

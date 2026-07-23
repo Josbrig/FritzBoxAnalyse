@@ -17,6 +17,7 @@ import json
 import logging
 import os
 import re
+import socket
 import subprocess  # noqa: S404 - ping.exe/tasklist mit festen Argumentlisten
 import threading
 import time
@@ -371,6 +372,69 @@ def _pathping_analyse(ziel: str) -> dict[str, str | int | float]:
     }
 
 
+def _tcp_port_erreichbar(
+    host: str, port: int, timeout_s: float = 5.0
+) -> bool | None:
+    """Reiner TCP-Connect-Versuch gegen ``host:port`` (Ticket #81) --
+    unterscheidet "Zielhost pingbar, aber Dienst dahinter tot" (server-
+    seitiges Problem) von einem echten Netzwerkausfall. Bewusst ohne
+    subprocess: ``socket.create_connection`` genuegt fuer einen reinen
+    Connect-Test aus der Python-Standardbibliothek.
+
+    ``True``/``False`` bei einem eindeutigen Ergebnis (Verbindung
+    erfolgreich bzw. abgelehnt/Timeout), ``None`` bei unerwartetem Fehler
+    (z. B. unaufloesbarer Hostname). Schliesst die Verbindung sofort
+    wieder (``with``-Block).
+    """
+    try:
+        with socket.create_connection((host, port), timeout=timeout_s):
+            return True
+    except TimeoutError:
+        return False
+    except OSError as fehler:
+        # ConnectionRefusedError (Port zu, kein Dienst dahinter) ist eine
+        # OSError-Unterklasse und zaehlt als eindeutiges False; alles
+        # andere (z. B. unaufloesbarer Hostname, gaddrinfo-Fehler) ist ein
+        # unerwarteter Fehler -- None statt einer irrefuehrenden
+        # Falschaussage ueber die Port-Erreichbarkeit.
+        if isinstance(fehler, ConnectionRefusedError):
+            return False
+        logger.warning(
+            "TCP-Port-Erreichbarkeitspruefung %s:%s unerwartet fehlgeschlagen: %s",
+            host,
+            port,
+            fehler,
+        )
+        return None
+
+
+def _pathping_und_port_analyse(
+    pathping_ziel: str, diagnose_zielhost: str, diagnose_zielport: int | None
+) -> dict[str, str | int | float]:
+    """Kombinierte Tiefenanalyse bei ``PING_VERLUST_WAN`` (Ticket #81):
+    fuehrt IMMER die Pathping-Hop-Lokalisierung (Ticket #80) aus und
+    ERGAENZT sie -- nur falls ``diagnose_zielhost``/``diagnose_zielport``
+    konfiguriert sind -- um die TCP-Port-Erreichbarkeitspruefung des
+    eigentlichen Zielservers. Ohne konfigurierten Zielhost wird dieser
+    Zweig ersatzlos uebersprungen (kein Fehler) -- Host/Port sind
+    optional, viele Installationen haben keinen einzelnen "Zielserver".
+
+    Ergebnisfelder der Pathping-Analyse werden unveraendert durchgereicht;
+    bei konfiguriertem Zielhost kommt zusaetzlich
+    ``port_erreichbar: "true"/"false"/"unbekannt"`` hinzu (als String, da
+    das Ergebnis-Dict auch ``None`` als moegliches Analyseergebnis
+    abbilden muss, aber nur ``str | int | float`` erlaubt ist).
+    """
+    ergebnis = _pathping_analyse(pathping_ziel)
+    if not diagnose_zielhost or diagnose_zielport is None:
+        return ergebnis
+    erreichbar = _tcp_port_erreichbar(diagnose_zielhost, diagnose_zielport)
+    ergebnis["port_erreichbar"] = (
+        "unbekannt" if erreichbar is None else str(erreichbar).lower()
+    )
+    return ergebnis
+
+
 def _windows_netzwerk_events_lesen(seit: datetime) -> list[str]:
     """Liest Windows-Netzwerkereignisse seit ``seit`` (Ticket #76) --
     unabhaengige Zweitquelle: "hat Windows selbst einen Link-Verlust zur
@@ -608,22 +672,29 @@ class Monitor:
             )
             logger.warning("STOERUNGSVERDACHT (Ausloeser: %s)", typ.value)
             self._hook_aufrufen(self._bei_ereignis, EreignisTyp.STOERUNG_VERMUTET)
-            # Ereignisgetriggerte Tiefenanalyse (Ticket #79/#80): NUR bei
-            # einem konkreten Stoerungsverdacht, nicht dauerhaft.
+            # Ereignisgetriggerte Tiefenanalyse (Ticket #79/#80/#81): NUR
+            # bei einem konkreten Stoerungsverdacht, nicht dauerhaft.
             # PING_VERLUST_WAN (Verdacht auf ein Provider-Netz-Problem)
-            # loest die konkrete Pathping-Hop-Lokalisierung aus (Ticket
-            # #80); alle anderen Ausloeser nutzen weiterhin den generischen
-            # Platzhalter -- weitere konkrete Analysemethoden (TCP-Port-
-            # Reachability etc.) folgen in B.7 als eigene Aufrufer dieses
-            # Mechanismus.
+            # loest die konkrete Pathping-Hop-Lokalisierung (Ticket #80)
+            # UND -- falls konfiguriert -- die TCP-Port-Erreichbarkeits-
+            # pruefung des Zielservers (Ticket #81) aus; beide ergaenzen
+            # sich im selben Verdachtsfall ("Leitung tot" vs. "Leitung ok,
+            # aber Dienst dahinter tot"). Alle anderen Ausloeser nutzen
+            # weiterhin den generischen Platzhalter.
             grund = f"stoerung_vermutet (Ausloeser: {typ.value})"
             if (
                 typ is EreignisTyp.PING_VERLUST_WAN
                 and self._konfiguration.ping_ziele_wan
             ):
-                ziel = self._konfiguration.ping_ziele_wan[0]
+                pathping_ziel = self._konfiguration.ping_ziele_wan[0]
                 self._tiefenanalyse_ausloesen(
-                    grund, functools.partial(_pathping_analyse, ziel)
+                    grund,
+                    functools.partial(
+                        _pathping_und_port_analyse,
+                        pathping_ziel,
+                        self._konfiguration.diagnose_zielhost,
+                        self._konfiguration.diagnose_zielport,
+                    ),
                 )
             else:
                 self._tiefenanalyse_ausloesen(grund, _tiefenanalyse_platzhalter)
