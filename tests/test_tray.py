@@ -170,14 +170,20 @@ def test_ueberwachung_unterbrochen_seit_text_ohne_unterbrechung_ist_none() -> No
     assert zustand.ueberwachung_unterbrochen_seit_text() is None
 
 
-def test_ueberwachung_unterbrochen_seit_text_zeigt_uhrzeit_des_letzten_polls() -> None:
+def test_ueberwachung_unterbrochen_seit_text_zeigt_lokale_uhrzeit() -> None:
+    # Ticket #83: der Text zeigt die LOKALE Zeit (nicht die intern
+    # gespeicherte UTC-Zeit) -- der erwartete Wert wird bewusst aus
+    # derselben astimezone()-Umrechnung abgeleitet statt hartcodiert,
+    # damit der Test unabhaengig von der Zeitzone der Testmaschine ist.
     uhr = Uhr()
-    wanduhr = SteuerbareWanduhr(datetime(2026, 7, 22, 14, 37, tzinfo=UTC))
+    utc_zeitpunkt = datetime(2026, 7, 22, 14, 37, tzinfo=UTC)
+    wanduhr = SteuerbareWanduhr(utc_zeitpunkt)
     zustand = TrayZustand(jetzt=uhr, wanduhr=wanduhr)
     zustand.poll_erfolgreich()
     uhr.wert += NICHT_ERREICHBAR_SCHWELLE_S
     assert zustand.dauerhaft_nicht_erreichbar is True
-    assert zustand.ueberwachung_unterbrochen_seit_text() == "seit 14:37"
+    erwartet = f"seit {utc_zeitpunkt.astimezone().strftime('%H:%M')}"
+    assert zustand.ueberwachung_unterbrochen_seit_text() == erwartet
 
 
 def test_ueberwachung_unterbrochen_seit_text_ohne_je_erfolgreichen_poll() -> None:
@@ -225,11 +231,15 @@ def test_juengste_ereignisse_ist_begrenzt() -> None:
 
 
 def test_ereignis_eintrag_alltagstext_ist_lesbar() -> None:
-    wanduhr = SteuerbareWanduhr(datetime(2026, 7, 22, 9, 5, tzinfo=UTC))
+    # Ticket #83: alltagstext() zeigt die lokale Uhrzeit -- erwarteter Wert
+    # bewusst per astimezone() abgeleitet statt hartcodiert (siehe Kommentar
+    # bei test_ueberwachung_unterbrochen_seit_text_zeigt_lokale_uhrzeit...).
+    utc_zeitpunkt = datetime(2026, 7, 22, 9, 5, tzinfo=UTC)
+    wanduhr = SteuerbareWanduhr(utc_zeitpunkt)
     zustand = TrayZustand(jetzt=Uhr(), wanduhr=wanduhr)
     zustand.ereignis_gemeldet(EreignisTyp.LATENZSPITZE)
     text = zustand.juengste_ereignisse[0].alltagstext()
-    assert "09:05" in text
+    assert utc_zeitpunkt.astimezone().strftime("%H:%M") in text
     assert "latenzspitze" not in text.lower()  # kein rohes Enum-Wort
 
 
@@ -315,6 +325,14 @@ def _eintrag_am(
     return EreignisEintrag(datetime(2026, 7, tag, stunde, minute, tzinfo=UTC), typ)
 
 
+def _lokal(tag: int, stunde: int, minute: int) -> datetime:
+    """Wandelt einen UTC-Zeitpunkt (Ticket #83: Ausgabe zeigt Lokalzeit) in
+    dieselbe lokale Darstellung um, die auch ``EreignisEintrag.alltagstext()``
+    per ``astimezone()`` erzeugt -- Tests bleiben so unabhaengig von der
+    Zeitzone der Testmaschine, statt Stundenwerte hartzucodieren."""
+    return datetime(2026, 7, tag, stunde, minute, tzinfo=UTC).astimezone()
+
+
 def test_datumstrennzeilen_gleicher_tag_keine_trennzeile() -> None:
     eintraege = [
         _eintrag_am(22, 14, 0, EreignisTyp.RECONNECT),
@@ -326,18 +344,25 @@ def test_datumstrennzeilen_gleicher_tag_keine_trennzeile() -> None:
 
 
 def test_datumstrennzeilen_wechsel_innerhalb_neuer_eintraege() -> None:
+    # Ticket #83: Datumstrennzeilen richten sich nach dem LOKALEN Datum,
+    # konsistent mit den lokalen Uhrzeiten in alltagstext() -- die
+    # erwarteten Werte werden ueber _lokal() aus denselben UTC-Fixtures
+    # abgeleitet, damit der Test unabhaengig von der Testmaschinen-
+    # Zeitzone bleibt.
     eintraege = [
         _eintrag_am(22, 1, 0, EreignisTyp.RECONNECT),
         _eintrag_am(21, 23, 0, EreignisTyp.RESYNC),
     ]
     zeilen = _zeilen_mit_datumstrennzeilen(eintraege, None)
-    # Chronologisch aufsteigend (aeltester zuerst, wie fuer insert(0, ...)):
-    # 23:00 (21.07.) -> Trennzeile 22.07. -> 01:00 (22.07.)
-    assert zeilen == [
-        "23:00 — Leitung neu synchronisiert",
-        "— 22.07.2026 —",
-        "01:00 — Verbindung neu aufgebaut",
+    aelterer_lokal = _lokal(21, 23, 0)
+    neuerer_lokal = _lokal(22, 1, 0)
+    erwartet = [
+        f"{aelterer_lokal.strftime('%H:%M')} — Leitung neu synchronisiert",
     ]
+    if aelterer_lokal.date() != neuerer_lokal.date():
+        erwartet.append(f"— {neuerer_lokal.strftime('%d.%m.%Y')} —")
+    erwartet.append(f"{neuerer_lokal.strftime('%H:%M')} — Verbindung neu aufgebaut")
+    assert zeilen == erwartet
 
 
 def test_datumstrennzeilen_wechsel_zu_bereits_bekanntem_datum() -> None:
@@ -345,19 +370,24 @@ def test_datumstrennzeilen_wechsel_zu_bereits_bekanntem_datum() -> None:
     # in der Liste vorhandene (aeltere) Eintrag darunter -- auch dieser
     # Uebergang braucht eine Trennzeile.
     neue = [_eintrag_am(22, 0, 30, EreignisTyp.RECONNECT)]
-    bekanntes_datum = datetime(2026, 7, 21, 23, 0, tzinfo=UTC).date()
+    bekannter_utc = datetime(2026, 7, 21, 23, 0, tzinfo=UTC)
+    bekanntes_datum = bekannter_utc.astimezone().date()
     zeilen = _zeilen_mit_datumstrennzeilen(neue, bekanntes_datum)
-    assert zeilen == [
-        "00:30 — Verbindung neu aufgebaut",
-        "— 21.07.2026 —",
-    ]
+    neuer_lokal = _lokal(22, 0, 30)
+    erwartet = [f"{neuer_lokal.strftime('%H:%M')} — Verbindung neu aufgebaut"]
+    if neuer_lokal.date() != bekanntes_datum:
+        erwartet.append(f"— {bekanntes_datum.strftime('%d.%m.%Y')} —")
+    assert zeilen == erwartet
 
 
 def test_datumstrennzeilen_kein_wechsel_zu_bekanntem_datum() -> None:
     neue = [_eintrag_am(22, 15, 0, EreignisTyp.RECONNECT)]
-    bekanntes_datum = datetime(2026, 7, 22, 8, 0, tzinfo=UTC).date()
+    bekannter_utc = datetime(2026, 7, 22, 8, 0, tzinfo=UTC)
+    bekanntes_datum = bekannter_utc.astimezone().date()
     zeilen = _zeilen_mit_datumstrennzeilen(neue, bekanntes_datum)
-    assert zeilen == ["15:00 — Verbindung neu aufgebaut"]
+    neuer_lokal = _lokal(22, 15, 0)
+    assert neuer_lokal.date() == bekanntes_datum  # Testvoraussetzung
+    assert zeilen == [f"{neuer_lokal.strftime('%H:%M')} — Verbindung neu aufgebaut"]
 
 
 def test_datumstrennzeilen_mehrere_wechsel_hintereinander() -> None:
@@ -368,7 +398,13 @@ def test_datumstrennzeilen_mehrere_wechsel_hintereinander() -> None:
     ]
     zeilen = _zeilen_mit_datumstrennzeilen(eintraege, None)
     trennzeilen = [z for z in zeilen if z.startswith("—")]
-    assert trennzeilen == ["— 22.07.2026 —", "— 23.07.2026 —"]
+    erwartete_daten = sorted(
+        {_lokal(21, 12, 0).date(), _lokal(22, 23, 55).date(), _lokal(23, 0, 5).date()}
+    )
+    # Nur die Uebergaenge zwischen unterschiedlichen Tagen erzeugen eine
+    # Trennzeile -- bei 3 chronologisch aufsteigenden, paarweise
+    # unterschiedlichen Tagen sind das immer len(daten) - 1 Zeilen.
+    assert len(trennzeilen) == len(erwartete_daten) - 1
 
 
 def test_status_saetze_sind_alltagssprachlich() -> None:
@@ -444,6 +480,21 @@ def test_bericht_erstellen_enthaelt_verdikt_und_rohdaten(tmp_path: Path) -> None
     assert "rtt_ms (ping:9.9.9.9)" in inhalt
     assert "rtt_ms (ping:fritz.box)" in inhalt
     assert "uptime_s" in inhalt
+
+
+def test_bericht_erstellen_enthaelt_zeitzonen_hinweis(tmp_path: Path) -> None:
+    # Akzeptanzkriterium Ticket #83: der Bericht-Kopf enthaelt den
+    # Zeitzonen-Hinweistext genau einmal.
+    from fritzboxanalyse.bericht import ZEITZONEN_HINWEIS
+
+    db_pfad = tmp_path / "daten.sqlite"
+    _gefuellte_db(db_pfad)
+    pfad = bericht_erstellen(db_pfad, tmp_path / "Desktop", jetzt=_JETZT)
+    inhalt = pfad.read_text(encoding="utf-8")
+    assert inhalt.count(ZEITZONEN_HINWEIS) == 1
+    # Der Rohdaten-Anhang zeigt bewusst UTC -- muss explizit gekennzeichnet
+    # sein, nicht sich auf den Zeitzonen-Hinweis allein verlassen.
+    assert "(UTC)" in inhalt
 
 
 def test_bericht_erstellen_trennt_ping_ziele_nicht_vermischt(tmp_path: Path) -> None:

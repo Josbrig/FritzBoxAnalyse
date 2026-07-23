@@ -52,6 +52,7 @@ from PIL import Image, ImageDraw
 
 from fritzboxanalyse.bericht import (
     _LEITUNGSEREIGNIS_FARBE,  # noqa: PLC2701
+    ZEITZONEN_HINWEIS,
     erzeuge_bericht,
     schreibe_bericht,
 )
@@ -207,9 +208,18 @@ class EreignisEintrag:
 
     def alltagstext(self) -> str:
         """Uhrzeit + alltagssprachliche Beschreibung, z. B. ``"14:32 —
-        Verbindung neu aufgebaut"``."""
+        Verbindung neu aufgebaut"``.
+
+        Zeigt die LOKALE Uhrzeit (Ticket #83) -- ``self.zeitpunkt`` ist
+        intern durchgehend UTC (``TrayZustand.wanduhr``), eine rohe
+        ``strftime`` darauf haette ohne Umrechnung faelschlich die
+        UTC-Stunde als Lokalzeit dargestellt (real so beim Vorfall vom
+        2026-07-22 aufgetreten, siehe Ticket #65: 12:12 UTC wurde als
+        "12:12" angezeigt, obwohl lokal 14:12 war). Kein "(Lokalzeit)"-
+        Zusatz an jeder einzelnen Zeile -- der Hinweis steht einmalig im
+        Statusfenster (siehe ``ZEITZONEN_HINWEIS``)."""
         beschreibung = _EREIGNIS_ALLTAGSTEXT.get(self.typ, self.typ.value)
-        return f"{self.zeitpunkt.strftime('%H:%M')} — {beschreibung}"
+        return f"{self.zeitpunkt.astimezone().strftime('%H:%M')} — {beschreibung}"
 
 
 def _neue_ereignisse_seit(
@@ -284,7 +294,11 @@ def _zeilen_mit_datumstrennzeilen(
     zeilen: list[str] = []
     vorheriges_datum: date | None = None
     for eintrag in aufsteigend:
-        aktuelles_datum = eintrag.zeitpunkt.date()
+        # Lokales Datum (Ticket #83) -- konsistent mit der lokalen Uhrzeit
+        # in alltagstext(), sonst koennte ein Ereignis kurz nach Mitternacht
+        # lokal (aber noch am Vortag in UTC) an der falschen Datumszeile
+        # einsortiert erscheinen.
+        aktuelles_datum = eintrag.zeitpunkt.astimezone().date()
         if vorheriges_datum is not None and aktuelles_datum != vorheriges_datum:
             zeilen.append(_datumstrennzeile(aktuelles_datum))
         zeilen.append(eintrag.alltagstext())
@@ -416,7 +430,11 @@ class TrayZustand:
             return None
         if self._letzter_erfolgreicher_poll_wanduhr is None:
             return "seit Programmstart"
-        return f"seit {self._letzter_erfolgreicher_poll_wanduhr.strftime('%H:%M')}"
+        # Lokale Uhrzeit (Ticket #83), siehe EreignisEintrag.alltagstext().
+        return (
+            "seit "
+            f"{self._letzter_erfolgreicher_poll_wanduhr.astimezone().strftime('%H:%M')}"
+        )
 
 
 def stoerung_markieren(db_pfad: Path) -> None:
@@ -1272,6 +1290,12 @@ class HauptFenster:
         # periodischen Tick etwas doppelt einfuegt.
         self._ereignisliste_letzter_bekannter: EreignisEintrag | None = None
         self._ereignisliste_befuellen()
+        tk.Label(
+            rahmen,
+            text=ZEITZONEN_HINWEIS,
+            fg="#888",
+            font=("TkDefaultFont", 8),
+        ).pack(pady=(0, 8))
         tk.Button(
             rahmen,
             text="Stoerung jetzt markieren",
@@ -1372,7 +1396,7 @@ class HauptFenster:
         if not neue_eintraege:
             return
         naechstes_bekanntes_datum = (
-            self._ereignisliste_letzter_bekannter.zeitpunkt.date()
+            self._ereignisliste_letzter_bekannter.zeitpunkt.astimezone().date()
             if self._ereignisliste_letzter_bekannter is not None
             else None
         )

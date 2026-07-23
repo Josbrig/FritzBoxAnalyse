@@ -41,6 +41,7 @@ from fritzboxanalyse.monitor import FRITZBOX_POLL_INTERVALL_S
 from fritzboxanalyse.speicher import Ereignis, EreignisTyp, Messung, Sitzung
 
 __all__ = [
+    "ZEITZONEN_HINWEIS",
     "erzeuge_bericht",
     "maskiere_ip",
     "schreibe_bericht",
@@ -48,6 +49,19 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+ZEITZONEN_HINWEIS = (
+    "Zeitangaben sind Lokalzeit, sofern nicht ausdruecklich als UTC markiert."
+)
+"""Einmaliger Hinweistext im Statusfenster (tray.py) UND im Bericht-Kopf
+(Ticket #83) -- hier statt in tray.py definiert, um den bestehenden
+Import ``tray.py -> bericht.py`` nicht zirkulaer zu machen. Die meisten
+Nutzer-sichtbaren Zeitangaben (Live-Ereignisliste, "seit HH:MM",
+Zeitstrahl-Achse/Beschriftung) zeigen die lokale Systemzeit, nicht die
+intern durchgehend genutzte UTC. Ein einzelner Hinweis hier statt eines
+"(Lokalzeit)"-Zusatzes an jeder einzelnen Zeile -- Ueberladung vermeiden.
+Ausnahmen (bewusst UTC, jeweils explizit mit "(UTC)" gekennzeichnet): der
+Rohdaten-Anhang und der "Erzeugt am"-Zeitstempel im Bericht-Kopf."""
 
 _IP_MUSTER = re.compile(r"^(\d{1,3}\.\d{1,3}\.\d{1,3})\.(\d{1,3})$")
 
@@ -207,7 +221,11 @@ def _achsenmarken(start: datetime, ende: datetime) -> list[tuple[datetime, str]]
     marken: list[tuple[datetime, str]] = []
     aktuell = erste
     while aktuell <= ende:
-        marken.append((aktuell, aktuell.strftime(format_str)))
+        # Der Zeitpunkt selbst (marken[i][0]) bleibt UTC -- er wird vom
+        # Aufrufer NUR fuer die X-Positionsberechnung auf dem Zeitstrahl
+        # verwendet (x_dt(), dieselbe Zeitbasis wie start/ende). Nur der
+        # ANGEZEIGTE Text wird lokal formatiert (Ticket #83).
+        marken.append((aktuell, aktuell.astimezone().strftime(format_str)))
         aktuell += intervall
     return marken
 
@@ -404,8 +422,9 @@ def _zeitstrahl_svg(
         x2 = x_dt(luecken_ende)
         dauer_min = round((luecken_ende - beginn).total_seconds() / 60)
         titel = html.escape(
-            f"Ueberwachung unterbrochen: {beginn.strftime('%H:%M')} bis"
-            f" {luecken_ende.strftime('%H:%M')} (ca. {dauer_min} Min.)"
+            "Ueberwachung unterbrochen:"
+            f" {beginn.astimezone().strftime('%H:%M')} bis"
+            f" {luecken_ende.astimezone().strftime('%H:%M')} (ca. {dauer_min} Min.)"
         )
         teile.append(
             f'<rect x="{x1:.1f}" y="{_ZEITSTRAHL_LUECKE_Y}"'
@@ -439,11 +458,11 @@ def _zeitstrahl_svg(
         )
     teile.append(
         f'<text x="10" y="14" fill="#555">'
-        f"{html.escape(start.strftime('%d.%m.%Y %H:%M'))}</text>"
+        f"{html.escape(start.astimezone().strftime('%d.%m.%Y %H:%M'))}</text>"
     )
     teile.append(
         f'<text x="{breite - 10}" y="14" text-anchor="end" fill="#555">'
-        f"{html.escape(ende.strftime('%d.%m.%Y %H:%M'))}</text>"
+        f"{html.escape(ende.astimezone().strftime('%d.%m.%Y %H:%M'))}</text>"
     )
     if qualitaet_messungen:
         teile.append(_qualitaetsgraph_svg(qualitaet_messungen, x, breite))
@@ -695,8 +714,10 @@ def _messung_statistik(metrik: str, werte: list[Messung]) -> str:
     mittelwert = sum(zahlen) / n
     return (
         f"<h3>{html.escape(metrik)}</h3>"
+        # Ticket #83: siehe Kommentar in _messung_tabelle -- Rohdaten
+        # bewusst UTC, explizit gekennzeichnet.
         f"<p>{n} Messwerte von {html.escape(werte[0].ts)} bis"
-        f" {html.escape(werte[-1].ts)}. Minimum: {minimum:g}, Maximum:"
+        f" {html.escape(werte[-1].ts)} (UTC). Minimum: {minimum:g}, Maximum:"
         f" {maximum:g}, Median: {median:g}, Mittelwert: {mittelwert:.1f}.</p>"
     )
 
@@ -707,7 +728,11 @@ def _messung_tabelle(metrik: str, werte: list[Messung]) -> str:
     )
     return (
         f"<h3>{html.escape(metrik)}</h3>"
-        f"<table><thead><tr><th>Zeitpunkt</th><th>Wert</th></tr></thead>"
+        # Ticket #83: der Rohdaten-Anhang zeigt bewusst UTC (technischer
+        # Leser, m.ts ist der rohe ISO-Zeitstempel aus der Datenbank) --
+        # muss dann aber explizit "(UTC)" kennzeichnen, statt sich auf den
+        # (fuer Laien nicht selbsterklaerenden) "+00:00"-Offset zu verlassen.
+        f"<table><thead><tr><th>Zeitpunkt (UTC)</th><th>Wert</th></tr></thead>"
         f"<tbody>{zeilen}</tbody></table>"
     )
 
@@ -741,8 +766,8 @@ def _ueberwachungsluecken_text(
     if not luecken:
         return ""
     zeilen = "".join(
-        f"<li>{html.escape(beginn.strftime('%d.%m.%Y %H:%M'))} bis"
-        f" {html.escape(ende.strftime('%d.%m.%Y %H:%M'))}"
+        f"<li>{html.escape(beginn.astimezone().strftime('%d.%m.%Y %H:%M'))} bis"
+        f" {html.escape(ende.astimezone().strftime('%d.%m.%Y %H:%M'))}"
         f" (ca. {round((ende - beginn).total_seconds() / 60)} Minuten)</li>"
         for beginn, ende in luecken
     )
@@ -915,7 +940,8 @@ details {{ margin-top: 2em; }}
 </head>
 <body>
 <h1>Leitungsbericht</h1>
-<p>Erzeugt am {html.escape(erzeugt_am)}</p>
+<p>Erzeugt am {html.escape(erzeugt_am)} (UTC)</p>
+<p class="kennzahlen">{html.escape(ZEITZONEN_HINWEIS)}</p>
 {ip_zeile}
 <h2>Gesamt-Verdikt</h2>
 <p>{html.escape(_gesamt_verdikt_text(verdikt))}</p>
