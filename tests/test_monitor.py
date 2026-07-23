@@ -43,10 +43,12 @@ from fritzboxanalyse.monitor import (
     _nic_discards_lesen,
     _pathping_analyse,
     _pathping_und_port_analyse,
+    _ping_einmal_v6,
     _tcp_port_erreichbar,
     _tcp_retransmits_lesen,
     _windows_netzwerk_events_lesen,
     _wlan_signal_lesen,
+    parse_ping_ausgabe_v6,
 )
 from fritzboxanalyse.speicher import EreignisTyp, Speicher
 
@@ -1864,3 +1866,124 @@ def test_wlan_statistik_speichern_zaehler_ruecksprung_kein_delta(
     with Speicher(konfiguration.db_pfad) as sp:
         werte = sp.messungen_lesen("wlan_pakete_delta", "0", "9999")
     assert werte == []
+
+
+# -- IPv6-vs-IPv4-Reachability-Vergleich (Ticket #84) -------------------------
+
+
+def test_parse_ping_ausgabe_v6_erkennt_erfolgreiche_antwort() -> None:
+    # Format wie real auf ENTWICKLUNGSRECHNER verifiziert: IPv6-Antworten enthalten
+    # KEIN TTL=-Feld (anders als IPv4) -- parse_ping_ausgabe() waere hier
+    # blind, parse_ping_ausgabe_v6() ist deshalb eine eigenstaendige
+    # Funktion.
+    ausgabe = (
+        "Ping wird ausgefuehrt fuer 2606:4700:4700::1111 mit 32 Bytes"
+        " Daten:\r\n"
+        "Antwort von 2606:4700:4700::1111: Zeit=14ms \r\n"
+        "\r\n"
+        "Ping-Statistik fuer 2606:4700:4700::1111:\r\n"
+        "    Pakete: Gesendet = 1, Empfangen = 1, Verloren = 0\r\n"
+        "    (0% Verlust),\r\n"
+    )
+    assert parse_ping_ausgabe_v6(ausgabe) == 14.0
+
+
+def test_parse_ping_ausgabe_v6_erkennt_sehr_kurze_laufzeit() -> None:
+    # Real verifiziert: bei <1ms zeigt Windows "Zeit<1ms" statt "Zeit=Xms".
+    ausgabe = "Antwort von fe80::1%5: Zeit<1ms \r\n"
+    assert parse_ping_ausgabe_v6(ausgabe) == 1.0
+
+
+def test_parse_ping_ausgabe_v6_kein_ipv6_liefert_none() -> None:
+    # Real verifiziert (ENTWICKLUNGSRECHNER ohne globale IPv6-Konnektivitaet):
+    # "PING: Fehler bei der Uebertragung. Allgemeiner Fehler." enthaelt
+    # keinerlei Zeit=/Zeit<-Muster.
+    ausgabe = (
+        "Ping wird ausgefuehrt fuer 2606:4700:4700::1111 mit 32 Bytes"
+        " Daten:\r\n"
+        "PING: Fehler bei der Uebertragung. Allgemeiner Fehler. \r\n"
+        "\r\n"
+        "Ping-Statistik fuer 2606:4700:4700::1111:\r\n"
+        "    Pakete: Gesendet = 1, Empfangen = 0, Verloren = 1\r\n"
+        "    (100% Verlust),\r\n"
+    )
+    assert parse_ping_ausgabe_v6(ausgabe) is None
+
+
+def test_parse_ping_ausgabe_v6_leere_ausgabe_liefert_none() -> None:
+    assert parse_ping_ausgabe_v6("") is None
+
+
+def test_ping_einmal_v6_timeout_liefert_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def wirft_timeout(*a, **kw):
+        raise monitor_modul.subprocess.TimeoutExpired(cmd="x", timeout=2)
+
+    monkeypatch.setattr(monitor_modul.subprocess, "run", wirft_timeout)
+    assert _ping_einmal_v6("2606:4700:4700::1111") is None
+
+
+def test_ping_einmal_v6_ruft_ping_mit_dash6_auf(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    aufgerufene_kommandos: list[list[str]] = []
+
+    def _fake_run(kommando, **kw):
+        aufgerufene_kommandos.append(kommando)
+        return _FakeCompletedProcess(b"Antwort von ::1: Zeit=1ms \r\n")
+
+    monkeypatch.setattr(monitor_modul.subprocess, "run", _fake_run)
+    ergebnis = _ping_einmal_v6("::1")
+    assert ergebnis == 1.0
+    assert "-6" in aufgerufene_kommandos[0]
+
+
+def test_system_schleife_speichert_ping_v4_und_v6(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(monitor_modul, "SYSTEM_POLL_INTERVALL_S", 0.02)
+    monkeypatch.setattr(monitor_modul, "WINDOWS_EVENT_POLL_INTERVALL_S", 999.0)
+    monkeypatch.setattr(monitor_modul, "_nic_discards_lesen", lambda: None)
+    monkeypatch.setattr(monitor_modul, "_wlan_signal_lesen", lambda: None)
+    monkeypatch.setattr(monitor_modul, "_tcp_retransmits_lesen", lambda: None)
+    monkeypatch.setattr(
+        monitor_modul, "_windows_netzwerk_events_lesen", lambda seit: []
+    )
+    monkeypatch.setattr(
+        monitor_modul, "_dns_aufloesungszeit_ms", lambda hostname, resolver: None
+    )
+    monkeypatch.setattr(monitor_modul, "_ping_einmal", lambda ziel: 12.0)
+    monkeypatch.setattr(monitor_modul, "_ping_einmal_v6", lambda ziel: None)
+
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+
+    schleifen_thread = threading.Thread(
+        target=monitor._system_schleife, daemon=True  # noqa: SLF001
+    )
+    schleifen_thread.start()
+    try:
+        ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+        v4_gefunden = False
+        v6_verlust_gefunden = False
+        while time.monotonic() < ablauf:
+            with Speicher(konfiguration.db_pfad) as sp:
+                v4_werte = sp.messungen_lesen("ping_v4_ms", "0", "9999")
+                v6_verlust_werte = sp.messungen_lesen(
+                    "ping_v6_verlust", "0", "9999"
+                )
+            v4_gefunden = any(w.wert == 12.0 for w in v4_werte)
+            v6_verlust_gefunden = any(w.wert == 1.0 for w in v6_verlust_werte)
+            if v4_gefunden and v6_verlust_gefunden:
+                break
+            time.sleep(_WARTE_INTERVALL_S)
+    finally:
+        monitor._stop.set()  # noqa: SLF001
+        schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
+
+    assert v4_gefunden
+    assert v6_verlust_gefunden
+    with Speicher(konfiguration.db_pfad) as sp:
+        v6_ms_werte = sp.messungen_lesen("ping_v6_ms", "0", "9999")
+    assert v6_ms_werte == []  # kein Wert bei Verlust

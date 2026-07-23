@@ -48,6 +48,7 @@ __all__ = [
     "ANWENDUNG_POLL_INTERVALL_S",
     "Monitor",
     "parse_ping_ausgabe",
+    "parse_ping_ausgabe_v6",
     "prozess_laeuft_in_tasklist",
 ]
 
@@ -136,6 +137,61 @@ def _ping_einmal(ziel: str) -> float | None:
     except (OSError, subprocess.TimeoutExpired):
         return None
     return parse_ping_ausgabe(dekodiere_konsolenausgabe(ergebnis.stdout))
+
+
+def parse_ping_ausgabe_v6(ausgabe: str) -> float | None:
+    """Extrahiert die RTT (ms) aus einer IPv6-``ping.exe -6``-Ausgabe
+    (Ticket #84) -- EIGENSTAENDIGE Funktion, ``parse_ping_ausgabe()`` ist
+    NICHT wiederverwendbar: live auf ENTWICKLUNGSRECHNER verifiziert, dass IPv6-
+    Antwortzeilen unter Windows KEIN ``TTL=``-Feld enthalten (nur
+    ``Antwort von <adresse>: Zeit=Xms`` bzw. ``Zeit<1ms`` bei sehr
+    kurzer Laufzeit) -- das bisherige Gueltigkeitskriterium ``"TTL=" in
+    zeile.upper()`` wuerde bei IPv6 IMMER ``None`` liefern, selbst bei
+    einer erfolgreichen Antwort.
+
+    Stattdessen: das Vorhandensein eines ``Zeit=``/``Zeit<``-RTT-Werts
+    selbst ist das Gueltigkeitskriterium -- Fehlerzeilen ("Allgemeiner
+    Fehler.", "Zielhost nicht erreichbar") enthalten nie ein solches
+    Muster (ebenfalls live verifiziert), daher genuegt ein direkter
+    Treffer von ``_RTT_MUSTER`` auf irgendeiner Zeile.
+    """
+    for zeile in ausgabe.splitlines():
+        treffer = _RTT_MUSTER.search(zeile)
+        if treffer:
+            return float(treffer.group(1))
+    return None
+
+
+_PING_V6_REFERENZZIEL = "2606:4700:4700::1111"
+"""Cloudflare IPv6-Referenzziel (Ticket #84), analog zum bestehenden
+IPv4-Referenzziel ``1.1.1.1``."""
+
+
+def _ping_einmal_v6(ziel_v6: str) -> float | None:
+    """Fuehrt einen einzelnen IPv6-Ping aus (Ticket #84); ``None`` =
+    verloren/fehlgeschlagen ODER kein IPv6 verfuegbar (beides nicht
+    unterscheidbar allein aus dieser Funktion -- reicht fuer die reine
+    Datenerhebung dieses Tickets).
+    """
+    try:
+        ergebnis = subprocess.run(  # noqa: S603 - feste Argumentliste, shell=False
+            [
+                _system32("ping.exe"),
+                "-6",
+                "-n",
+                "1",
+                "-w",
+                str(_PING_TIMEOUT_MS),
+                ziel_v6,
+            ],
+            capture_output=True,
+            timeout=_PING_TIMEOUT_MS / 1000 + 3,
+            check=False,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return parse_ping_ausgabe_v6(dekodiere_konsolenausgabe(ergebnis.stdout))
 
 
 def prozess_laeuft_in_tasklist(csv_ausgabe: str, prozessname: str) -> bool:
@@ -1168,3 +1224,35 @@ class Monitor:
                     speicher.messung_schreiben(
                         "system", "dns_aufloesung_referenz_ms", referenz_ms
                     )
+
+                # IPv6-vs-IPv4-Reachability-Vergleich (Ticket #84): erklaert
+                # Verzoegerungen/Abbrueche GENAU BEIM Verbindungsaufbau, die
+                # durch halb funktionierendes IPv6 entstehen (RFC 6555 Happy
+                # Eyeballs) -- reine Datenerhebung, keine Ereignis-Ableitung
+                # in diesem Ticket (Divergenz-Interpretation folgt als
+                # eigenes Auswertungs-/Bericht-Ticket). Der IPv4-Ping gegen
+                # dasselbe Referenzziel (1.1.1.1) laeuft bereits alle 2s in
+                # _ping_schleife (quelle="ping:1.1.1.1") -- diese zusaetzliche
+                # Messung hier (quelle="system", 30s-Takt) ist bewusst so vom
+                # Ticket vorgegeben: beide Werte sollen im SELBEN Poll-Zyklus
+                # (derselbe Kanal wie ping_v6_ms) direkt vergleichbar sein,
+                # ohne quellenuebergreifend ueber Zeitstempel korrelieren zu
+                # muessen.
+                try:
+                    ping_v4_ms = _ping_einmal(_DNS_REFERENZ_RESOLVER)
+                except Exception:
+                    logger.exception("Referenz-Ping (IPv4) fehlgeschlagen")
+                    ping_v4_ms = None
+                if ping_v4_ms is not None:
+                    speicher.messung_schreiben("system", "ping_v4_ms", ping_v4_ms)
+
+                try:
+                    ping_v6_ms = _ping_einmal_v6(_PING_V6_REFERENZZIEL)
+                except Exception:
+                    logger.exception("Referenz-Ping (IPv6) fehlgeschlagen")
+                    ping_v6_ms = None
+                if ping_v6_ms is not None:
+                    speicher.messung_schreiben("system", "ping_v6_ms", ping_v6_ms)
+                    speicher.messung_schreiben("system", "ping_v6_verlust", 0.0)
+                else:
+                    speicher.messung_schreiben("system", "ping_v6_verlust", 1.0)
