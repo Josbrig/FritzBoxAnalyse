@@ -240,6 +240,13 @@ def _hauptfenster_mit_monitor_zeigen(
     monitor = _monitor_starten(konfiguration, zugriff, zustand)
     tray = TrayIcon(zustand, konfiguration.db_pfad)
     _laufender_monitor = [monitor]
+    # Ein-Element-Liste analog zu ``_laufender_monitor`` (Ticket #48):
+    # _watchdog_tick() (Ticket #65) muss nach einem Login-Wechsel/Reset
+    # IMMER den gerade aktiven TrayZustand melden, nicht den urspruenglichen
+    # aus dem umschliessenden Scope -- sonst wuerde ein toter fritzbox-
+    # Thread nach einem Zustandswechsel am falschen (verworfenen)
+    # TrayZustand landen und nie im sichtbaren HauptFenster ankommen.
+    _aktueller_zustand = [zustand]
 
     def _login_umschalten(benutzer: str, neuer_zugriff: FritzboxZugriff) -> TrayZustand:
         # Aktuelle Konfiguration (mit neuem Benutzernamen) frisch laden statt
@@ -258,6 +265,7 @@ def _hauptfenster_mit_monitor_zeigen(
         # erst nach erfolgreichem Live-Test auf (siehe Docstring oben).
         _laufender_monitor[0].stoppen()
         _laufender_monitor[0] = neuer_monitor
+        _aktueller_zustand[0] = neuer_zustand
         logger.info("Monitor nach Login-Wechsel neu gestartet (Benutzer %s)", benutzer)
         return neuer_zustand
 
@@ -289,6 +297,7 @@ def _hauptfenster_mit_monitor_zeigen(
             _laufender_monitor[0] = _monitor_starten(
                 konfiguration, zugriff, neuer_zustand
             )
+            _aktueller_zustand[0] = neuer_zustand
         logger.info("Datenbank zurueckgesetzt, Monitor neu gestartet.")
         return neuer_zustand
 
@@ -308,7 +317,15 @@ def _hauptfenster_mit_monitor_zeigen(
         # Thread-Name ("fritzbox"/"ping"/"anwendungsmarker") ist stabil
         # ueber Neustarts hinweg, doppelte Meldungen bei kurzzeitigem
         # Ueberlapp waeren ohnehin nur kosmetisch redundant, kein Fehler.
-        _laufender_monitor[0].tote_threads_melden(_gemeldete_tote_threads)
+        neu_tot = _laufender_monitor[0].tote_threads_melden(_gemeldete_tote_threads)
+        if "fritzbox" in neu_tot:
+            # Ticket #65: der Poll-Thread der Kernueberwachung ist
+            # gestorben -- das ist ein PROGRAMMFEHLER, kein blosses
+            # Leitungsproblem. Muss dem Nutzer unmissverstaendlich
+            # angezeigt werden (Ampel.ROT), nicht nur geloggt. IMMER den
+            # aktuell aktiven TrayZustand melden (siehe Kommentar bei
+            # _aktueller_zustand oben), nicht den urspruenglichen.
+            _aktueller_zustand[0].poll_thread_tot_gemeldet()
 
     try:
         tray.versuchen_zu_starten()

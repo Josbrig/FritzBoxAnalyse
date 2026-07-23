@@ -28,6 +28,7 @@ from fritzboxanalyse.tray import (  # noqa: PLC2701 (Testzugriff auf Modul-Inter
     TrayIcon,
     TrayZustand,
     _bericht_knopf_gedrueckt,
+    _icon_bild,
     _mini_zeitstrahl_farbe,
     _mini_zeitstrahl_marker,
     _neue_ereignisse_seit,
@@ -103,6 +104,53 @@ def test_ohne_poll_keine_graufaerbung() -> None:
     # mehr" - vor dem allerersten Poll gibt es dafuer noch keine Grundlage.
     zustand = TrayZustand(jetzt=Uhr(start=99999.0))
     assert zustand.ampel is not Ampel.GRAU
+
+
+def test_poll_thread_tot_faerbt_rot() -> None:
+    zustand = TrayZustand(jetzt=Uhr())
+    zustand.poll_thread_tot_gemeldet()
+    assert zustand.ampel is Ampel.ROT
+
+
+def test_rot_hat_vorrang_vor_gruen() -> None:
+    uhr = Uhr()
+    zustand = TrayZustand(jetzt=uhr)
+    zustand.poll_erfolgreich()
+    zustand.poll_thread_tot_gemeldet()
+    assert zustand.ampel is Ampel.ROT
+
+
+def test_rot_hat_vorrang_vor_grau() -> None:
+    # Ticket #65: ein toter Poll-Thread ist ein PROGRAMMFEHLER und muss
+    # dringlicher signalisiert werden als "laenger nicht erreichbar"
+    # (reines Leitungsproblem, behebt sich von selbst).
+    uhr = Uhr()
+    zustand = TrayZustand(jetzt=uhr)
+    zustand.poll_erfolgreich()
+    uhr.wert += NICHT_ERREICHBAR_SCHWELLE_S
+    assert zustand.ampel is Ampel.GRAU
+    zustand.poll_thread_tot_gemeldet()
+    assert zustand.ampel is Ampel.ROT
+
+
+def test_status_satz_rot_ist_unmissverstaendlich_und_erwaehnt_neustart() -> None:
+    zustand = TrayZustand(jetzt=Uhr())
+    zustand.poll_thread_tot_gemeldet()
+    satz = zustand.status_satz()
+    assert "programmfehler" in satz.lower()
+    assert "neu" in satz.lower()
+    # Muss sich klar von der (harmloseren) Grau-Formulierung unterscheiden:
+    assert satz != "Deine FritzBox ist seit laengerem nicht erreichbar."
+
+
+def test_icon_bild_kennt_alle_ampelwerte() -> None:
+    # G10-Regressionstest (Ticket #65): _AMPEL_FARBEN muss fuer JEDEN
+    # Ampel-Wert einen Eintrag haben, sonst wirft _icon_bild() einen
+    # KeyError -- real beim Hinzufuegen von Ampel.ROT zunaechst uebersehen
+    # und im Selbstreview vor dem Commit gefunden.
+    for wert in Ampel:
+        bild = _icon_bild(wert)
+        assert bild is not None
 
 
 class SteuerbareWanduhr:

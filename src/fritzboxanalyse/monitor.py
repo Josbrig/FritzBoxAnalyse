@@ -643,10 +643,18 @@ class Monitor:
         finally:
             self.stoppen()
 
-    def tote_threads_melden(self, bereits_gemeldet: set[str]) -> None:
+    def tote_threads_melden(self, bereits_gemeldet: set[str]) -> set[str]:
         """Meldet jeden gestarteten Thread, der nicht mehr laeuft, genau
         einmal (``bereits_gemeldet`` verhindert Log-Spam bei jedem
-        0.5s-Tick, solange der Thread tot bleibt)."""
+        0.5s-Tick, solange der Thread tot bleibt).
+
+        Gibt die Namen der in DIESEM Aufruf NEU als tot erkannten Threads
+        zurueck (Ticket #65) -- damit kann ein Aufrufer (z. B. die GUI)
+        gezielt auf den Tod eines bestimmten Threads reagieren (etwa
+        ``"fritzbox"``: Totalausfall der Kernueberwachung), ohne den
+        Log-Text parsen zu muessen.
+        """
+        neu_tot: set[str] = set()
         for thread in self._threads:
             if not thread.is_alive() and thread.name not in bereits_gemeldet:
                 logger.error(
@@ -656,6 +664,8 @@ class Monitor:
                     thread.name,
                 )
                 bereits_gemeldet.add(thread.name)
+                neu_tot.add(thread.name)
+        return neu_tot
 
     # -- Gemeinsame Helfer -------------------------------------------------
 
