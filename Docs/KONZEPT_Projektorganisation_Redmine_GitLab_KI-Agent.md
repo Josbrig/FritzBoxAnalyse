@@ -2,48 +2,22 @@
 
 **Status:** ENTWURF v2.7 — wird am Projekt FritzBoxAnalyse erprobt; nach
 Bewährung Übernahme ins DokuWiki.
-**Datum:** 2026-07-18 (v2: Autonomie-Leitprinzip; v2.1: Vollrechte für die
-Agentenrolle umgesetzt, Rollenwechsel-Selbstreview ergänzt) / 2026-07-19
-(v2.2: erste Retrospektive nach abgeschlossenen Meilensteinen 1+2 —
-18 Tickets, 14 Merge Requests, 104 Tests als Datengrundlage; neuer
-Abschnitt „Lessons Learned" (0a), neuer Abschnitt „Testkonzept" (4.4),
-G3 präzisiert, neue Regel G11, Abschnitt 2 auf vierstufige
-Wiki-/Doku-Arbeitsteilung erweitert — Repo/Redmine-Wiki/GitLab-Wiki/
-DokuWiki mit je eigenem Zweck, Zielgruppe und Aktualisierungsanlass;
-v2.3, selber Tag: Epic-Muster für Vorausplanung über mehrere Meilensteine
-ergänzt (4.1) — grobe Sammeltickets, die per `parent_issue_id` bei Bedarf
-in Kind-Tickets zerlegt werden, sobald der Umfang bekannt ist; real am
-Beispiel des Projektabschluss-Epics #40 erprobt; v2.4, selber Tag: neue
-Regel G12 — lückenlose, dauerhafte Code-Traceability (FDA-/Luftfahrt-/
-MIL-Norm-Vorbild, Vorgabe Jörg): Feature-Branches werden nach dem Merge
-nicht mehr gelöscht, jede Abschlussnotiz verlinkt den Branch direkt; alle
-18 bis dahin gelöschten historischen Branches aus den MR-Commit-SHAs
-wiederhergestellt und nachträglich verlinkt; v2.5, 2026-07-20: neue
-Regeln G13 (Traceability in beide Richtungen — auch von GitLab-Branch/MR/
-Commit zurück zum Redmine-Ticket, nicht nur umgekehrt wie bisher bei G12)
-und G14 (Zeitschätzung `estimated_hours` beim Anlegen jedes Tickets,
-realer Aufwand als Textvermerk in der Abschlussnotiz statt über die für
-die KI-Agent-Rolle gesperrte native Zeitbuchung); v2.6, selber Tag: zweite
-Retrospektive nach M3/M4 (Tickets #29–#48) — neue Regel G15
-(fokus-neutrale GUI-Realtests, nach einem realen `SetForegroundWindow`-
-Vorfall), Testkonzept (4.4) um eine vierte Stufe „GUI-Realtest,
-fokus-neutral" samt konkreter tkinter-Testmethode erweitert, neuer
-Lessons-Learned-Unterabschnitt mit fünf bewährten und vier zu
-korrigierenden Mustern, darunter ein durch Nutzerfeedback ausgelöster
-Architekturwechsel (Ticket #47: immer ein Hauptfenster statt reiner
-Tray-Abhängigkeit) und die Unterscheidung Testartefakt vs. echter Bug;
-v2.7, 2026-07-23: dritte Retrospektive nach M6–M9 (Diagnose-Ausbau,
-Tickets #65 sowie #75–#91, 27 Tickets/MRs, durchgehend autonom ohne
-Rückfragen abgearbeitet) — neue Regel G16 (Live-Verifikation JEDER
-konkreten API-/Kommando-Annahme eines Tickets vor der Umsetzung, nicht
-nur der grundsätzlichen Machbarkeit), neue Regel G17 (Ticket-Status auf
-„In Bearbeitung" beim Start setzen, nicht erst vor dem Commit — sonst für
-den Menschen während der Arbeit nicht von außen sichtbar), neue Regel G18
-(Workflow-Skripte gehören versioniert ins Repo, nicht ins Sitzungs-
-Scratchpad), Lessons-Learned-Unterabschnitt mit sechs real aufgetretenen
-Ticket-Text-vs-Realität-Abweichungen und deren Behandlung (drei Muster:
-transparent umsetzen + dokumentieren, mit Rückfrage klären, aktiv
-gegenüber dem Nutzer nachfragen bei Zielkonflikt))
+
+**Versionsübersicht** (Details je Version am Dateiende unter
+„Änderungsverlauf"):
+
+| Version | Datum | Kernänderung |
+|---|---|---|
+| v1 | 2026-07-18 | Erstfassung, menschliches Merge-Gate (Pilot `luft-analyse`) |
+| v2 | 2026-07-18 | Autonomie-Leitprinzip: Prozess-Gates eliminiert, Selbst-Merge |
+| v2.1 | 2026-07-18 | Vollrechte Agentenrolle, G10 (Rollenwechsel-Selbstreview) |
+| v2.2 | 2026-07-19 | 1. Retrospektive (M1+M2) — Abschnitte „Lessons Learned"/„Testkonzept" neu, G3 präzisiert, G11 neu |
+| v2.3 | 2026-07-19 | Epic-Muster für Vorausplanung (4.1) |
+| v2.4 | 2026-07-19 | G12 — dauerhafte Code-Traceability (Branches nie löschen) |
+| v2.5 | 2026-07-20 | G13 — Traceability in beide Richtungen; G14 — Zeitschätzung |
+| v2.6 | 2026-07-20 | 2. Retrospektive (M3+M4) — G15 (fokus-neutrale GUI-Tests), Testkonzept-Stufe 4 |
+| v2.7 | 2026-07-23 | 3. Retrospektive (M6–M9) — G16 (Live-Verifikation), G17 (Status sofort setzen), G18 (Skripte versionieren) |
+
 **Erprobungsumgebung:** Redmine-Projekt `fritzboxanalyse` (ID 2) +
 GitLab-Projekt `tools/fritzboxanalyse` (ID 123) auf gitserver.
 **Zielgruppe:** KI-Agenten ab Claude Sonnet 5 (bzw. jeweilige
@@ -1070,91 +1044,16 @@ Kopie.
 
 ---
 
-*v1 erstellt 2026-07-18 (mit menschlichem Merge-Gate analog Pilot
-`luft-analyse`); v2 am selben Tag nach Jörgs Leitprinzip-Vorgabe
-umgearbeitet: Prozess-Gates eliminiert, Selbst-Merge nach Selbstverifikation,
-Mensch-Tickets für physische Schritte, Aufsicht statt Freigabe. v2.1:
-Vollrechte für die Agentenrolle umgesetzt, G10 (Rollenwechsel-Selbstreview)
-ergänzt. v2.2 (2026-07-19): erste Retrospektive nach abgeschlossenen
-Meilensteinen 1+2 (18 Tickets, 14 Merge Requests, 30 Commits, 104 Tests) —
-Abschnitt „Lessons Learned" (0a) und „Testkonzept" (4.4) neu, G3 präzisiert
-(ausnahmslos, auch für Doku), neue Regel G11 (eigene Daten vor externer
-Ursache) nach einem real fehlgedeuteten Vorfall. v2.3 (2026-07-19, selber
-Tag): Epic-Muster für Vorausplanung über mehrere Meilensteine (4.1) —
-grobe Sammeltickets werden per `parent_issue_id` zu Eltern-Tickets, sobald
-Details bekannt sind; real erprobt am Projektabschluss-Epic #40 (Kinder
-#25–#28) und der Epic-Markierung von Ticket #37. Grundlage: am 2026-07-18
-durchgeführte Rechte- und Funktionstests an Redmine 6.x und GitLab
-18.8.4-EE auf gitserver, ergänzt um die Praxiserfahrung aus M1+M2 sowie
-die vollständige Restplanung bis Projektabschluss vom 2026-07-19. v2.4
-(2026-07-19, selber Tag): neue Regel G12 — lückenlose, dauerhafte
-Code-Traceability nach dem Vorbild regulierter Software-Entwicklung
-(FDA/Luftfahrt/MIL-Norm, Vorgabe Jörg): Feature-Branches werden nach dem
-Merge nicht mehr gelöscht (`remove_source_branch: false`), jede
-Abschlussnotiz eines Tickets verlinkt den zugehörigen Branch direkt. Alle
-18 bis dahin durch die alte `remove_source_branch: true`-Praxis
-gelöschten historischen Branches wurden aus den in den MR-Datensätzen
-erhaltenen Commit-SHAs wiederhergestellt und in den jeweiligen Tickets
-nachträglich verlinkt. v2.5 (2026-07-20): neue Regel G13 — Traceability
-in beide Richtungen; G12 deckte bisher nur Ticket → Branch ab (Vorgabe
-Jörg: „für jeden Branch die Nachvollziehbarkeit zum Ticket in Redmine und
-in Redmine zu jedem Ticket den Branch in GitLab wiederfinden können"),
-G13 schließt die Gegenrichtung über die ohnehin verbindliche
-Branch-Namenskonvention, `refs #<nr>` in Commits und die Ticketnummer in
-der MR-Beschreibung. Neue Regel G14 — Zeitschätzung beim Anlegen
-(`estimated_hours`, API-seitig für die KI-Agent-Rolle real getestet und
-nutzbar) und realer Aufwand als Textvermerk in der Abschlussnotiz (native
-Zeitbuchung `time_entries` bleibt für die Rolle mit 403 gesperrt, real
-erneut bestätigt 2026-07-20), damit aus der Differenz zwischen Schätzung
-und Realität gelernt werden kann. v2.6 (2026-07-20, selber Tag): zweite
-Retrospektive nach den Tickets #29–#48 (M3 Korrelation+Bericht, M4
-EXE-Build). Neue Regel G15 — reale GUI-Tests dürfen die aktive
-Nutzer-Sitzung nicht stören (Anlass: ein `SetForegroundWindow`-Aufruf beim
-Realtest von Ticket #48 riss dem Nutzer sein sichtbares Arbeitsfenster
-weg; korrigiert auf eine fokus-neutrale tkinter-Testmethode). Testkonzept
-(4.4) um Stufe 4 „GUI-Realtest, fokus-neutral" ergänzt (`.invoke()`/
-`after()`/`threading.Event` statt `SendMessage`/`PostMessage`, die gegen
-tkinter-Widgets nachweislich nicht zuverlässig wirken) sowie um die Regel
-„vor einem Bug-Ticket aus einem Realtest-Befund den eigenen Testaufbau als
-Ursache ausschließen" (G11-Grundgedanke auf die Testumgebung übertragen,
-Anlass: Testartefakt durch eigene parallele Testläufe bei Ticket #48 sah
-zunächst wie ein Produktivfehler aus). Neuer Lessons-Learned-Abschnitt
-(0a) mit fünf bewährten Mustern (u. a. Architektur-Lücken wie Realtest-Bugs
-behandeln, Root-Cause-Eingrenzung durch Ausschlussverfahren statt Raten,
-Nutzerfeedback kann zu Recht eine Architekturregel statt nur einen Bugfix
-auslösen — konkret am Übergang von Ticket #34 zu #47 belegt) und vier zu
-korrigierenden Mustern (Subagenten-Abbruch durch Session-Limit blieb ohne
-Datenverlust, weil der Zwischenstand vollständig im Working Tree lag;
-Fokus-Störung bei GUI-Tests; `SendMessage`/`BM_CLICK` wirkungslos gegen
-tkinter; Testartefakte vs. echte Bugs). v2.7 (2026-07-23): dritte
-Retrospektive nach den Tickets #65 sowie #75–#91 (M6–M9, Diagnose-Ausbau
-in vier Stufen, 27 Tickets/MRs, durchgehend autonom ohne Rückfragen unter
-einem langen Dauerauftrag abgearbeitet). Neue Regel G16 — Live-
-Verifikation jeder konkreten technischen Einzelannahme eines
-Ticket-Texts vor der Umsetzung (nicht nur der grundsätzlichen
-Machbarkeit), mit drei unterschiedenen Reaktionsstufen je nach Tragweite
-der Abweichung (reines Implementierungsdetail eigenständig lösen und
-dokumentieren; Zielkonflikt zwischen Wortlaut und erkennbarem Zweck aktiv
-beim Nutzer rückfragen, auch außerhalb eines formalen Rückfrage-Tickets;
-reine handwerkliche Signaturlücken ohne Rückfrage korrigieren) — Anlass:
-sechs reale Ticket-Text-vs-Realität-Abweichungen in dieser Session (u. a.
-falsch vermutete TR-064-Actions, ein IPv6-Ping-Parsing, das mangels
-`TTL=`-Feld nie funktioniert hätte, und eine WLAN-Kanalwechsel-Vorgabe,
-die versehentlich das falsche Frequenzband für den im Ticket-Titel
-benannten DFS-Zweck vorschrieb — Letzteres per aktiver Rückfrage geklärt,
-Rest eigenständig mit Dokumentation der Abweichung gelöst). Neue Regel
-G17 — Ticket-Status wechselt auf „In Bearbeitung" als erster Schritt nach
-dem Branch-Anlegen, nicht erst kurz vor dem Commit (Anlass: Nutzer konnte
-über das Redmine-Dashboard während laufender Bearbeitung keinen
-Fortschritt erkennen). Neue Regel G18 — Workflow-Skripte (Redmine-/
-GitLab-Automatisierung) werden versioniert im Repo abgelegt
-(`scripts/redmine/`, `scripts/gitlab/`) statt nur im
-sitzungsgebundenen, für den Menschen unsichtbaren Scratchpad (Anlass:
-direkter Nutzerhinweis „ich sehe die Skripte nicht, die du benutzt").
-Neuer Lessons-Learned-Unterabschnitt (0a) mit drei bewährten Mustern
-(disziplinierte Rückfrage-freie Abarbeitung eines langen Dauerauftrags,
-G10-Selbstreview fand real einen Bug durch aktives Durchsuchen aller
-Verwendungsstellen eines geänderten Enums, kombinierte Analysefunktionen
-statt konkurrierender Einzelregistrierungen am selben Auslöser) und den
-oben beschriebenen neuen Regeln als Reaktion auf die beobachteten
-Abweichungsmuster.*
+## Änderungsverlauf
+
+| Version | Datum | Änderungen |
+|---|---|---|
+| v1 | 2026-07-18 | Erstfassung, mit menschlichem Merge-Gate analog Pilot `luft-analyse`. |
+| v2 | 2026-07-18 | Nach Jörgs Leitprinzip-Vorgabe umgearbeitet: Prozess-Gates eliminiert, Selbst-Merge nach Selbstverifikation, Mensch-Tickets für physische Schritte, Aufsicht statt Freigabe. |
+| v2.1 | 2026-07-18 | Vollrechte für die Agentenrolle umgesetzt. G10 (Rollenwechsel-Selbstreview) ergänzt. |
+| v2.2 | 2026-07-19 | **1. Retrospektive** nach abgeschlossenen Meilensteinen 1+2 (18 Tickets, 14 MRs, 30 Commits, 104 Tests). Neue Abschnitte „Lessons Learned" (0a) und „Testkonzept" (4.4). G3 präzisiert (ausnahmslos, auch für Doku). Neue Regel G11 (eigene Daten vor externer Ursache) nach einem real fehlgedeuteten Vorfall. |
+| v2.3 | 2026-07-19 | Epic-Muster für Vorausplanung über mehrere Meilensteine (4.1) — grobe Sammeltickets werden per `parent_issue_id` zu Eltern-Tickets, sobald Details bekannt sind; erprobt am Projektabschluss-Epic #40 (Kinder #25–#28) und der Epic-Markierung von Ticket #37. Grundlage: Rechte-/Funktionstests an Redmine 6.x und GitLab 18.8.4-EE vom 2026-07-18, ergänzt um die Praxiserfahrung aus M1+M2 sowie die vollständige Restplanung bis Projektabschluss. |
+| v2.4 | 2026-07-19 | Neue Regel G12 — lückenlose, dauerhafte Code-Traceability (FDA-/Luftfahrt-/MIL-Norm-Vorbild, Vorgabe Jörg): Feature-Branches werden nach dem Merge nicht mehr gelöscht (`remove_source_branch: false`), jede Abschlussnotiz verlinkt den Branch direkt. Alle 18 bis dahin durch die alte Praxis gelöschten historischen Branches aus den MR-Commit-SHAs wiederhergestellt und nachträglich verlinkt. |
+| v2.5 | 2026-07-20 | Neue Regel G13 — Traceability in beide Richtungen (G12 deckte bisher nur Ticket→Branch ab; G13 schließt die Gegenrichtung über Branch-Namenskonvention, `refs #<nr>` in Commits und Ticketnummer in der MR-Beschreibung). Neue Regel G14 — Zeitschätzung `estimated_hours` beim Anlegen (real getestet, nutzbar), realer Aufwand als Textvermerk in der Abschlussnotiz (native Zeitbuchung `time_entries` bleibt 403-gesperrt). |
+| v2.6 | 2026-07-20 | **2. Retrospektive** nach den Tickets #29–#48 (M3 Korrelation+Bericht, M4 EXE-Build). Neue Regel G15 — reale GUI-Tests dürfen die aktive Nutzer-Sitzung nicht stören (Anlass: `SetForegroundWindow` riss dem Nutzer bei Ticket #48 sein Arbeitsfenster weg; korrigiert auf fokus-neutrale tkinter-Testmethode). Testkonzept (4.4) um Stufe 4 „GUI-Realtest, fokus-neutral" ergänzt (`.invoke()`/`after()`/`threading.Event` statt `SendMessage`/`PostMessage`, die gegen tkinter-Widgets nachweislich nicht zuverlässig wirken). Neue Regel „vor einem Bug-Ticket aus einem Realtest-Befund den eigenen Testaufbau als Ursache ausschließen" (G11-Grundgedanke auf die Testumgebung übertragen). Neuer Lessons-Learned-Abschnitt (0a) mit fünf bewährten Mustern (u. a. Architektur-Lücken wie Realtest-Bugs behandeln, Root-Cause-Eingrenzung durch Ausschlussverfahren, Nutzerfeedback kann zu Recht eine Architekturregel statt nur einen Bugfix auslösen — Ticket #34→#47) und vier zu korrigierenden Mustern (Subagenten-Abbruch durch Session-Limit ohne Datenverlust; Fokus-Störung bei GUI-Tests; `SendMessage`/`BM_CLICK` wirkungslos gegen tkinter; Testartefakte vs. echte Bugs). |
+| v2.7 | 2026-07-23 | **3. Retrospektive** nach den Tickets #65 sowie #75–#91 (M6–M9, Diagnose-Ausbau in vier Stufen, 27 Tickets/MRs, durchgehend autonom ohne Rückfragen unter einem langen Dauerauftrag abgearbeitet). Neue Regel G16 — Live-Verifikation jeder konkreten technischen Einzelannahme eines Ticket-Texts vor der Umsetzung (nicht nur der grundsätzlichen Machbarkeit), mit drei Reaktionsstufen je nach Tragweite der Abweichung (Implementierungsdetail eigenständig lösen+dokumentieren; Zielkonflikt zwischen Wortlaut und erkennbarem Zweck aktiv beim Nutzer rückfragen; reine Signaturlücken ohne Rückfrage korrigieren) — Anlass: sechs reale Ticket-Text-vs-Realität-Abweichungen (u. a. falsch vermutete TR-064-Actions, IPv6-Ping-Parsing ohne `TTL=`-Feld, WLAN-Kanalwechsel-Vorgabe mit falschem Frequenzband für den im Ticket-Titel benannten DFS-Zweck — Letzteres per aktiver Rückfrage geklärt). Neue Regel G17 — Ticket-Status wechselt auf „In Bearbeitung" als erster Schritt nach dem Branch-Anlegen, nicht erst kurz vor dem Commit (Anlass: Nutzer konnte über das Dashboard während laufender Bearbeitung keinen Fortschritt erkennen). Neue Regel G18 — Workflow-Skripte werden versioniert im Repo abgelegt (`scripts/redmine/`, `scripts/gitlab/`) statt nur im Scratchpad (Anlass: direkter Nutzerhinweis). Neuer Lessons-Learned-Unterabschnitt (0a) mit drei bewährten Mustern (disziplinierte Rückfrage-freie Abarbeitung eines langen Dauerauftrags; G10-Selbstreview fand real einen Bug durch aktives Durchsuchen aller Verwendungsstellen eines geänderten Enums; kombinierte Analysefunktionen statt konkurrierender Einzelregistrierungen am selben Auslöser). |
