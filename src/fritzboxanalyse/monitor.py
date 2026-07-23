@@ -927,6 +927,42 @@ class Monitor:
                     )
                 except Exception:
                     logger.exception("WLAN-Statistik-Abruf fehlgeschlagen")
+                # Eigenstaendig behandelt (Ticket #73-Muster): ein Fehler
+                # beim Homeplug-Abruf darf den Hauptpoll nicht nachtraeglich
+                # als Fehlschlag erscheinen lassen.
+                try:
+                    self._homeplug_speichern(speicher)
+                except Exception:
+                    logger.exception("Homeplug-Abruf fehlgeschlagen")
+
+    def _homeplug_speichern(self, speicher: Speicher) -> None:
+        """Bedingte Powerline-/Homeplug-Diagnose (Ticket #86) -- aktiviert
+        sich selbst nur, wenn tatsaechlich Adapter im Einsatz sind (kein
+        Fehlalarm bei Installationen ohne Powerline): bei 0 gemeldeten
+        Geraeten wird dieser Zweig komplett uebersprungen, still, ohne
+        Log-Eintrag oder Messwert (haeufigster Fall).
+
+        WICHTIG (real an einer 7590 verifiziert, siehe FritzboxZugriff.
+        homeplug_geraet_details()-Docstring): ``GetGenericDeviceEntry``
+        liefert KEINE Datenrate, entgegen der urspruenglichen Ticket-
+        Annahme -- ein Ruecksprache-Ticket klaert den weiteren Umgang mit
+        diesem Ziel. Bis dahin wird ersatzweise der einzige tatsaechlich
+        verfuegbare Zustandsindikator gespeichert: ``NewActive`` (0.0/1.0)
+        als ``metrik="homeplug_aktiv_geraet_{index}"`` -- zeigt zumindest,
+        ob ein Adapter ueberhaupt noch als verbunden gemeldet wird.
+        """
+        anzahl = self._zugriff.homeplug_geraete()
+        if anzahl <= 0:
+            return
+        for index in range(anzahl):
+            details = self._zugriff.homeplug_geraet_details(index)
+            aktiv = details.get("NewActive")
+            if aktiv is None:
+                continue
+            wert = 1.0 if str(aktiv).lower() in ("true", "1") else 0.0
+            speicher.messung_schreiben(
+                "fritzbox", f"homeplug_aktiv_geraet_{index}", wert
+            )
 
     def _wlan_statistik_speichern(
         self,

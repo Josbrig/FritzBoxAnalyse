@@ -81,6 +81,12 @@ class _FakeZugriffImmerErfolgreich:
     def wlan_statistik(self) -> dict[str, int] | None:
         return None
 
+    def homeplug_geraete(self) -> int:
+        return 0
+
+    def homeplug_geraet_details(self, index: int) -> dict:
+        return {}
+
 
 class _FakeZugriffImmerFehlschlag:
     hat_dsl = False
@@ -102,6 +108,12 @@ class _FakeZugriffImmerFehlschlag:
 
     def wlan_statistik(self) -> dict[str, int] | None:
         return None
+
+    def homeplug_geraete(self) -> int:
+        return 0
+
+    def homeplug_geraet_details(self, index: int) -> dict:
+        return {}
 
 
 class _FakeZugriffUnerwarteteExceptionDannErfolg:
@@ -134,6 +146,12 @@ class _FakeZugriffUnerwarteteExceptionDannErfolg:
 
     def wlan_statistik(self) -> dict[str, int] | None:
         return None
+
+    def homeplug_geraete(self) -> int:
+        return 0
+
+    def homeplug_geraet_details(self, index: int) -> dict:
+        return {}
 
 
 def _konfiguration(tmp_path: Path) -> Konfiguration:
@@ -282,6 +300,12 @@ class _FakeZugriffMitDslite:
     def wlan_statistik(self) -> dict[str, int] | None:
         return None
 
+    def homeplug_geraete(self) -> int:
+        return 0
+
+    def homeplug_geraet_details(self, index: int) -> dict:
+        return {}
+
 
 def test_dslite_status_wird_einmalig_beim_threadstart_gespeichert(
     tmp_path: Path,
@@ -424,6 +448,12 @@ class _FakeZugriffMitReconnect:
 
     def wlan_statistik(self) -> dict[str, int] | None:
         return None
+
+    def homeplug_geraete(self) -> int:
+        return 0
+
+    def homeplug_geraet_details(self, index: int) -> dict:
+        return {}
 
 
 def test_stoerungsverdacht_entsteht_auch_ohne_aktive_sitzung(
@@ -1987,3 +2017,82 @@ def test_system_schleife_speichert_ping_v4_und_v6(
     with Speicher(konfiguration.db_pfad) as sp:
         v6_ms_werte = sp.messungen_lesen("ping_v6_ms", "0", "9999")
     assert v6_ms_werte == []  # kein Wert bei Verlust
+
+
+# -- Powerline-/Homeplug-Diagnose (Ticket #86) --------------------------------
+
+
+def test_fritzbox_schleife_ohne_homeplug_geraete_speichert_nichts(
+    tmp_path: Path,
+) -> None:
+    class _FakeZugriffOhneHomeplug(_FakeZugriffImmerErfolgreich):
+        def homeplug_geraete(self) -> int:
+            return 0
+
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffOhneHomeplug())
+    _einen_durchlauf_ausfuehren(monitor, konfiguration)
+
+    with Speicher(konfiguration.db_pfad) as sp:
+        werte = sp.messungen_lesen("homeplug_aktiv_geraet_0", "0", "9999")
+    assert werte == []
+
+
+def test_fritzbox_schleife_mit_homeplug_geraet_speichert_messwert(
+    tmp_path: Path,
+) -> None:
+    class _FakeZugriffMitHomeplug(_FakeZugriffImmerErfolgreich):
+        def homeplug_geraete(self) -> int:
+            return 1
+
+        def homeplug_geraet_details(self, index: int) -> dict:
+            return {"NewActive": True, "NewName": "FRITZ!Powerline 546E"}
+
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffMitHomeplug())
+    _einen_durchlauf_ausfuehren(monitor, konfiguration)
+
+    with Speicher(konfiguration.db_pfad) as sp:
+        werte = sp.messungen_lesen("homeplug_aktiv_geraet_0", "0", "9999")
+    assert len(werte) == 1
+    assert werte[0].wert == 1.0
+
+
+def test_fritzbox_schleife_homeplug_inaktives_geraet_speichert_null(
+    tmp_path: Path,
+) -> None:
+    class _FakeZugriffMitInaktivemHomeplug(_FakeZugriffImmerErfolgreich):
+        def homeplug_geraete(self) -> int:
+            return 1
+
+        def homeplug_geraet_details(self, index: int) -> dict:
+            return {"NewActive": False, "NewName": "FRITZ!Powerline 546E"}
+
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffMitInaktivemHomeplug())
+    _einen_durchlauf_ausfuehren(monitor, konfiguration)
+
+    with Speicher(konfiguration.db_pfad) as sp:
+        werte = sp.messungen_lesen("homeplug_aktiv_geraet_0", "0", "9999")
+    assert len(werte) == 1
+    assert werte[0].wert == 0.0
+
+
+def test_fritzbox_schleife_homeplug_fehler_stoert_hauptpoll_nicht(
+    tmp_path: Path,
+) -> None:
+    class _FakeZugriffHomeplugWirftFehler(_FakeZugriffImmerErfolgreich):
+        def homeplug_geraete(self) -> int:
+            raise RuntimeError("simulierter Homeplug-Abfragefehler")
+
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffHomeplugWirftFehler())
+    # Kein Crash, poll_erfolg wird trotzdem geschrieben:
+    _einen_durchlauf_ausfuehren(monitor, konfiguration)
+    with Speicher(konfiguration.db_pfad) as sp:
+        poll_erfolg_werte = [
+            w
+            for w in sp.messungen_lesen("poll_erfolg", "0", "9999")
+            if w.quelle == "fritzbox"
+        ]
+    assert any(w.wert == 1.0 for w in poll_erfolg_werte)
