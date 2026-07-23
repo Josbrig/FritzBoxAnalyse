@@ -12,6 +12,7 @@ Parsing ist lokalisierungsfest: eine gueltige Echo-Antwort wird am
 die RTT ueber ``=``/``<`` vor ``ms``.
 """
 
+import functools
 import json
 import logging
 import os
@@ -309,6 +310,67 @@ def _tcp_retransmits_lesen() -> int | None:
     return int(treffer.group(1))
 
 
+_PATHPING_STATISTIK_ZEILE_MUSTER = re.compile(
+    r"^\s*(\d+)\s+(?:\d+\s*ms|-+)\s+(\d+)/\s*\d+\s*=\s*(\d+)%", re.MULTILINE
+)
+"""Erfasst die Statistikzeilen (Hop-Nummer, Zeit-ODER-'---', dann die
+ERSTE Verlust-Angabe = "Quelle zum Abs." kumulativ bis zu diesem Knoten).
+Rein numerisch/Interpunktion, daher lokalisierungsunabhaengig (DE
+"Quelle zum Abs." / EN "Source to Here" haben identisches Zahlenformat,
+real auf ENTWICKLUNGSRECHNER fuer DE verifiziert). Erfasst bewusst NICHT Hop 0 (der
+eigene PC, ohne Zeit-/Verlustangabe in gleicher Form) -- die Trefferzahl
+entspricht damit direkt der Anzahl echter Netzwerk-Hops bis zum Ziel."""
+
+
+def _pathping_analyse(ziel: str) -> dict[str, str | int | float]:
+    """Fuehrt ``pathping -n -q 10 <ziel>`` aus und lokalisiert grob, AB
+    WELCHEM Hop Verlust auftritt (Ticket #80) -- trennt Heimnetz von
+    erstem Provider-Router von Backbone.
+
+    Reduzierte Sondenzahl ``-q 10`` (statt Standard 100): eine volle
+    ``pathping``-Messung kann mehrere Minuten dauern (100 Sonden je Hop),
+    was fuer eine ereignisgetriggerte Tiefenanalyse zu lang waere --
+    bewusster Kompromiss Genauigkeit/Dauer.
+
+    Parst die Ausgabe NICHT vollstaendig, nur zwei grobe Werte:
+    ``hops_gesamt`` (Anzahl der Statistikzeilen = Anzahl echter
+    Netzwerk-Hops bis zum Ziel, der eigene PC/Hop 0 zaehlt nicht mit) und
+    ``verlust_bis_ziel`` (zeigt der LETZTE/hoechste Hop -- das Ziel selbst
+    -- in der "Quelle zum Abs."-Spalte eine Verlustrate > 0%?).
+
+    **WICHTIG -- Interpretationsregel (Methodenkatalog):** Verlust an
+    einem MITTLEREN Hop ist haeufig nur ICMP-Ratenbegrenzung dieses
+    Routers, KEIN echtes Problem (real auf ENTWICKLUNGSRECHNER beobachtet: Hop 2/3
+    zeigten durchgaengig 100% Verlust, obwohl Hop 6/7 -- das eigentliche
+    Ziel -- 0% Verlust zeigte). NUR ``verlust_bis_ziel`` (durchgaengiger
+    Verlust bis zum Endziel) gilt als Befund -- ein Verlust an einem
+    Zwischenhop allein darf von spaeterer Auswertung (Bericht-Integration)
+    NICHT als Alarm gewertet werden.
+
+    Gibt ``{"fehler": "..."}`` bei Timeout/Fehler/unerwartetem Format.
+    """
+    try:
+        ergebnis = subprocess.run(  # noqa: S603 - fester Programmpfad, shell=False
+            [_system32("pathping.exe"), "-n", "-q", "10", ziel],
+            capture_output=True,
+            timeout=120,
+            check=False,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except (OSError, subprocess.TimeoutExpired) as fehler:
+        return {"fehler": f"{type(fehler).__name__}: {fehler}"}
+    ausgabe = dekodiere_konsolenausgabe(ergebnis.stdout)
+    statistik_treffer = _PATHPING_STATISTIK_ZEILE_MUSTER.findall(ausgabe)
+    if not statistik_treffer:
+        return {"fehler": "Keine Statistikzeilen in der pathping-Ausgabe erkannt"}
+    letzter_hop = max(statistik_treffer, key=lambda t: int(t[0]))
+    verlust_prozent = int(letzter_hop[2])
+    return {
+        "hops_gesamt": len(statistik_treffer),
+        "verlust_bis_ziel": verlust_prozent > 0,
+    }
+
+
 def _windows_netzwerk_events_lesen(seit: datetime) -> list[str]:
     """Liest Windows-Netzwerkereignisse seit ``seit`` (Ticket #76) --
     unabhaengige Zweitquelle: "hat Windows selbst einen Link-Verlust zur
@@ -546,15 +608,25 @@ class Monitor:
             )
             logger.warning("STOERUNGSVERDACHT (Ausloeser: %s)", typ.value)
             self._hook_aufrufen(self._bei_ereignis, EreignisTyp.STOERUNG_VERMUTET)
-            # Ereignisgetriggerte Tiefenanalyse (Ticket #79): NUR bei einem
-            # konkreten Stoerungsverdacht, nicht dauerhaft -- die konkrete
-            # Analysefunktion ist noch ein Platzhalter, echte Methoden
-            # (Pathping etc.) folgen in B.6/B.7 als eigene Aufrufer dieses
+            # Ereignisgetriggerte Tiefenanalyse (Ticket #79/#80): NUR bei
+            # einem konkreten Stoerungsverdacht, nicht dauerhaft.
+            # PING_VERLUST_WAN (Verdacht auf ein Provider-Netz-Problem)
+            # loest die konkrete Pathping-Hop-Lokalisierung aus (Ticket
+            # #80); alle anderen Ausloeser nutzen weiterhin den generischen
+            # Platzhalter -- weitere konkrete Analysemethoden (TCP-Port-
+            # Reachability etc.) folgen in B.7 als eigene Aufrufer dieses
             # Mechanismus.
-            self._tiefenanalyse_ausloesen(
-                f"stoerung_vermutet (Ausloeser: {typ.value})",
-                _tiefenanalyse_platzhalter,
-            )
+            grund = f"stoerung_vermutet (Ausloeser: {typ.value})"
+            if (
+                typ is EreignisTyp.PING_VERLUST_WAN
+                and self._konfiguration.ping_ziele_wan
+            ):
+                ziel = self._konfiguration.ping_ziele_wan[0]
+                self._tiefenanalyse_ausloesen(
+                    grund, functools.partial(_pathping_analyse, ziel)
+                )
+            else:
+                self._tiefenanalyse_ausloesen(grund, _tiefenanalyse_platzhalter)
 
     def _tiefenanalyse_ausloesen(
         self,

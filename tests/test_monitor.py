@@ -40,6 +40,7 @@ from fritzboxanalyse.monitor import (
     _dns_aufloesungszeit_ms,
     _neue_logzeilen,
     _nic_discards_lesen,
+    _pathping_analyse,
     _tcp_retransmits_lesen,
     _windows_netzwerk_events_lesen,
     _wlan_signal_lesen,
@@ -1369,3 +1370,152 @@ def test_stoerungsverdacht_loest_tiefenanalyse_aus(tmp_path: Path) -> None:
             break
         time.sleep(_WARTE_INTERVALL_S)
     assert gefunden
+
+
+# -- Pathping-Tiefenanalyse (Ticket #80) --------------------------------------
+
+_PATHPING_AUSGABE_OHNE_ZIELVERLUST = (
+    "\r\n"
+    'Routenverfolgung zu "8.8.8.8" ueber maximal 30 Hops\r\n'
+    "\r\n"
+    "  0  192.168.178.34 \r\n"
+    "  1  192.168.178.1 \r\n"
+    "  2  62.155.240.213 \r\n"
+    "  3  217.5.80.198 \r\n"
+    "  4  72.14.202.10 \r\n"
+    "  5  142.250.237.61 \r\n"
+    "  6  209.85.244.219 \r\n"
+    "  7  8.8.8.8 \r\n"
+    "\r\n"
+    "Berechnung der Statistiken dauert ca. 7 Sekunden...\r\n"
+    "            Quelle zum Abs.  Knoten/Verbindung\r\n"
+    "Abs. Zeit   Verl./Ges.=   %  Verl./Ges.=   %  Adresse\r\n"
+    "  0                                           192.168.178.34 \r\n"
+    "                                0/   4 =  0%   |\r\n"
+    "  1    0ms     0/   4 =  0%     0/   4 =  0%  192.168.178.1 \r\n"
+    "                                0/   4 =  0%   |\r\n"
+    # Mittlerer Hop mit 100% Verlust -- ICMP-Ratenbegrenzung, DARF NICHT
+    # als verlust_bis_ziel gewertet werden (Kerninterpretationsregel des
+    # Tickets, real auf ENTWICKLUNGSRECHNER so beobachtet).
+    "  2  ---       4/   4 =100%     4/   4 =100%  62.155.240.213 \r\n"
+    "                                0/   4 =  0%   |\r\n"
+    "  3  ---       4/   4 =100%     4/   4 =100%  217.5.80.198 \r\n"
+    "                                0/   4 =  0%   |\r\n"
+    "  4    8ms     0/   4 =  0%     0/   4 =  0%  72.14.202.10 \r\n"
+    "                                0/   4 =  0%   |\r\n"
+    "  5    7ms     0/   4 =  0%     0/   4 =  0%  142.250.237.61 \r\n"
+    "                                0/   4 =  0%   |\r\n"
+    "  6  ---       4/   4 =100%     4/   4 =100%  209.85.244.219 \r\n"
+    "                                0/   4 =  0%   |\r\n"
+    "  7   10ms     0/   4 =  0%     0/   4 =  0%  8.8.8.8 \r\n"
+).encode("cp850")
+
+_PATHPING_AUSGABE_MIT_ZIELVERLUST = (
+    "\r\n"
+    'Routenverfolgung zu "8.8.8.8" ueber maximal 30 Hops\r\n'
+    "\r\n"
+    "  0  192.168.178.34 \r\n"
+    "  1  192.168.178.1 \r\n"
+    "  2  8.8.8.8 \r\n"
+    "\r\n"
+    "Berechnung der Statistiken dauert ca. 3 Sekunden...\r\n"
+    "            Quelle zum Abs.  Knoten/Verbindung\r\n"
+    "Abs. Zeit   Verl./Ges.=   %  Verl./Ges.=   %  Adresse\r\n"
+    "  0                                           192.168.178.34 \r\n"
+    "                                0/   4 =  0%   |\r\n"
+    "  1    0ms     0/   4 =  0%     0/   4 =  0%  192.168.178.1 \r\n"
+    "                                4/   4 =100%   |\r\n"
+    "  2  ---       4/   4 =100%     4/   4 =100%  8.8.8.8 \r\n"
+).encode("cp850")
+
+
+def test_pathping_analyse_erkennt_verlust_nur_an_mittlerem_hop_als_kein_befund(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(_PATHPING_AUSGABE_OHNE_ZIELVERLUST),
+    )
+    ergebnis = _pathping_analyse("8.8.8.8")
+    assert ergebnis == {"hops_gesamt": 7, "verlust_bis_ziel": False}
+
+
+def test_pathping_analyse_erkennt_durchgaengigen_verlust_bis_ziel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(_PATHPING_AUSGABE_MIT_ZIELVERLUST),
+    )
+    ergebnis = _pathping_analyse("8.8.8.8")
+    assert ergebnis == {"hops_gesamt": 2, "verlust_bis_ziel": True}
+
+
+def test_pathping_analyse_timeout_liefert_fehlerfeld(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def wirft_timeout(*a, **kw):
+        raise monitor_modul.subprocess.TimeoutExpired(cmd="x", timeout=120)
+
+    monkeypatch.setattr(monitor_modul.subprocess, "run", wirft_timeout)
+    ergebnis = _pathping_analyse("8.8.8.8")
+    assert "fehler" in ergebnis
+
+
+def test_pathping_analyse_unerwartete_ausgabe_liefert_fehlerfeld(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(
+            b"Der Zielsystemname konnte nicht aufgeloest werden."
+        ),
+    )
+    ergebnis = _pathping_analyse("nicht.aufloesbar.invalid")
+    assert "fehler" in ergebnis
+
+
+def test_ping_verlust_wan_loest_pathping_analyse_mit_erstem_ziel_aus(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    aufgerufene_ziele: list[str] = []
+
+    def _fake_pathping_analyse(ziel: str) -> dict[str, str | int | float]:
+        aufgerufene_ziele.append(ziel)
+        return {"hops_gesamt": 3, "verlust_bis_ziel": False}
+
+    monkeypatch.setattr(monitor_modul, "_pathping_analyse", _fake_pathping_analyse)
+
+    konfiguration = Konfiguration(
+        fritzbox_adresse="fritz.box",
+        fritzbox_fallback_adresse="192.168.178.1",
+        fritzbox_benutzer="test",
+        anwendungs_prozessname="Nichtvorhanden.exe",
+        ping_ziele_wan=("8.8.8.8", "1.1.1.1"),
+        datenverzeichnis=tmp_path,
+    )
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+    with Speicher(konfiguration.db_pfad) as speicher:
+        monitor._ereignis_speichern(  # noqa: SLF001
+            speicher, EreignisTyp.PING_VERLUST_WAN, {}
+        )
+
+    ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+    gefunden = None
+    while time.monotonic() < ablauf:
+        with Speicher(konfiguration.db_pfad) as sp:
+            ereignisse = sp.ereignisse_lesen("0", "9999")
+        treffer = [
+            e for e in ereignisse if e.typ == EreignisTyp.TIEFENANALYSE_ERGEBNIS
+        ]
+        if treffer:
+            gefunden = treffer[0]
+            break
+        time.sleep(_WARTE_INTERVALL_S)
+
+    assert gefunden is not None
+    assert gefunden.details["hops_gesamt"] == 3
+    assert aufgerufene_ziele == ["8.8.8.8"]
