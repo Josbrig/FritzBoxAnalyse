@@ -539,6 +539,48 @@ def _windows_netzwerk_events_lesen(seit: datetime) -> list[str]:
     return [zeile for zeile in ausgabe.splitlines() if zeile.strip()]
 
 
+def _nic_energiesparen_aktiv() -> bool | None:
+    """Liest (rein lesend, KEIN Eingriff), ob die Netzwerkkarte des Mess-PCs
+    per NDIS Selective Suspend in einen Energiesparmodus gehen darf
+    (Ticket #87) -- ein moeglicher Grund fuer einen "Abriss zu Beginn"
+    (Karte war im Sparmodus, wacht verzoegert auf).
+
+    ``"Enabled"`` -> ``True``, ``"Disabled"`` -> ``False``, alles andere
+    (leere Ausgabe, Fehler, kein Adapter) -> ``None``. WICHTIG (real auf
+    ENTWICKLUNGSRECHNER verifiziert): ``AllowComputerToTurnOffDevice`` liefert bei
+    JEDEM getesteten Adapter (Bluetooth, virtuelle Adapter, aber auch dem
+    tatsaechlich genutzten WLAN-Adapter) einen LEEREN/``$null``-Wert --
+    weder "Enabled" noch "Disabled". Das ist an diesem System der reale,
+    haeufigste Fall (kein Bug), keine Sonderbehandlung noetig: eine leere
+    Zeile fuehrt bereits ueber den regulaeren Codepfad zu ``None``.
+    """
+    kommando = (
+        "Get-NetAdapterPowerManagement | Select-Object -First 1"
+        " -ExpandProperty AllowComputerToTurnOffDevice"
+    )
+    try:
+        ergebnis = subprocess.run(  # noqa: S603 - festes Kommando, shell=False
+            [
+                _system32(r"WindowsPowerShell\v1.0\powershell.exe"),
+                "-NoProfile",
+                "-Command",
+                kommando,
+            ],
+            capture_output=True,
+            timeout=15,
+            check=False,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    ausgabe = dekodiere_konsolenausgabe(ergebnis.stdout).strip()
+    if ausgabe == "Enabled":
+        return True
+    if ausgabe == "Disabled":
+        return False
+    return None
+
+
 _DNS_TESTHOSTNAME = "www.example.com"
 """Fest konfigurierter Testname fuer die DNS-Aufloesungszeit-Messung
 (Ticket #77) -- bewusst KEINE Nutzereingabe, damit ``nslookup`` niemals mit
@@ -1167,6 +1209,20 @@ class Monitor:
             logger.exception("Provider-DNS-Server-Abruf fehlgeschlagen")
             provider_dns = None
         with Speicher(self._konfiguration.db_pfad) as speicher:
+            # Einmalig beim Threadstart (Ticket #87) -- die Einstellung
+            # aendert sich praktisch nie waehrend der Laufzeit, ein
+            # wiederholter Poll waere unnoetiger PowerShell-Overhead.
+            try:
+                energiesparen = _nic_energiesparen_aktiv()
+            except Exception:
+                logger.exception("NIC-Energiesparen-Abruf fehlgeschlagen")
+                energiesparen = None
+            if energiesparen is not None:
+                speicher.messung_schreiben(
+                    "system",
+                    "nic_energiesparen_aktiv",
+                    1.0 if energiesparen else 0.0,
+                )
             while self._warten(SYSTEM_POLL_INTERVALL_S):
                 # Jede Metrik unabhaengig voneinander abfragen -- ein Fehler
                 # bei einer (z. B. NIC-Discards) darf die andere (z. B.

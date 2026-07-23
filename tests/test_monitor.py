@@ -41,6 +41,7 @@ from fritzboxanalyse.monitor import (
     _dns_aufloesungszeit_ms,
     _neue_logzeilen,
     _nic_discards_lesen,
+    _nic_energiesparen_aktiv,
     _pathping_analyse,
     _pathping_und_port_analyse,
     _ping_einmal_v6,
@@ -2096,3 +2097,113 @@ def test_fritzbox_schleife_homeplug_fehler_stoert_hauptpoll_nicht(
             if w.quelle == "fritzbox"
         ]
     assert any(w.wert == 1.0 for w in poll_erfolg_werte)
+
+
+# -- NIC-Energiesparen (Selective Suspend, Ticket #87) ------------------------
+
+
+def test_nic_energiesparen_aktiv_erkennt_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(b"Enabled\r\n"),
+    )
+    assert _nic_energiesparen_aktiv() is True
+
+
+def test_nic_energiesparen_aktiv_erkennt_disabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(b"Disabled\r\n"),
+    )
+    assert _nic_energiesparen_aktiv() is False
+
+
+def test_nic_energiesparen_aktiv_leere_ausgabe_liefert_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Real auf ENTWICKLUNGSRECHNER verifiziert: AllowComputerToTurnOffDevice liefert
+    # bei praktisch jedem getesteten Adapter (inkl. dem tatsaechlich
+    # genutzten WLAN-Adapter) eine leere Ausgabe -- kein Fehlerfall,
+    # sondern der haeufigste reale Zustand.
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(b""),
+    )
+    assert _nic_energiesparen_aktiv() is None
+
+
+def test_nic_energiesparen_aktiv_timeout_liefert_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def wirft_timeout(*a, **kw):
+        raise monitor_modul.subprocess.TimeoutExpired(cmd="x", timeout=15)
+
+    monkeypatch.setattr(monitor_modul.subprocess, "run", wirft_timeout)
+    assert _nic_energiesparen_aktiv() is None
+
+
+def test_system_schleife_speichert_nic_energiesparen_einmalig_beim_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(monitor_modul, "SYSTEM_POLL_INTERVALL_S", 0.02)
+    monkeypatch.setattr(monitor_modul, "WINDOWS_EVENT_POLL_INTERVALL_S", 999.0)
+    monkeypatch.setattr(monitor_modul, "_nic_discards_lesen", lambda: None)
+    monkeypatch.setattr(monitor_modul, "_wlan_signal_lesen", lambda: None)
+    monkeypatch.setattr(monitor_modul, "_tcp_retransmits_lesen", lambda: None)
+    monkeypatch.setattr(
+        monitor_modul, "_windows_netzwerk_events_lesen", lambda seit: []
+    )
+    monkeypatch.setattr(
+        monitor_modul, "_dns_aufloesungszeit_ms", lambda hostname, resolver: None
+    )
+    monkeypatch.setattr(monitor_modul, "_ping_einmal", lambda ziel: None)
+    monkeypatch.setattr(monitor_modul, "_ping_einmal_v6", lambda ziel: None)
+
+    aufrufe: list[int] = []
+
+    def _fake_energiesparen() -> bool | None:
+        aufrufe.append(1)
+        return True
+
+    monkeypatch.setattr(
+        monitor_modul, "_nic_energiesparen_aktiv", _fake_energiesparen
+    )
+
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+
+    schleifen_thread = threading.Thread(
+        target=monitor._system_schleife, daemon=True  # noqa: SLF001
+    )
+    schleifen_thread.start()
+    try:
+        ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+        gefunden = False
+        while time.monotonic() < ablauf:
+            with Speicher(konfiguration.db_pfad) as sp:
+                werte = sp.messungen_lesen(
+                    "nic_energiesparen_aktiv", "0", "9999"
+                )
+            gefunden = any(w.wert == 1.0 for w in werte)
+            if gefunden:
+                break
+            time.sleep(_WARTE_INTERVALL_S)
+        # Kurze Zusatzwartezeit: der Wert darf sich trotz mehrerer
+        # Poll-Zyklen nicht mehrfach wiederholen (nur EINMALIG beim Start).
+        time.sleep(0.1)
+    finally:
+        monitor._stop.set()  # noqa: SLF001
+        schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
+
+    assert gefunden
+    assert len(aufrufe) == 1
+    with Speicher(konfiguration.db_pfad) as sp:
+        werte = sp.messungen_lesen("nic_energiesparen_aktiv", "0", "9999")
+    assert len(werte) == 1
