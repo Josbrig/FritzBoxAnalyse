@@ -75,6 +75,13 @@ TIEFENANALYSE_RATE_LIMIT_S = 600.0
 Faellen (eine Tiefenanalyse wie Pathping kann selbst Minuten dauern)."""
 _PING_TIMEOUT_MS = 1800
 
+_WLAN_AKTIV_SCHWELLE = 20
+"""Mindest-Delta an WLAN-Paketen (gesendet+empfangen) pro 10s-Poll, ab dem
+ein vorheriger Durchlauf als "aktive Uebertragung" gilt (Ticket #82) --
+bewusst konservativ (nicht 1 oder 2), damit vereinzelte Hintergrund-Pakete
+(z. B. Broadcast/ARP) keinen falschen "Rueckgang" auf dem naechsten Poll
+ausloesen koennen."""
+
 _RTT_MUSTER = re.compile(r"[=<]\s*(\d+)\s*ms", re.IGNORECASE)
 
 
@@ -798,6 +805,8 @@ class Monitor:
         # bisherigen Messwerte/Ereignisse nur bei Erfolg bzw. bei einer
         # erkannten Zustandsaenderung anfallen (Ticket #54).
         pruefer = FritzboxEreignisPruefer()
+        wlan_pakete_vorher: int | None = None
+        wlan_delta_vorher: int | None = None
         with Speicher(self._konfiguration.db_pfad) as speicher:
             self._dslite_status_einmalig_speichern(speicher)
             while self._warten(FRITZBOX_POLL_INTERVALL_S):
@@ -841,6 +850,60 @@ class Monitor:
                     self._online_monitor_speichern(speicher)
                 except Exception:
                     logger.exception("Online-Monitor-Abruf fehlgeschlagen")
+                # Eigenstaendig behandelt (Ticket #73-Muster): ein Fehler
+                # beim WLAN-Statistik-Abruf darf den Hauptpoll nicht
+                # nachtraeglich als Fehlschlag erscheinen lassen.
+                try:
+                    wlan_pakete_vorher, wlan_delta_vorher = (
+                        self._wlan_statistik_speichern(
+                            speicher, wlan_pakete_vorher, wlan_delta_vorher
+                        )
+                    )
+                except Exception:
+                    logger.exception("WLAN-Statistik-Abruf fehlgeschlagen")
+
+    def _wlan_statistik_speichern(
+        self,
+        speicher: Speicher,
+        pakete_vorher: int | None,
+        delta_vorher: int | None,
+    ) -> tuple[int | None, int | None]:
+        """Speichert das WLAN-Paket-Delta (2,4-GHz-Band, Ticket #82) --
+        ergaenzt die PC-seitige WLAN-Sicht (Ticket A.7) um die
+        Gegenseite: Fehler auf BEIDEN Seiten bestaetigen ein Funkproblem.
+
+        Kombiniert gesendete+empfangene Pakete zu EINEM Verkehrsindikator
+        (das Schema kennt nur eine ``wlan_pakete_delta``-Metrik). Meldet
+        den Messwert NUR bei einem signifikanten Rueckgang der Paketrate
+        (aktuelles Delta faellt auf < 10% des vorherigen Deltas, WAEHREND
+        vorher tatsaechlich aktive Uebertragung lief) -- bewusst
+        konservativ gewaehlt: eine WLAN-Verbindung ist oft minutenlang
+        idle (kein Client aktiv), das ist KEIN Funkproblem und darf nicht
+        bei jedem Poll faelschlich als Rueckgang gemeldet werden. Nur der
+        UEBERGANG von aktiver Uebertragung zu (nahezu) Stillstand ist ein
+        moeglicher Befund.
+
+        Gibt das neue ``(pakete_gesamt, delta)``-Paar fuer den naechsten
+        Aufruf zurueck.
+        """
+        statistik = self._zugriff.wlan_statistik()
+        if statistik is None:
+            return pakete_vorher, delta_vorher
+        pakete_jetzt = statistik["pakete_gesendet"] + statistik["pakete_empfangen"]
+        if pakete_vorher is None or pakete_jetzt < pakete_vorher:
+            # Erster Durchlauf oder Zaehler-Ruecksprung (Geraete-Neustart)
+            # -- kein sinnvolles Delta bildbar.
+            return pakete_jetzt, None
+        delta_jetzt = pakete_jetzt - pakete_vorher
+        if (
+            delta_vorher is not None
+            and delta_vorher >= _WLAN_AKTIV_SCHWELLE
+            and delta_jetzt < delta_vorher // 10
+        ):
+            speicher.messung_schreiben(
+                "fritzbox", "wlan_pakete_delta", float(delta_jetzt)
+            )
+        return pakete_jetzt, delta_jetzt
 
     def _online_monitor_speichern(self, speicher: Speicher) -> None:
         """Speichert nur den jeweils LETZTEN (aktuellsten) Wert jeder

@@ -49,6 +49,11 @@ FritzBox 7590 verifiziert: ``X_AVM_DE_GetDsliteStatus`` sitzt unter
 ``WANCommonIFC1``, waehrend ``GetCommonLinkProperties`` unter
 ``WANCommonInterfaceConfig1`` liegt (Ticket #70)."""
 _DEVICE_INFO_SERVICE = "DeviceInfo1"
+_WLAN_SERVICE_2GHZ = "WLANConfiguration1"
+"""Es kann bis zu drei WLAN-Configs geben (WLANConfiguration1/2/3, je nach
+Band/Gastnetz) -- fuer dieses Ticket (#82) reicht das 2,4-GHz-Band
+(WLANConfiguration1) als Ausgangspunkt; Mehrband-Unterstuetzung ist ein
+moegliches Folge-Ticket."""
 
 
 class FritzboxFehler(Exception):
@@ -464,6 +469,29 @@ class FritzboxZugriff:
             except ValueError:
                 return None
         return ergebnis
+
+    def wlan_statistik(self) -> dict[str, int] | None:
+        """Gesendete/empfangene WLAN-Pakete des 2,4-GHz-Bands (Ticket #82)
+        -- ergaenzt die PC-seitige WLAN-Sicht (Ticket A.7) um die
+        Gegenseite: Fehler auf BEIDEN Seiten bestaetigen ein Funkproblem.
+
+        Real an einer 7590 verifiziert: ``WLANConfiguration1/
+        GetStatistics`` liefert ``NewTotalPacketsSent``/
+        ``NewTotalPacketsReceived`` als kumulative Zaehler. Es kann bis zu
+        drei WLAN-Configs geben (Baender/Gastnetz) -- fuer dieses Ticket
+        bewusst nur das 2,4-GHz-Band, Mehrband-Unterstuetzung ist ein
+        moegliches Folge-Ticket. ``None`` bei fehlendem Service/Action.
+        """
+        if _WLAN_SERVICE_2GHZ not in self._verbindung.services:
+            return None
+        antwort = self._action(_WLAN_SERVICE_2GHZ, "GetStatistics")
+        if antwort is None:
+            return None
+        gesendet = _als_int(antwort.get("NewTotalPacketsSent"))
+        empfangen = _als_int(antwort.get("NewTotalPacketsReceived"))
+        if gesendet is None or empfangen is None:
+            return None
+        return {"pakete_gesendet": gesendet, "pakete_empfangen": empfangen}
 
     def messwerte(self) -> FritzboxMesswerte:
         """Vollstaendiger Schnappschuss fuer einen Poll-Durchlauf."""
