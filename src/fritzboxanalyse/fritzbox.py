@@ -10,6 +10,7 @@ Sicherheit: Passwoerter und Sitzungsdaten erscheinen in keiner Logzeile und
 in keiner Fehlermeldung dieses Moduls.
 """
 
+import ipaddress
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -388,6 +389,41 @@ class FritzboxZugriff:
         if isinstance(roh, bool):
             return roh
         return str(roh).lower() == "true"
+
+    def provider_dns_server(self) -> str | None:
+        """Erste IPv4-Adresse des vom Provider zugewiesenen DNS-Servers
+        (Ticket #77) -- Referenzpunkt fuer die DNS-Aufloesungszeit-Messung
+        im System-Poll-Kanal ("loest der Provider-Resolver selbst langsam
+        auf, oder ist die Leitung weg?").
+
+        Real an einer 7590 verifiziert: Weder ``WANDSLLinkConfig1`` noch
+        ``WANIPConnection1`` bieten die vom Ticket/Konzept vermutete Action
+        -- die tatsaechliche Action ist ``X_GetDNSServers`` unter dem
+        WAN-Verbindungsservice (hier: ``WANPPPConnection1``, der bereits
+        etablierte ``self._wan_service``), Feld ``NewDNSServers`` als
+        kommagetrennte IPv4-/IPv6-Mischliste (z. B.
+        ``"2003:180:2:3000::53, 217.237.150.205,217.237.149.142"``).
+        ``nslookup`` (Ticket #77) erwartet eine einzelne Adresse, daher wird
+        hier gezielt die erste IPv4-Adresse herausgesucht. ``None`` bei
+        fehlendem Service/Feld oder wenn nur IPv6-Adressen vorliegen.
+        """
+        service = self._wan_service
+        if service is None:  # pragma: no cover - im Konstruktor ausgeschlossen
+            return None
+        antwort = self._action(service, "X_GetDNSServers")
+        if antwort is None:
+            return None
+        roh = antwort.get("NewDNSServers")
+        if not roh:
+            return None
+        for eintrag in str(roh).split(","):
+            adresse = eintrag.strip()
+            try:
+                ipaddress.IPv4Address(adresse)
+            except ValueError:
+                continue
+            return adresse
+        return None
 
     def messwerte(self) -> FritzboxMesswerte:
         """Vollstaendiger Schnappschuss fuer einen Poll-Durchlauf."""

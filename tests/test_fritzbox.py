@@ -321,3 +321,43 @@ def test_geraete_uptime_s_none_ohne_service() -> None:
     zugriff = FritzboxZugriff(FakeVerbindung(DSL_ANTWORTEN))
     assert "DeviceInfo1" not in zugriff._verbindung.services
     assert zugriff.geraete_uptime_s() is None
+
+
+# -- Provider-DNS-Server (Ticket #77) -----------------------------------------
+
+
+def test_provider_dns_server_liefert_erste_ipv4_adresse() -> None:
+    # Format wie real an einer 7590 verifiziert: kommagetrennte Mischliste
+    # aus IPv6- und IPv4-Adressen unter WANPPPConnection1/X_GetDNSServers
+    # (NICHT unter WANDSLLinkConfig1/GetAddonInfos, wie urspruenglich
+    # vermutet -- siehe Docstring von provider_dns_server()).
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("WANPPPConnection1", "X_GetDNSServers")] = {
+        "NewDNSServers": (
+            "2003:180:2:3000::53, 2003:180:2:4000::53,"
+            " 217.237.150.205,217.237.149.142"
+        ),
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    assert zugriff.provider_dns_server() == "217.237.150.205"
+
+
+def test_provider_dns_server_none_ohne_ipv4_adresse() -> None:
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("WANPPPConnection1", "X_GetDNSServers")] = {
+        "NewDNSServers": "2003:180:2:3000::53, 2003:180:2:4000::53",
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    assert zugriff.provider_dns_server() is None
+
+
+def test_provider_dns_server_none_ohne_feld() -> None:
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("WANPPPConnection1", "X_GetDNSServers")] = {}
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    assert zugriff.provider_dns_server() is None
+
+
+def test_provider_dns_server_none_ohne_action() -> None:
+    zugriff = FritzboxZugriff(FakeVerbindung(DSL_ANTWORTEN))
+    assert zugriff.provider_dns_server() is None

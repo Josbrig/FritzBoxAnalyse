@@ -346,6 +346,38 @@ def _windows_netzwerk_events_lesen(seit: datetime) -> list[str]:
     return [zeile for zeile in ausgabe.splitlines() if zeile.strip()]
 
 
+_DNS_TESTHOSTNAME = "www.example.com"
+"""Fest konfigurierter Testname fuer die DNS-Aufloesungszeit-Messung
+(Ticket #77) -- bewusst KEINE Nutzereingabe, damit ``nslookup`` niemals mit
+von aussen beeinflussbaren Argumenten aufgerufen wird."""
+
+_DNS_REFERENZ_RESOLVER = "1.1.1.1"
+"""Fester Referenz-Resolver (Ticket #77) -- unabhaengig vom Provider, um
+"Provider-DNS lahmt" von "Namensaufloesung generell gestoert" zu trennen."""
+
+
+def _dns_aufloesungszeit_ms(hostname: str, resolver_ip: str) -> float | None:
+    """Misst die Laufzeit von ``nslookup <hostname> <resolver_ip>`` in
+    Millisekunden (Ticket #77) -- die Zeitmessung erfolgt bewusst extern
+    per ``time.monotonic()`` um den Prozessaufruf herum, NICHT durch Parsen
+    der ``nslookup``-Textausgabe (die enthaelt keine Zeitangabe und ist
+    zudem lokalisierungsabhaengig -- fragiler als eine reine Laufzeitmessung).
+    ``None`` bei Timeout/Fehler.
+    """
+    start = time.monotonic()
+    try:
+        subprocess.run(  # noqa: S603 - fester Programmpfad, shell=False
+            [_system32("nslookup.exe"), hostname, resolver_ip],
+            capture_output=True,
+            timeout=10,
+            check=False,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return (time.monotonic() - start) * 1000.0
+
+
 @dataclass(slots=True)
 class _SitzungsZustand:
     """Threadsicher geteilter Zustand 'laeuft gerade ein markierter Zeitraum?'."""
@@ -713,6 +745,11 @@ class Monitor:
         tx_vorher: float | None = None
         retransmits_vorher: int | None = None
         letzter_event_abruf = datetime.now(UTC)
+        try:
+            provider_dns = self._zugriff.provider_dns_server()
+        except Exception:
+            logger.exception("Provider-DNS-Server-Abruf fehlgeschlagen")
+            provider_dns = None
         with Speicher(self._konfiguration.db_pfad) as speicher:
             while self._warten(SYSTEM_POLL_INTERVALL_S):
                 # Jede Metrik unabhaengig voneinander abfragen -- ein Fehler
@@ -778,3 +815,32 @@ class Monitor:
                             EreignisTyp.WINDOWS_NETZWERK_EVENT, {"text": text}
                         )
                     letzter_event_abruf = jetzt_utc
+
+                if provider_dns is not None:
+                    try:
+                        provider_ms = _dns_aufloesungszeit_ms(
+                            _DNS_TESTHOSTNAME, provider_dns
+                        )
+                    except Exception:
+                        logger.exception(
+                            "DNS-Aufloesungszeit-Abruf (Provider) fehlgeschlagen"
+                        )
+                        provider_ms = None
+                    if provider_ms is not None:
+                        speicher.messung_schreiben(
+                            "system", "dns_aufloesung_provider_ms", provider_ms
+                        )
+
+                try:
+                    referenz_ms = _dns_aufloesungszeit_ms(
+                        _DNS_TESTHOSTNAME, _DNS_REFERENZ_RESOLVER
+                    )
+                except Exception:
+                    logger.exception(
+                        "DNS-Aufloesungszeit-Abruf (Referenz) fehlgeschlagen"
+                    )
+                    referenz_ms = None
+                if referenz_ms is not None:
+                    speicher.messung_schreiben(
+                        "system", "dns_aufloesung_referenz_ms", referenz_ms
+                    )
