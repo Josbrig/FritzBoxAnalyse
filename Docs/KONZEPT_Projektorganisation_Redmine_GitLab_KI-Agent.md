@@ -1,6 +1,6 @@
 # Konzept: Autonome Projektbearbeitung mit Redmine + GitLab durch einen KI-Agenten
 
-**Status:** ENTWURF v2.6 — wird am Projekt FritzBoxAnalyse erprobt; nach
+**Status:** ENTWURF v2.7 — wird am Projekt FritzBoxAnalyse erprobt; nach
 Bewährung Übernahme ins DokuWiki.
 **Datum:** 2026-07-18 (v2: Autonomie-Leitprinzip; v2.1: Vollrechte für die
 Agentenrolle umgesetzt, Rollenwechsel-Selbstreview ergänzt) / 2026-07-19
@@ -31,7 +31,19 @@ fokus-neutral" samt konkreter tkinter-Testmethode erweitert, neuer
 Lessons-Learned-Unterabschnitt mit fünf bewährten und vier zu
 korrigierenden Mustern, darunter ein durch Nutzerfeedback ausgelöster
 Architekturwechsel (Ticket #47: immer ein Hauptfenster statt reiner
-Tray-Abhängigkeit) und die Unterscheidung Testartefakt vs. echter Bug)
+Tray-Abhängigkeit) und die Unterscheidung Testartefakt vs. echter Bug;
+v2.7, 2026-07-23: dritte Retrospektive nach M6–M9 (Diagnose-Ausbau,
+Tickets #65 sowie #75–#91, 27 Tickets/MRs, durchgehend autonom ohne
+Rückfragen abgearbeitet) — neue Regel G16 (Live-Verifikation JEDER
+konkreten API-/Kommando-Annahme eines Tickets vor der Umsetzung, nicht
+nur der grundsätzlichen Machbarkeit), neue Regel G17 (Ticket-Status auf
+„In Bearbeitung" beim Start setzen, nicht erst vor dem Commit — sonst für
+den Menschen während der Arbeit nicht von außen sichtbar), neue Regel G18
+(Workflow-Skripte gehören versioniert ins Repo, nicht ins Sitzungs-
+Scratchpad), Lessons-Learned-Unterabschnitt mit sechs real aufgetretenen
+Ticket-Text-vs-Realität-Abweichungen und deren Behandlung (drei Muster:
+transparent umsetzen + dokumentieren, mit Rückfrage klären, aktiv
+gegenüber dem Nutzer nachfragen bei Zielkonflikt))
 **Erprobungsumgebung:** Redmine-Projekt `fritzboxanalyse` (ID 2) +
 GitLab-Projekt `tools/fritzboxanalyse` (ID 123) auf gitserver.
 **Zielgruppe:** KI-Agenten ab Claude Sonnet 5 (bzw. jeweilige
@@ -245,6 +257,142 @@ Nutzerfeedback auf ein bereits gemergtes Ticket entstand.
   selbst (parallele/nicht sauber beendete eigene Prozesse) die Ursache sein
   könnte — dieselbe Grundregel wie G11, hier auf die eigene Testumgebung
   statt auf Redmine/GitLab-Zustand angewendet.
+
+### Dritte Retrospektive (nach M6–M9, 2026-07-23)
+
+Datengrundlage: Tickets #65 sowie #75–#91 (Diagnose-Ausbau in vier
+Stufen A–D, 27 Tickets/MRs), durchgehend im Rahmen eines einzigen
+Dauerauftrags („arbeite alle Tickets der Reihe nach ab, keine Rückfrage
+möglich") ohne jede Nutzerinteraktion abgearbeitet — die bisher längste
+zusammenhängende autonome Serie unter diesem Konzept. Besonderheit dieser
+Session: sehr viele der Tickets betrafen **unbekannte TR-064-Actions/
+PowerShell-Ausgaben**, die vor der Umsetzung noch nie live geprüft worden
+waren (anders als M1–M5, wo die Kern-TR-064-Schnittstelle bereits
+etabliert war) — das erzeugte eine hohe Dichte an Ticket-Text-vs-Realität-
+Abweichungen, die sich als eigenes Muster herauskristallisiert hat.
+
+#### Hat sich bewährt (unverändert weiterführen)
+
+- **Ein langer Dauerauftrag ohne jede Rückfragemöglichkeit lässt sich
+  diszipliniert durchhalten, wenn „bei Fragen: Ticket statt Frage" von
+  Anfang an gilt.** Über 27 Tickets hinweg wurde keine einzige Zwischen-
+  frage an den Nutzer gestellt; echte Klärungsbedarfe wurden entweder
+  sofort transparent im Code/Commit dokumentiert (siehe G16) oder als
+  eigenes Rückfrage-Ticket (`[RÜCKFRAGE]`-Präfix wie bei #92) angelegt,
+  ohne die laufende Arbeit zu unterbrechen.
+- **G10-Selbstreview fand real einen Bug, bevor er gemergt wurde:** Bei
+  der Einführung eines neuen Ampel-Zustands (`Ampel.ROT` für einen toten
+  Poll-Thread, Ticket #65) fehlte im Selbstreview-Durchgang zunächst ein
+  Eintrag in der Icon-Farbtabelle (`_AMPEL_FARBEN`) — ein `KeyError` beim
+  ersten tatsächlichen Auftreten dieses Zustands zur Laufzeit. Der Fund
+  entstand durch systematisches Durchsuchen **aller** Verwendungsstellen
+  des geänderten Enums (`grep` über den ganzen Quellbaum), nicht durch
+  Zufall — bestätigt, dass G10 als *aktive* Suche nach Verwendungsstellen
+  betrieben werden muss, nicht als reines nochmaliges Lesen des eigenen
+  Diffs.
+- **Kombinierte Analysefunktionen statt paralleler Einzelaufrufe bei
+  demselben Auslöser:** Als zwei aufeinanderfolgende Tickets (#80
+  Pathping, #81 TCP-Port-Reachability) beide an denselben Tiefenanalyse-
+  Mechanismus (#79) andocken sollten, wurde eine gemeinsame Wrapper-
+  Funktion gebaut, die beide Analysen im selben Tiefenanalyse-Lauf
+  ausführt, statt zwei konkurrierende Registrierungen an derselben
+  Ausklinkstelle zu erzeugen. Vermeidet stillschweigendes „der zweite
+  Aufruf überschreibt den ersten"-Verhalten.
+
+#### Muss angepasst werden / neue Regeln (Vorfälle in dieser Session, konkret)
+
+- **Ticket-Texte enthielten wiederholt konkrete, aber falsche technische
+  Annahmen (API-Namen, Feldnamen, Konfigurationsvorgaben) — reine
+  Machbarkeitsprüfung reicht nicht, jede konkrete Einzelannahme muss
+  selbst verifiziert werden.** Sechs reale Fälle in dieser Session:
+  1. Ticket #77 (DNS-Auflösungszeit) nahm `WANDSLLinkConfig1/
+     GetAddonInfos` als Quelle für den Provider-DNS-Server an — real
+     existierte diese Action nicht, die tatsächliche Adresse liegt unter
+     `WANPPPConnection1/X_GetDNSServers`.
+  2. Ticket #84 (IPv6-Ping) nahm an, `parse_ping_ausgabe()` (das
+     bestehende IPv4-Parsing) sei für IPv6 wiederverwendbar — real
+     enthalten IPv6-Antwortzeilen unter Windows **kein** `TTL=`-Feld
+     (das bisherige Gültigkeitskriterium), eine erfolgreiche IPv6-Antwort
+     wäre also fälschlich als Fehlschlag gewertet worden.
+  3. Ticket #85 (WLAN-Kanalwechsel/„DFS-Zwangstrennung") schrieb
+     ausschließlich das 2,4-GHz-Band (`WLANConfiguration1`) vor — DFS-
+     Radarerkennung betrifft aber laut Standard und real verifiziert
+     ausschließlich das 5-GHz-Band. Eine wörtliche Umsetzung hätte den
+     im Ticket-*Titel* benannten Zweck komplett verfehlt.
+  4. Ticket #86 (Powerline/Homeplug) nahm an, `GetGenericDeviceEntry`
+     liefere eine Datenrate — real liefert die Action ausschließlich
+     Geräte-Metadaten (MAC, Name, Modell, Aktiv-Status), keine
+     Performance-Kennzahl.
+  5. Ticket #87 (NIC-Energiesparen) nahm an, `AllowComputerToTurnOffDevice`
+     liefere zuverlässig „Enabled“/„Disabled“ — real liefert die
+     Eigenschaft auf dem Testsystem bei jedem Adaptertyp einen leeren
+     Wert (moderne Treiber melden über eine andere Eigenschaft).
+  6. Ticket #88 (Treiber-Korrelation) gab eine Funktionssignatur vor, die
+     nur Ereignisse (`list[Ereignis]`) entgegennahm — die dort
+     tatsächlich benötigten NIC-Discard-Werte werden im Datenmodell aber
+     als *Messungen* (`Messung`, anderer Speicherpfad) geführt und wären
+     mit der vorgegebenen Signatur technisch gar nicht erreichbar
+     gewesen.
+
+  → **Neue Regel G16** (siehe 4.3): jede im Ticket-Text genannte konkrete
+  API-Action, jedes Feldname, jedes Konfigurationsdetail wird **vor** der
+  Umsetzung live gegen das reale System/die reale Kommandozeile geprüft —
+  nicht nur, *ob* eine Methode grundsätzlich machbar ist, sondern *exakt
+  so wie im Ticket beschrieben*. Trifft die Prüfung nicht zu, werden drei
+  Reaktionsstufen unterschieden (siehe „Drei-Stufen-Reaktion" unten).
+- **Drei-Stufen-Reaktion auf eine Ticket-Text-vs-Realität-Abweichung,
+  abhängig von der Tragweite:**
+  1. **Reines Implementierungsdetail, Ticket-*Zweck* bleibt erreichbar**
+     (Fälle 1, 2, 4, 5, 6 oben): eigenständig mit der real funktionierenden
+     Alternative umsetzen, Abweichung ausführlich in Code-Kommentar/
+     Docstring, Commit-Message und Ticket-Abschlussnotiz dokumentieren
+     (Befund von Annahme trennen, oberstes Gebot „Fakten"). Bei Fall 4
+     zusätzlich ein Rückfrage-Ticket (#93) für den dadurch nicht mehr
+     erreichbaren Teil des ursprünglichen Ziels (Datenrate), da dort eine
+     fachliche Ermessensfrage blieb, wie mit der Lücke weiter umzugehen
+     ist — das laufende Ticket wurde davon nicht blockiert.
+  2. **Zielkonflikt zwischen Ticket-Wortlaut und Ticket-Zweck** (Fall 3):
+     hier reicht eigenständiges Entscheiden nicht, weil zwei plausible
+     Lesarten existieren („mach exakt was im Text steht“ vs. „erreiche
+     das im Titel benannte Ziel“) und die Tragweite über eine reine
+     Implementierungsentscheidung hinausgeht. → **aktive Rückfrage an den
+     Nutzer noch während der Bearbeitung** (nicht nur ein Ticket anlegen
+     und weiterarbeiten), mit klar benannten Optionen. Ergebnis in diesem
+     Fall: Umsetzung auf beide Bänder erweitert, Entscheidung im Commit
+     und in der Abschlussnotiz mit Begründung festgehalten.
+  3. *(aus früheren Retrospektiven bereits bekannt, hier bestätigt)*:
+     reine handwerkliche Signaturlücken (Fall 6) werden ohne Rückfrage
+     korrigiert und die Korrektur wird dokumentiert — das ist keine
+     fachliche Entscheidung, sondern eine technische Notwendigkeit.
+- **Workflow-Skripte (Ticket lesen/starten/schließen, MR erstellen/
+  mergen) lagen bis zu dieser Session ausschließlich im
+  Sitzungs-Scratchpad — nicht versioniert, für den Menschen nicht
+  einsehbar, nach Sitzungsende verloren.** Auf Nutzerhinweis („ich sehe
+  gar nicht welche Skripte du benutzt") ins Repo verschoben
+  (`scripts/redmine/`, `scripts/gitlab/`), dabei eine hartkodierte
+  GitLab-Projekt-ID durch eine zur Laufzeit aufgelöste ersetzt (robuster
+  gegen einen künftigen Projekt-Umzug). → **Neue Regel G18** (siehe 4.3).
+- **Der Ticket-Status wurde in mehreren Fällen erst kurz vor dem Commit
+  auf „In Bearbeitung" gesetzt, nicht beim tatsächlichen Arbeitsbeginn.**
+  Für den Menschen, der den Fortschritt nur über das Redmine-Dashboard
+  verfolgt (kein Zugriff auf den Agent-Kontext), sah es dadurch zeitweise
+  so aus, als würde gerade an gar nichts gearbeitet, obwohl Implementierung
+  bereits lief. Auf Nutzerhinweis korrigiert: der Statuswechsel erfolgt
+  jetzt als erster Schritt nach dem Anlegen des Feature-Branches, vor der
+  eigentlichen Implementierung. → **Neue Regel G17** (siehe 4.3).
+- **Ein einmaliger, isoliert nicht reproduzierbarer Testfehlschlag im
+  vollen Testlauf** (`pystray.Icon`-Win32-Klassenregistrierung, „Klasse
+  ist bereits vorhanden") wurde vor jeder Ticket-Zuschreibung durch
+  Wiederholung isoliert *und* im vollen Lauf verifiziert — beide liefen
+  danach grün, der Fehler war ein einmaliges Ressourcen-Artefakt
+  paralleler `pystray.Icon`-Instanzen innerhalb derselben Testsession,
+  kein Code-Fehler. Bestätigt denselben Grundgedanken wie G11 (eigene
+  Ursache vor externer Ursache), hier zusätzlich in der Ausprägung
+  „vor der Zuschreibung an die eigene Änderung erst die Reproduzierbarkeit
+  prüfen" — dieselbe Disziplin wie beim Testartefakt-Fall aus der zweiten
+  Retrospektive, hier aber mit dem Unterschied, dass die Ursache nicht im
+  eigenen Testaufbau, sondern in einer systembedingten Ressourcen-Race
+  einer Fremdbibliothek lag.
 
 ---
 
@@ -635,6 +783,60 @@ neue Info) — solche Tickets haben in der nächsten Session Vorrang.
   Fokuswechsel. Ein Testfenster darf technisch bedingt kurz entstehen
   (z. B. `tk.Tk()` erzeugt zwangsläufig ein reales Fenster), aber ohne den
   Fokus/die Eingabesitzung des Menschen zu übernehmen.
+- **G16 — Live-Verifikation jeder konkreten technischen Einzelannahme
+  eines Tickets, nicht nur der grundsätzlichen Machbarkeit (Vorfälle
+  M6–M9, sechs reale Fälle, siehe 0a dritte Retrospektive):** Ticket-Texte
+  können eine Methode grundsätzlich richtig beschreiben, aber bei
+  konkreten Details danebenliegen (falscher API-Service/Action-Name,
+  falsches Antwortfeld, falsche Geräte-/Protokoll-Annahme, unvollständige
+  Funktionssignatur). Deshalb gilt: **vor** der Umsetzung wird jede im
+  Ticket genannte konkrete technische Einzelheit — TR-064-Service/Action,
+  PowerShell-/Kommandozeilen-Ausgabeformat, Konfigurationsfeld — gegen das
+  reale System geprüft (Live-Aufruf, nicht Dokumentation/Vermutung). Bei
+  Abweichung gilt eine der drei Reaktionsstufen:
+  1. **Reines Implementierungsdetail, der im Ticket beschriebene *Zweck*
+     bleibt vollständig erreichbar:** eigenständig mit der real
+     funktionierenden Alternative umsetzen, Abweichung in Code-Kommentar,
+     Commit-Message und Ticket-Abschlussnotiz dokumentieren (Befund von
+     ursprünglicher Annahme trennen, oberstes Gebot „Fakten"). Bleibt ein
+     Teil des ursprünglichen Ziels dadurch unerreichbar (z. B. eine
+     erhoffte Kennzahl existiert schlicht nicht in der realen API), dafür
+     zusätzlich ein Rückfrage-Ticket anlegen, ohne das laufende Ticket zu
+     blockieren.
+  2. **Zielkonflikt zwischen Ticket-Wortlaut und erkennbarem Ticket-Zweck**
+     (z. B. der Wortlaut schreibt eine Komponente vor, die fachlich den im
+     Ticket-Titel benannten Effekt gar nicht erzeugen kann): **aktive
+     Rückfrage an den Nutzer noch während der Bearbeitung**, mit konkret
+     benannten Optionen — hier reicht eigenständiges Entscheiden nicht,
+     weil die Tragweite über eine reine Implementierungsentscheidung
+     hinausgeht.
+  3. **Reine handwerkliche Lücke** (z. B. eine vorgegebene
+     Funktionssignatur kann den geforderten Datenzugriff technisch nicht
+     leisten): ohne Rückfrage korrigieren, Korrektur dokumentieren — das
+     ist keine fachliche Entscheidung, sondern eine technische
+     Notwendigkeit (vgl. G9 „ehrliches Scheitern" wäre hier fehl am
+     Platz, weil es gar kein Scheitern ist, nur ein zu behebender
+     Formfehler im Ticket-Text selbst).
+- **G17 — Ticket-Status auf „In Bearbeitung" beim tatsächlichen
+  Arbeitsbeginn setzen, nicht erst kurz vor dem Commit (Vorfall M6–M9,
+  siehe 0a dritte Retrospektive):** Der Statuswechsel erfolgt als **erster
+  Schritt nach dem Anlegen des Feature-Branches**, vor jeder
+  Implementierung — nicht erst, wenn der Code bereits fertig ist. Grund:
+  der Mensch verfolgt den Fortschritt über das Redmine-Dashboard, nicht
+  über den Agent-Kontext; ein spät gesetzter Status lässt eine laufende
+  Bearbeitung wie Stillstand aussehen.
+- **G18 — Workflow-Skripte (Redmine-/GitLab-Automatisierung) werden im
+  Projekt-Repo versioniert, nicht nur im Sitzungs-Scratchpad abgelegt
+  (Vorfall M6–M9, siehe 0a dritte Retrospektive):** Skripte, die
+  wiederholt für den Ticket-Workflow gebraucht werden (Ticket lesen/
+  starten/schließen, MR erstellen und mergen), gehören unter einen festen
+  Pfad im Repo (z. B. `scripts/redmine/`, `scripts/gitlab/`) — nicht in
+  einen sitzungsgebundenen, nach Sitzungsende verlorenen und für den
+  Menschen unsichtbaren Scratchpad-Ordner. Enthaltene Umgebungs-/
+  Projekt-IDs werden bevorzugt zur Laufzeit aufgelöst statt hartkodiert
+  (robuster gegen spätere Projekt-/Infrastrukturänderungen). Tokens
+  bleiben dabei ausschließlich als Referenz auf User-Umgebungsvariablen
+  im Skript, niemals als Wert.
 
 ### 4.4 Testkonzept: Erzeugen, Ausführen, Beurteilen
 
@@ -780,6 +982,13 @@ GitLab:   https://gitserver.example.invalid        Header: PRIVATE-TOKEN
           Token: Windows-User-Envvar GITLAB_TOKEN (nutzer-agent, Scope api)
 ```
 
+**Fertige, versionierte Workflow-Skripte (G18, seit v2.7):** statt jeden
+API-Aufruf neu zu formulieren, zuerst `scripts/redmine/` und
+`scripts/gitlab/` im Repo prüfen (`scripts/README.md` listet alle
+Skripte mit Aufrufbeispiel). Neue, wiederholt gebrauchte Automatisierung
+gehört dort ergänzt, nicht nur in einer sitzungsgebundenen Scratchpad-
+Kopie.
+
 - Envvars frisch von Windows lesen (laufende Shells erben Änderungen nicht):
   `powershell.exe -NoProfile -Command "[System.Environment]::GetEnvironmentVariable('REDMINE_TOKEN','User')"`
 - Windows-curl (Schannel): `--ssl-no-revoke` nötig (interne CA ohne CRL).
@@ -836,6 +1045,28 @@ GitLab:   https://gitserver.example.invalid        Header: PRIVATE-TOKEN
   ja, wäre das ein eigenständiges neues Fehler-Ticket wert (das
   Hauptfenster aus Ticket #47 fängt die Bedienbarkeit zwar auf, aber die
   Ursache selbst bliebe ungeklärt).
+- **`pystray.Icon`-Win32-Klassenregistrierung ist im vollen Testlauf
+  gelegentlich flaky** (neu v2.7, „Klasse ist bereits vorhanden" bei
+  parallel/nacheinander instanziierten `TrayIcon`-Testobjekten innerhalb
+  derselben pytest-Session) — einmal beobachtet, durch isolierte
+  Wiederholung und erneuten vollen Lauf als Ressourcen-Artefakt bestätigt,
+  kein Code-Fehler. Bisher kein wiederkehrendes Muster; beobachten, ob es
+  bei wachsender Testanzahl häufiger auftritt und ggf. eine Testisolation
+  (z. B. `Icon`-Objekte explizit zwischen Tests freigeben) nötig wird.
+- **GitLab-Wiki für `tools/fritzboxanalyse` weiterhin nicht angelegt** —
+  die neu geschaffenen `scripts/redmine/`, `scripts/gitlab/` (G18, v2.7)
+  decken den *ausführbaren* Teil des technischen Agenten-Handbuchs bereits
+  ab (inkl. `scripts/README.md`), ersetzen aber nicht das ursprünglich in
+  Abschnitt 2 vorgesehene erklärende GitLab-Wiki für einen Agenten, der
+  das Repo ganz ohne Redmine-Kontext per `git clone` öffnet. Weiterhin
+  nicht dringend, da alle bisherigen Sessions über Redmine gestartet sind.
+- **G16 (Live-Verifikation jeder Ticket-Einzelannahme) ist neu und bisher
+  nur an einer Session mit ungewöhnlich hoher Dichte unbekannter
+  TR-064-/PowerShell-Schnittstellen erprobt** — beobachten, ob sich die
+  Trefferquote „Ticket-Text stimmt nicht mit der Realität überein" bei
+  besser bereits erschlossenen Schnittstellen (z. B. künftige Tickets auf
+  bereits verifizierten Services) deutlich verringert, oder ob dieselbe
+  Prüftiefe dauerhaft nötig bleibt.
 
 ---
 
@@ -895,4 +1126,35 @@ auslösen — konkret am Übergang von Ticket #34 zu #47 belegt) und vier zu
 korrigierenden Mustern (Subagenten-Abbruch durch Session-Limit blieb ohne
 Datenverlust, weil der Zwischenstand vollständig im Working Tree lag;
 Fokus-Störung bei GUI-Tests; `SendMessage`/`BM_CLICK` wirkungslos gegen
-tkinter; Testartefakte vs. echte Bugs).*
+tkinter; Testartefakte vs. echte Bugs). v2.7 (2026-07-23): dritte
+Retrospektive nach den Tickets #65 sowie #75–#91 (M6–M9, Diagnose-Ausbau
+in vier Stufen, 27 Tickets/MRs, durchgehend autonom ohne Rückfragen unter
+einem langen Dauerauftrag abgearbeitet). Neue Regel G16 — Live-
+Verifikation jeder konkreten technischen Einzelannahme eines
+Ticket-Texts vor der Umsetzung (nicht nur der grundsätzlichen
+Machbarkeit), mit drei unterschiedenen Reaktionsstufen je nach Tragweite
+der Abweichung (reines Implementierungsdetail eigenständig lösen und
+dokumentieren; Zielkonflikt zwischen Wortlaut und erkennbarem Zweck aktiv
+beim Nutzer rückfragen, auch außerhalb eines formalen Rückfrage-Tickets;
+reine handwerkliche Signaturlücken ohne Rückfrage korrigieren) — Anlass:
+sechs reale Ticket-Text-vs-Realität-Abweichungen in dieser Session (u. a.
+falsch vermutete TR-064-Actions, ein IPv6-Ping-Parsing, das mangels
+`TTL=`-Feld nie funktioniert hätte, und eine WLAN-Kanalwechsel-Vorgabe,
+die versehentlich das falsche Frequenzband für den im Ticket-Titel
+benannten DFS-Zweck vorschrieb — Letzteres per aktiver Rückfrage geklärt,
+Rest eigenständig mit Dokumentation der Abweichung gelöst). Neue Regel
+G17 — Ticket-Status wechselt auf „In Bearbeitung" als erster Schritt nach
+dem Branch-Anlegen, nicht erst kurz vor dem Commit (Anlass: Nutzer konnte
+über das Redmine-Dashboard während laufender Bearbeitung keinen
+Fortschritt erkennen). Neue Regel G18 — Workflow-Skripte (Redmine-/
+GitLab-Automatisierung) werden versioniert im Repo abgelegt
+(`scripts/redmine/`, `scripts/gitlab/`) statt nur im
+sitzungsgebundenen, für den Menschen unsichtbaren Scratchpad (Anlass:
+direkter Nutzerhinweis „ich sehe die Skripte nicht, die du benutzt").
+Neuer Lessons-Learned-Unterabschnitt (0a) mit drei bewährten Mustern
+(disziplinierte Rückfrage-freie Abarbeitung eines langen Dauerauftrags,
+G10-Selbstreview fand real einen Bug durch aktives Durchsuchen aller
+Verwendungsstellen eines geänderten Enums, kombinierte Analysefunktionen
+statt konkurrierender Einzelregistrierungen am selben Auslöser) und den
+oben beschriebenen neuen Regeln als Reaktion auf die beobachteten
+Abweichungsmuster.*
