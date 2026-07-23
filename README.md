@@ -23,6 +23,12 @@ Cloud, kein Konto, keine Telemetrie — alle Daten bleiben auf dem eigenen
 Rechner. Ausführliche Beschreibung: [Docs/KONZEPT.md](Docs/KONZEPT.md)
 Abschnitt 1–2.
 
+**„Kann ich das gefahrlos laufen lassen? Gefährdet das meine FritzBox?"** —
+diese berechtigte Frage beantwortet ausführlich und nachprüfbar:
+[Docs/SICHERHEIT_Was_das_Tool_mit_Ihrem_Netz_macht.md](Docs/SICHERHEIT_Was_das_Tool_mit_Ihrem_Netz_macht.md)
+(was das Tool tut, was nicht, was es könnte aber nie tut, und wie Sie das
+selbst überprüfen und einschränken können).
+
 ---
 
 ## Für Entwickler / Agenten
