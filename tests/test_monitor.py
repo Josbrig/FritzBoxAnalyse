@@ -37,6 +37,7 @@ from fritzboxanalyse.fritzbox import (
 from fritzboxanalyse.konfig import Konfiguration
 from fritzboxanalyse.monitor import (
     Monitor,
+    _dns_aufloesungszeit_ms,
     _neue_logzeilen,
     _nic_discards_lesen,
     _tcp_retransmits_lesen,
@@ -65,6 +66,9 @@ class _FakeZugriffImmerErfolgreich:
     def ereignisprotokoll(self) -> list[str]:
         return []
 
+    def provider_dns_server(self) -> str | None:
+        return None
+
 
 class _FakeZugriffImmerFehlschlag:
     hat_dsl = False
@@ -77,6 +81,9 @@ class _FakeZugriffImmerFehlschlag:
 
     def ereignisprotokoll(self) -> list[str]:
         return []
+
+    def provider_dns_server(self) -> str | None:
+        return None
 
 
 class _FakeZugriffUnerwarteteExceptionDannErfolg:
@@ -100,6 +107,9 @@ class _FakeZugriffUnerwarteteExceptionDannErfolg:
 
     def ereignisprotokoll(self) -> list[str]:
         return []
+
+    def provider_dns_server(self) -> str | None:
+        return None
 
 
 def _konfiguration(tmp_path: Path) -> Konfiguration:
@@ -1045,3 +1055,102 @@ def test_system_schleife_speichert_windows_events_nach_intervall(
         schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
 
     assert gefunden
+
+
+# -- DNS-Aufloesungszeit gegen Provider-/Referenz-Resolver (Ticket #77) ------
+
+
+def test_dns_aufloesungszeit_ms_misst_plausible_dauer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Reine Laufzeitmessung um subprocess.run herum -- die simulierte
+    # Verzoegerung im Fake beweist, dass tatsaechlich time.monotonic()
+    # gemessen wird und nicht z. B. immer 0.0 zurueckkommt.
+    def _verzoegerter_lauf(*a, **kw):
+        time.sleep(0.05)
+        return _FakeCompletedProcess(b"")
+
+    monkeypatch.setattr(monitor_modul.subprocess, "run", _verzoegerter_lauf)
+    dauer_ms = _dns_aufloesungszeit_ms("www.example.com", "1.1.1.1")
+    assert dauer_ms is not None
+    assert dauer_ms >= 40.0
+
+
+def test_dns_aufloesungszeit_ms_timeout_liefert_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def wirft_timeout(*a, **kw):
+        raise monitor_modul.subprocess.TimeoutExpired(cmd="x", timeout=10)
+
+    monkeypatch.setattr(monitor_modul.subprocess, "run", wirft_timeout)
+    assert _dns_aufloesungszeit_ms("www.example.com", "1.1.1.1") is None
+
+
+def test_dns_aufloesungszeit_ms_oserror_liefert_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def wirft_oserror(*a, **kw):
+        raise OSError("nslookup.exe nicht gefunden")
+
+    monkeypatch.setattr(monitor_modul.subprocess, "run", wirft_oserror)
+    assert _dns_aufloesungszeit_ms("www.example.com", "1.1.1.1") is None
+
+
+def test_system_schleife_speichert_dns_aufloesungszeiten(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(monitor_modul, "SYSTEM_POLL_INTERVALL_S", 0.02)
+    monkeypatch.setattr(monitor_modul, "WINDOWS_EVENT_POLL_INTERVALL_S", 999.0)
+    monkeypatch.setattr(monitor_modul, "_nic_discards_lesen", lambda: None)
+    monkeypatch.setattr(monitor_modul, "_wlan_signal_lesen", lambda: None)
+    monkeypatch.setattr(monitor_modul, "_tcp_retransmits_lesen", lambda: None)
+    monkeypatch.setattr(
+        monitor_modul, "_windows_netzwerk_events_lesen", lambda seit: []
+    )
+
+    class _FakeZugriffMitProviderDns(_FakeZugriffImmerErfolgreich):
+        def provider_dns_server(self) -> str | None:
+            return "217.237.150.205"
+
+    aufrufe: list[tuple[str, str]] = []
+
+    def _fake_dns_aufloesungszeit_ms(hostname: str, resolver_ip: str) -> float:
+        aufrufe.append((hostname, resolver_ip))
+        return 12.5
+
+    monkeypatch.setattr(
+        monitor_modul, "_dns_aufloesungszeit_ms", _fake_dns_aufloesungszeit_ms
+    )
+
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffMitProviderDns())
+
+    schleifen_thread = threading.Thread(
+        target=monitor._system_schleife, daemon=True  # noqa: SLF001
+    )
+    schleifen_thread.start()
+    try:
+        ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+        provider_gefunden = False
+        referenz_gefunden = False
+        while time.monotonic() < ablauf:
+            with Speicher(konfiguration.db_pfad) as sp:
+                provider_werte = sp.messungen_lesen(
+                    "dns_aufloesung_provider_ms", "0", "9999"
+                )
+                referenz_werte = sp.messungen_lesen(
+                    "dns_aufloesung_referenz_ms", "0", "9999"
+                )
+            provider_gefunden = any(w.wert == 12.5 for w in provider_werte)
+            referenz_gefunden = any(w.wert == 12.5 for w in referenz_werte)
+            if provider_gefunden and referenz_gefunden:
+                break
+            time.sleep(_WARTE_INTERVALL_S)
+    finally:
+        monitor._stop.set()  # noqa: SLF001
+        schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
+
+    assert provider_gefunden
+    assert referenz_gefunden
+    assert ("www.example.com", "217.237.150.205") in aufrufe
+    assert ("www.example.com", "1.1.1.1") in aufrufe
