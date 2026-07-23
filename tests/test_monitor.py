@@ -19,6 +19,7 @@ nur fehl, wenn dieses Ergebnis innerhalb eines grosszuegigen Timeouts
 wirklich ausbleibt -- deterministisch unabhaengig von Systemlast.
 """
 
+import socket
 import threading
 import time
 from datetime import UTC, datetime
@@ -41,6 +42,8 @@ from fritzboxanalyse.monitor import (
     _neue_logzeilen,
     _nic_discards_lesen,
     _pathping_analyse,
+    _pathping_und_port_analyse,
+    _tcp_port_erreichbar,
     _tcp_retransmits_lesen,
     _windows_netzwerk_events_lesen,
     _wlan_signal_lesen,
@@ -1519,3 +1522,183 @@ def test_ping_verlust_wan_loest_pathping_analyse_mit_erstem_ziel_aus(
     assert gefunden is not None
     assert gefunden.details["hops_gesamt"] == 3
     assert aufgerufene_ziele == ["8.8.8.8"]
+
+
+# -- TCP-Port-Reachability (Ticket #81) ---------------------------------------
+
+
+def test_tcp_port_erreichbar_true_bei_lauschendem_socket() -> None:
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.bind(("127.0.0.1", 0))
+    server.listen(1)
+    host, port = server.getsockname()
+    try:
+        annehmer_thread = threading.Thread(target=server.accept, daemon=True)
+        annehmer_thread.start()
+        assert _tcp_port_erreichbar(host, port, timeout_s=2.0) is True
+    finally:
+        server.close()
+
+
+def test_tcp_port_erreichbar_false_bei_verweigerter_verbindung() -> None:
+    # Ein kurzzeitig gebundener, aber NICHT lauschender Socket garantiert
+    # ein "Connection refused" auf localhost -- robuster als ein fest
+    # angenommener freier Port (koennte je nach System belegt sein).
+    platzhalter = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    platzhalter.bind(("127.0.0.1", 0))
+    host, port = platzhalter.getsockname()
+    platzhalter.close()  # niemand lauscht mehr auf diesem Port
+    assert _tcp_port_erreichbar(host, port, timeout_s=2.0) is False
+
+
+def test_tcp_port_erreichbar_none_bei_unaufloesbarem_hostname() -> None:
+    ergebnis = _tcp_port_erreichbar(
+        "nicht.aufloesbar.invalid", 80, timeout_s=2.0
+    )
+    assert ergebnis is None
+
+
+def test_pathping_und_port_analyse_ueberspringt_ohne_zielhost(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul,
+        "_pathping_analyse",
+        lambda ziel: {"hops_gesamt": 5, "verlust_bis_ziel": False},
+    )
+    aufgerufen = []
+    monkeypatch.setattr(
+        monitor_modul,
+        "_tcp_port_erreichbar",
+        lambda *a, **kw: aufgerufen.append(1) or True,
+    )
+    ergebnis = _pathping_und_port_analyse("8.8.8.8", "", None)
+    assert ergebnis == {"hops_gesamt": 5, "verlust_bis_ziel": False}
+    assert aufgerufen == []
+
+
+def test_pathping_und_port_analyse_ergaenzt_port_erreichbar(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul,
+        "_pathping_analyse",
+        lambda ziel: {"hops_gesamt": 5, "verlust_bis_ziel": False},
+    )
+    monkeypatch.setattr(
+        monitor_modul, "_tcp_port_erreichbar", lambda host, port: False
+    )
+    ergebnis = _pathping_und_port_analyse("8.8.8.8", "example.com", 443)
+    assert ergebnis["port_erreichbar"] == "false"
+    assert ergebnis["hops_gesamt"] == 5
+
+
+def test_pathping_und_port_analyse_unbekannt_bei_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul, "_pathping_analyse", lambda ziel: {"hops_gesamt": 1}
+    )
+    monkeypatch.setattr(
+        monitor_modul, "_tcp_port_erreichbar", lambda host, port: None
+    )
+    ergebnis = _pathping_und_port_analyse("8.8.8.8", "example.com", 443)
+    assert ergebnis["port_erreichbar"] == "unbekannt"
+
+
+def test_ping_verlust_wan_ueberspringt_port_pruefung_ohne_konfigurierten_zielhost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    port_aufrufe: list[tuple[str, int]] = []
+
+    monkeypatch.setattr(
+        monitor_modul,
+        "_pathping_analyse",
+        lambda ziel: {"hops_gesamt": 3, "verlust_bis_ziel": False},
+    )
+
+    def _fake_tcp_port_erreichbar(host: str, port: int) -> bool | None:
+        port_aufrufe.append((host, port))
+        return True
+
+    monkeypatch.setattr(
+        monitor_modul, "_tcp_port_erreichbar", _fake_tcp_port_erreichbar
+    )
+
+    konfiguration = Konfiguration(
+        fritzbox_adresse="fritz.box",
+        fritzbox_fallback_adresse="192.168.178.1",
+        fritzbox_benutzer="test",
+        anwendungs_prozessname="Nichtvorhanden.exe",
+        ping_ziele_wan=("8.8.8.8",),
+        datenverzeichnis=tmp_path,
+        diagnose_zielhost="",
+        diagnose_zielport=None,
+    )
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+    with Speicher(konfiguration.db_pfad) as speicher:
+        monitor._ereignis_speichern(  # noqa: SLF001
+            speicher, EreignisTyp.PING_VERLUST_WAN, {}
+        )
+
+    ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+    gefunden = None
+    while time.monotonic() < ablauf:
+        with Speicher(konfiguration.db_pfad) as sp:
+            ereignisse = sp.ereignisse_lesen("0", "9999")
+        treffer = [
+            e for e in ereignisse if e.typ == EreignisTyp.TIEFENANALYSE_ERGEBNIS
+        ]
+        if treffer:
+            gefunden = treffer[0]
+            break
+        time.sleep(_WARTE_INTERVALL_S)
+
+    assert gefunden is not None
+    assert "port_erreichbar" not in gefunden.details
+    assert port_aufrufe == []
+
+
+def test_ping_verlust_wan_mit_zielhost_ergaenzt_port_erreichbar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul,
+        "_pathping_analyse",
+        lambda ziel: {"hops_gesamt": 3, "verlust_bis_ziel": False},
+    )
+    monkeypatch.setattr(
+        monitor_modul, "_tcp_port_erreichbar", lambda host, port: False
+    )
+
+    konfiguration = Konfiguration(
+        fritzbox_adresse="fritz.box",
+        fritzbox_fallback_adresse="192.168.178.1",
+        fritzbox_benutzer="test",
+        anwendungs_prozessname="Nichtvorhanden.exe",
+        ping_ziele_wan=("8.8.8.8",),
+        datenverzeichnis=tmp_path,
+        diagnose_zielhost="example.com",
+        diagnose_zielport=443,
+    )
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+    with Speicher(konfiguration.db_pfad) as speicher:
+        monitor._ereignis_speichern(  # noqa: SLF001
+            speicher, EreignisTyp.PING_VERLUST_WAN, {}
+        )
+
+    ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+    gefunden = None
+    while time.monotonic() < ablauf:
+        with Speicher(konfiguration.db_pfad) as sp:
+            ereignisse = sp.ereignisse_lesen("0", "9999")
+        treffer = [
+            e for e in ereignisse if e.typ == EreignisTyp.TIEFENANALYSE_ERGEBNIS
+        ]
+        if treffer:
+            gefunden = treffer[0]
+            break
+        time.sleep(_WARTE_INTERVALL_S)
+
+    assert gefunden is not None
+    assert gefunden.details["port_erreichbar"] == "false"
