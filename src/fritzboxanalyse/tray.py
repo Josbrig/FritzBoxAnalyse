@@ -93,11 +93,25 @@ NICHT_ERREICHBAR_SCHWELLE_S = 600.0
 
 
 class Ampel(StrEnum):
-    """Tray-Icon-Farbe."""
+    """Tray-Icon-/Live-Status-Farbe (Programmlaufzeit-Zustand).
+
+    Namensgleich, aber INHALTLICH UNABHAENGIG von ``korrelation.py::Ampel``
+    (Verdikt-Farbe fuer einzelne, im Nachhinein bewertete Vorfaelle im
+    Bericht, KONZEPT.md §5.5) -- unterschiedliche Module, unterschiedlicher
+    Zweck (Live-Zustand vs. rueckblickende Vorfall-Bewertung), zufaellig
+    gleicher Klassenname. Nicht verwechseln, nicht zusammenfuehren.
+    """
 
     GRUEN = "gruen"
     GELB = "gelb"
     GRAU = "grau"
+    ROT = "rot"
+    """Der FritzBox-Poll-Thread selbst ist gestorben (Ticket #65) -- ein
+    PROGRAMMFEHLER, kein Leitungsproblem. Muss unmissverstaendlich von
+    GRAU (Leitung/FritzBox laenger nicht erreichbar, Programm laeuft
+    normal weiter) unterschieden werden: GRAU behebt sich von selbst,
+    sobald die FritzBox wieder da ist, ROT nicht -- ein Neustart des
+    Programms ist noetig."""
 
 
 EREIGNISLISTE_MAX: Final[int] = 50
@@ -312,11 +326,22 @@ class TrayZustand:
     _ereignisse: deque[EreignisEintrag] = field(
         default_factory=lambda: deque(maxlen=EREIGNISLISTE_MAX), init=False
     )
+    _poll_thread_tot: bool = field(default=False, init=False)
 
     def poll_erfolgreich(self) -> None:
         """Meldet einen erfolgreichen FritzBox-Poll (Erreichbarkeit)."""
         self._letzter_erfolgreicher_poll = self.jetzt()
         self._letzter_erfolgreicher_poll_wanduhr = self.wanduhr()
+
+    def poll_thread_tot_gemeldet(self) -> None:
+        """Meldet, dass der FritzBox-Poll-Thread selbst gestorben ist
+        (Ticket #65) -- ein PROGRAMMFEHLER (der Watchdog aus Ticket #67,
+        ``Monitor.tote_threads_melden``, hat das erkannt), kein blosses
+        Leitungsproblem. Endgueltig fuer die Laufzeit dieses
+        ``TrayZustand``: es gibt keinen Weg zurueck ausser einem
+        Programmneustart, daher kein Gegenstueck-Reset-Aufruf noetig.
+        """
+        self._poll_thread_tot = True
 
     def ereignis_gemeldet(self, typ: EreignisTyp) -> None:
         """Meldet ein waehrend des Betriebs erkanntes Ereignis.
@@ -338,6 +363,8 @@ class TrayZustand:
     @property
     def ampel(self) -> Ampel:
         """Aktuelle Ampelfarbe nach den Regeln aus KONZEPT.md §6.2."""
+        if self._poll_thread_tot:
+            return Ampel.ROT
         if self._nicht_erreichbar_seit() is not None and (
             self._nicht_erreichbar_seit() or 0.0
         ) >= NICHT_ERREICHBAR_SCHWELLE_S:
@@ -368,6 +395,14 @@ class TrayZustand:
                 return "Kurz eine Auffaelligkeit auf der Leitung - wird beobachtet."
             case Ampel.GRAU:
                 return "Deine FritzBox ist seit laengerem nicht erreichbar."
+            case Ampel.ROT:
+                # Ticket #65: bewusst UNMISSVERSTAENDLICH und von GRAU
+                # (reines Leitungsproblem) unterscheidbar -- das ist ein
+                # Programmfehler, kein "wird beobachtet"/"nicht erreichbar".
+                return (
+                    "FritzBox-Ueberwachung ausgefallen (Programmfehler) -"
+                    " bitte das Programm neu starten."
+                )
 
     def ueberwachung_unterbrochen_seit_text(self) -> str | None:
         """``"seit HH:MM"`` seit dem letzten erfolgreichen Poll, oder ``None``.
@@ -649,6 +684,9 @@ _AMPEL_FARBEN: Final[dict[Ampel, tuple[int, int, int]]] = {
     Ampel.GRUEN: (46, 160, 67),
     Ampel.GELB: (219, 171, 9),
     Ampel.GRAU: (128, 128, 128),
+    # Ticket #65: kraeftiges Rot, deutlich von GELB/GRAU unterscheidbar --
+    # Programmfehler (toter Poll-Thread), nicht nur ein Leitungsproblem.
+    Ampel.ROT: (200, 35, 35),
 }
 _ICON_GROESSE = 64
 

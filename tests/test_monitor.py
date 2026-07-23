@@ -549,6 +549,37 @@ def test_tote_threads_werden_nicht_mehrfach_geloggt(tmp_path: Path) -> None:
     assert bereits_gemeldet == vor_zweitem_aufruf
 
 
+def test_tote_threads_melden_gibt_neu_erkannte_namen_zurueck(
+    tmp_path: Path,
+) -> None:
+    # Ticket #65: der Rueckgabewert erlaubt es Aufrufern (z. B. der GUI),
+    # gezielt auf den Tod EINES bestimmten Threads (hier "fritzbox") zu
+    # reagieren, ohne den Log-Text parsen zu muessen.
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+
+    def sofort_beendeter_thread() -> None:
+        return None
+
+    toter_thread = threading.Thread(
+        target=sofort_beendeter_thread, name="fritzbox"
+    )
+    toter_thread.start()
+    toter_thread.join()
+    monitor._threads = [toter_thread]  # noqa: SLF001
+
+    bereits_gemeldet: set[str] = set()
+    neu_tot = monitor.tote_threads_melden(bereits_gemeldet)  # noqa: SLF001
+    assert neu_tot == {"fritzbox"}
+
+    # Zweiter Aufruf: derselbe Thread ist bereits bekannt, daher NICHT
+    # erneut in der Rueckgabe (nur wirklich NEU erkannte Namen).
+    neu_tot_zweiter_aufruf = monitor.tote_threads_melden(  # noqa: SLF001
+        bereits_gemeldet
+    )
+    assert neu_tot_zweiter_aufruf == set()
+
+
 def test_lebender_thread_wird_nicht_gemeldet(tmp_path: Path) -> None:
     konfiguration = _konfiguration(tmp_path)
     monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
