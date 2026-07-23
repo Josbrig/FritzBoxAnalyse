@@ -62,6 +62,16 @@ Bereich). Fachlich relevant fuer Ticket #85 (WLAN-Kanalwechsel-Erkennung
 Ursache (manuelle Aenderung, Auto-Channel-Optimierung) -- die im Ticket-
 Text vorgegebene alleinige Nutzung von WLANConfiguration1 haette den
 eigentlichen DFS-Fall NICHT erfasst, deshalb bewusst zusaetzlich hier."""
+_HOMEPLUG_SERVICE = "X_AVM-DE_Homeplug1"
+"""Real an einer 7590 verifiziert (Ticket #86): existiert auch ohne
+angeschlossene Powerline-Adapter (liefert dann NewNumberOfEntries=0).
+WICHTIG: ``GetGenericDeviceEntry``/``GetSpecificDeviceEntry`` liefern
+KEINE Datenrate (anders als vom Ticket-Text angenommen) -- nur
+Geraete-Metadaten (``NewMACAddress``, ``NewActive``, ``NewName``,
+``NewModel``, ``NewUpdateAvailable``, ``NewUpdateSuccessful``), real per
+Introspektion der TR-064-Action-Argumente verifiziert. Ein Ruecksprache-
+Ticket klaert den weiteren Umgang mit dem urspruenglichen Datenraten-
+Ziel des Tickets."""
 
 
 class FritzboxFehler(Exception):
@@ -535,6 +545,46 @@ class FritzboxZugriff:
         ``None`` bei fehlendem Service/Action (z. B. reine 2,4-GHz-Boxen).
         """
         return self._wlan_kanal_fuer_service(_WLAN_SERVICE_5GHZ)
+
+    def homeplug_geraete(self) -> int:
+        """Anzahl angeschlossener Powerline-/Homeplug-Adapter (Ticket #86)
+        -- aktiviert die weitere Powerline-Diagnose nur, wenn tatsaechlich
+        Adapter im Einsatz sind (kein Fehlalarm bei Installationen ohne
+        Powerline). ``0`` bei fehlendem Service/Action ODER wenn keine
+        Geraete gemeldet werden -- beide Faelle sind fuer den Aufrufer
+        gleichwertig ("kein Powerline aktiv").
+
+        Real an einer 7590 verifiziert: der Service ``X_AVM-DE_Homeplug1``
+        existiert auch ganz ohne angeschlossene Adapter (liefert dann
+        ``NewNumberOfEntries=0``).
+        """
+        if _HOMEPLUG_SERVICE not in self._verbindung.services:
+            return 0
+        antwort = self._action(_HOMEPLUG_SERVICE, "GetNumberOfDeviceEntries")
+        if antwort is None:
+            return 0
+        return _als_int(antwort.get("NewNumberOfEntries")) or 0
+
+    def homeplug_geraet_details(self, index: int) -> dict[str, Any]:
+        """Metadaten eines einzelnen Powerline-Adapters (Ticket #86) ueber
+        ``X_AVM-DE_Homeplug1/GetGenericDeviceEntry``.
+
+        WICHTIG (real an einer 7590 per Introspektion der TR-064-Action-
+        Argumente verifiziert, da an dieser Box keine Adapter zum Live-
+        Testen angeschlossen sind): die Action liefert KEINE Datenrate --
+        entgegen der urspruenglichen Ticket-Annahme enthaelt die Antwort
+        nur Geraete-Metadaten (``NewMACAddress``, ``NewActive``,
+        ``NewName``, ``NewModel``, ``NewUpdateAvailable``,
+        ``NewUpdateSuccessful``). Ein Ruecksprache-Ticket klaert den
+        weiteren Umgang mit dem eigentlichen Datenraten-Ziel. Leeres Dict
+        bei fehlendem Service/Action.
+        """
+        if _HOMEPLUG_SERVICE not in self._verbindung.services:
+            return {}
+        antwort = self._action(
+            _HOMEPLUG_SERVICE, "GetGenericDeviceEntry", NewIndex=index
+        )
+        return antwort or {}
 
     def messwerte(self) -> FritzboxMesswerte:
         """Vollstaendiger Schnappschuss fuer einen Poll-Durchlauf."""

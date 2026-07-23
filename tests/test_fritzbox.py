@@ -500,3 +500,54 @@ def test_wlan_kanal_5ghz_none_ohne_service() -> None:
     zugriff = FritzboxZugriff(FakeVerbindung(DSL_ANTWORTEN))
     assert "WLANConfiguration2" not in zugriff._verbindung.services
     assert zugriff.wlan_kanal_5ghz() is None
+
+
+# -- Powerline-/Homeplug-Diagnose (Ticket #86) --------------------------------
+
+
+def test_homeplug_geraete_liefert_anzahl() -> None:
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("X_AVM-DE_Homeplug1", "GetNumberOfDeviceEntries")] = {
+        "NewNumberOfEntries": 2,
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    assert zugriff.homeplug_geraete() == 2
+
+
+def test_homeplug_geraete_null_ohne_service() -> None:
+    zugriff = FritzboxZugriff(FakeVerbindung(DSL_ANTWORTEN))
+    assert "X_AVM-DE_Homeplug1" not in zugriff._verbindung.services
+    assert zugriff.homeplug_geraete() == 0
+
+
+def test_homeplug_geraete_null_bei_keinen_geraeten() -> None:
+    # Realer Normalfall (verifiziert an einer 7590 ohne Powerline-Adapter).
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("X_AVM-DE_Homeplug1", "GetNumberOfDeviceEntries")] = {
+        "NewNumberOfEntries": 0,
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    assert zugriff.homeplug_geraete() == 0
+
+
+def test_homeplug_geraet_details_liefert_metadaten() -> None:
+    # Format wie per TR-064-Action-Introspektion an einer 7590 verifiziert
+    # -- KEINE Datenrate, nur Geraete-Metadaten.
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("X_AVM-DE_Homeplug1", "GetGenericDeviceEntry")] = {
+        "NewMACAddress": "AA:BB:CC:DD:EE:FF",
+        "NewActive": True,
+        "NewName": "FRITZ!Powerline 546E",
+        "NewModel": "FRITZ!Powerline 546E",
+        "NewUpdateAvailable": False,
+        "NewUpdateSuccessful": "Unknown",
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    details = zugriff.homeplug_geraet_details(0)
+    assert details["NewActive"] is True
+    assert details["NewName"] == "FRITZ!Powerline 546E"
+
+
+def test_homeplug_geraet_details_leer_ohne_service() -> None:
+    zugriff = FritzboxZugriff(FakeVerbindung(DSL_ANTWORTEN))
+    assert zugriff.homeplug_geraet_details(0) == {}
