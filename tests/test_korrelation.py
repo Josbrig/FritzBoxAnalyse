@@ -3,10 +3,12 @@
 from fritzboxanalyse.korrelation import (
     HANDLUNGSEMPFEHLUNG_SCHWELLE,
     KORRELATIONSFENSTER_S,
+    TREIBER_AUSSETZER_FENSTER_S,
     Ampel,
     korrelieren,
+    treiber_aussetzer_korrelieren,
 )
-from fritzboxanalyse.speicher import Ereignis, EreignisTyp
+from fritzboxanalyse.speicher import Ereignis, EreignisTyp, Messung
 
 T0 = "2026-07-19T20:00:00+00:00"
 
@@ -19,6 +21,16 @@ def e(typ: EreignisTyp, sekunden_versatz: float = 0.0) -> Ereignis:
         datetime.fromisoformat(T0) + timedelta(seconds=sekunden_versatz)
     ).astimezone(UTC).isoformat()
     return Ereignis(ts=ts, typ=typ, details={})
+
+
+def m(metrik: str, sekunden_versatz: float = 0.0, wert: float = 5.0) -> Messung:
+    """Erzeugt eine Messung ``sekunden_versatz`` Sekunden nach T0."""
+    from datetime import UTC, datetime, timedelta
+
+    ts = (
+        datetime.fromisoformat(T0) + timedelta(seconds=sekunden_versatz)
+    ).astimezone(UTC).isoformat()
+    return Messung(ts=ts, quelle="system", metrik=metrik, wert=wert)
 
 
 def test_kein_delta_ereignis_liefert_leeres_gesamtverdikt() -> None:
@@ -205,3 +217,68 @@ def test_einzelverdikte_sind_zeitlich_sortiert() -> None:
     )
     zeiten = [v.vorfall_ts for v in ergebnis.einzelverdikte]
     assert zeiten == sorted(zeiten)
+
+
+# -- Treiber-/Firmware-Aussetzer-Korrelation (Ticket #88) --------------------
+
+
+def test_treiber_aussetzer_findet_nahes_paar() -> None:
+    # Akzeptanzkriterium Ticket #88: ein WINDOWS_NETZWERK_EVENT und ein
+    # zeitlich nahes NIC-Discard-Ereignis -> ein Treffer.
+    ereignisse = [e(EreignisTyp.WINDOWS_NETZWERK_EVENT, 0.0)]
+    messungen = [m("nic_rx_discards_delta", 10.0)]
+    funde = treiber_aussetzer_korrelieren(ereignisse, messungen)
+    assert len(funde) == 1
+    assert funde[0]["nic_discard_metrik"] == "nic_rx_discards_delta"
+    assert funde[0]["abstand_s"] == 10.0
+
+
+def test_treiber_aussetzer_ignoriert_weit_entfernte_ereignisse() -> None:
+    # Akzeptanzkriterium Ticket #88: zeitlich weit auseinanderliegende
+    # Ereignisse -> kein Treffer.
+    ereignisse = [e(EreignisTyp.WINDOWS_NETZWERK_EVENT, 0.0)]
+    messungen = [m("nic_rx_discards_delta", TREIBER_AUSSETZER_FENSTER_S + 60.0)]
+    assert treiber_aussetzer_korrelieren(ereignisse, messungen) == []
+
+
+def test_treiber_aussetzer_genau_am_fensterrand_zaehlt() -> None:
+    ereignisse = [e(EreignisTyp.WINDOWS_NETZWERK_EVENT, 0.0)]
+    messungen = [m("nic_tx_discards_delta", TREIBER_AUSSETZER_FENSTER_S)]
+    funde = treiber_aussetzer_korrelieren(ereignisse, messungen)
+    assert len(funde) == 1
+
+
+def test_treiber_aussetzer_knapp_ausserhalb_fenster_kein_treffer() -> None:
+    ereignisse = [e(EreignisTyp.WINDOWS_NETZWERK_EVENT, 0.0)]
+    messungen = [m("nic_tx_discards_delta", TREIBER_AUSSETZER_FENSTER_S + 0.1)]
+    assert treiber_aussetzer_korrelieren(ereignisse, messungen) == []
+
+
+def test_treiber_aussetzer_ignoriert_andere_ereignistypen() -> None:
+    ereignisse = [e(EreignisTyp.RECONNECT, 0.0)]
+    messungen = [m("nic_rx_discards_delta", 1.0)]
+    assert treiber_aussetzer_korrelieren(ereignisse, messungen) == []
+
+
+def test_treiber_aussetzer_ignoriert_andere_metriken() -> None:
+    ereignisse = [e(EreignisTyp.WINDOWS_NETZWERK_EVENT, 0.0)]
+    messungen = [m("wlan_signal_pct", 1.0)]
+    assert treiber_aussetzer_korrelieren(ereignisse, messungen) == []
+
+
+def test_treiber_aussetzer_leere_eingaben_liefert_leer() -> None:
+    assert treiber_aussetzer_korrelieren([], []) == []
+
+
+def test_treiber_aussetzer_mehrere_windows_events_mehrere_nic_spitzen() -> None:
+    ereignisse = [
+        e(EreignisTyp.WINDOWS_NETZWERK_EVENT, 0.0),
+        e(EreignisTyp.WINDOWS_NETZWERK_EVENT, 1000.0),
+    ]
+    messungen = [
+        m("nic_rx_discards_delta", 5.0),
+        m("nic_tx_discards_delta", 1005.0),
+        m("nic_rx_discards_delta", 5000.0),  # zu weit von beiden Events entfernt
+    ]
+    funde = treiber_aussetzer_korrelieren(ereignisse, messungen)
+    assert len(funde) == 2

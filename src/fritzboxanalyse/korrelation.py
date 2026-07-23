@@ -16,15 +16,17 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Final
 
-from fritzboxanalyse.speicher import Ereignis, EreignisTyp
+from fritzboxanalyse.speicher import Ereignis, EreignisTyp, Messung
 
 __all__ = [
     "HANDLUNGSEMPFEHLUNG_SCHWELLE",
     "KORRELATIONSFENSTER_S",
+    "TREIBER_AUSSETZER_FENSTER_S",
     "Ampel",
     "EinzelVerdikt",
     "GesamtVerdikt",
     "korrelieren",
+    "treiber_aussetzer_korrelieren",
 ]
 
 KORRELATIONSFENSTER_S: Final[float] = 120.0
@@ -226,3 +228,68 @@ def _handlungsempfehlung(einzelverdikte: list[EinzelVerdikt]) -> str | None:
             " Dual-Stack beim Anbieter beantragen."
         )
     return None
+
+
+TREIBER_AUSSETZER_FENSTER_S: Final[float] = 30.0
+"""Zeitfenster, innerhalb dessen ein Windows-Netzwerkereignis und ein
+NIC-Discard-Anstieg als DASSELBE Ereignis gelten (Ticket #88) -- deutlich
+enger als ``KORRELATIONSFENSTER_S`` (120s), da hier beide Signale
+Symptome desselben technischen Vorgangs sind (z. B. ein Treiber-Reset
+loest sowohl das Windows-Event als auch verworfene Pakete quasi
+gleichzeitig aus), nicht wie bei ``korrelieren()`` ein Vorfall-Marker,
+der zeitversetzt zum eigentlichen Ereignis gesetzt werden kann."""
+
+_NIC_DISCARD_METRIKEN: Final[frozenset[str]] = frozenset(
+    {"nic_rx_discards_delta", "nic_tx_discards_delta"}
+)
+
+
+def treiber_aussetzer_korrelieren(
+    ereignisse: list[Ereignis], messungen: list[Messung]
+) -> list[dict[str, str | float]]:
+    """Fuehrt Windows-Netzwerkereignisse (Ticket B.2/#76) und NIC-Discard-
+    Anstiege (Ticket A.6/#72) zusammen (Ticket #88) -- reine
+    Interpretationsschicht, KEIN neuer Poll: sind beide Signale INNERHALB
+    von :data:`TREIBER_AUSSETZER_FENSTER_S` gleichzeitig auffaellig, ist
+    das ein starkes Indiz fuer eine Treiber-/Firmware-Ursache statt eines
+    Leitungsproblems -- beide Quellen liegen komplett auf der PC-Seite,
+    ein reines Leitungsproblem wuerde keinen NIC-Discard-Anstieg auf dem
+    Mess-PC selbst ausloesen.
+
+    ``ereignisse`` enthaelt (typischerweise das Ergebnis von
+    ``Speicher.ereignisse_lesen``) auch andere Ereignistypen -- nur
+    ``EreignisTyp.WINDOWS_NETZWERK_EVENT`` wird beruecksichtigt.
+    ``messungen`` enthaelt (typischerweise das Ergebnis von
+    ``Speicher.messungen_lesen``) auch andere Metriken -- nur
+    ``nic_rx_discards_delta``/``nic_tx_discards_delta`` werden
+    beruecksichtigt (das Delta-Speichermuster aus Ticket #72 schreibt
+    ohnehin nur bei einem tatsaechlichen Anstieg einen Messwert, jeder
+    vorhandene Messwert ist damit bereits eine "Spitze").
+
+    Gibt eine Liste von Fundstellen zurueck (kein Ersatz fuer die
+    Bericht-Integration, die ist ein separates, spaeteres Ticket), je
+    Fundstelle mit Zeitstempeln und Delta-Wert beider Quellen.
+    """
+    windows_events = [
+        e for e in ereignisse if e.typ is EreignisTyp.WINDOWS_NETZWERK_EVENT
+    ]
+    nic_spitzen = [m for m in messungen if m.metrik in _NIC_DISCARD_METRIKEN]
+
+    funde: list[dict[str, str | float]] = []
+    for event in windows_events:
+        event_zeit = _als_datetime(event.ts)
+        for spitze in nic_spitzen:
+            abstand = abs(
+                (event_zeit - _als_datetime(spitze.ts)).total_seconds()
+            )
+            if abstand <= TREIBER_AUSSETZER_FENSTER_S:
+                funde.append(
+                    {
+                        "windows_event_ts": event.ts,
+                        "nic_discard_ts": spitze.ts,
+                        "nic_discard_metrik": spitze.metrik,
+                        "nic_discard_wert": spitze.wert,
+                        "abstand_s": abstand,
+                    }
+                )
+    return funde
