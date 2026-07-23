@@ -243,7 +243,9 @@ class FritzboxZugriff:
                 " abgelehnt."
             ) from fehler
 
-    def _action(self, service: str, action: str) -> dict[str, Any] | None:
+    def _action(
+        self, service: str, action: str, **kwargs: Any
+    ) -> dict[str, Any] | None:
         """Fuehrt eine Action aus; ``None`` bei fehlender Action.
 
         Verbindungsfehler werden als :class:`FritzboxNichtErreichbar`
@@ -251,7 +253,7 @@ class FritzboxZugriff:
         kann der Monitor unterscheiden und passend anzeigen.
         """
         try:
-            return self._verbindung.call_action(service, action)
+            return self._verbindung.call_action(service, action, **kwargs)
         except FritzSecurityError as fehler:
             raise FritzboxRechteFehlt(
                 f"TR-064-Abruf {service}/{action} verweigert: dem Benutzer"
@@ -424,6 +426,44 @@ class FritzboxZugriff:
                 continue
             return adresse
         return None
+
+    def online_monitor(self) -> dict[str, list[int]] | None:
+        """Sekundengenaue Durchsatz-/QoS-Historie der letzten ~20s
+        (Ticket #78) -- trennt "Leitung tot" von "Leitung ueberlastet":
+        beides fuehlt sich fuer den Nutzer gleich an, hat aber
+        gegensaetzliche Handlungsempfehlungen.
+
+        Real an einer 7590 verifiziert: ``WANCommonInterfaceConfig1/
+        X_AVM-DE_GetOnlineMonitor`` mit ``NewSyncGroupIndex=0`` liefert
+        u. a. die Felder ``Newds_current_bps``/``Newus_current_bps``
+        (Durchsatz) und ``Newprio_realtime_bps`` (QoS-Prioritaetsklasse
+        "Echtzeit") als kommagetrennte 20-Werte-Strings. ``None`` bei
+        fehlendem Service/Action.
+        """
+        if _LINK_SERVICE not in self._verbindung.services:
+            return None
+        antwort = self._action(
+            _LINK_SERVICE, "X_AVM-DE_GetOnlineMonitor", NewSyncGroupIndex=0
+        )
+        if antwort is None:
+            return None
+        ergebnis: dict[str, list[int]] = {}
+        for feld in (
+            "Newds_current_bps",
+            "Newus_current_bps",
+            "Newprio_realtime_bps",
+            "Newprio_high_bps",
+            "Newprio_default_bps",
+            "Newprio_low_bps",
+        ):
+            roh = antwort.get(feld)
+            if not roh:
+                return None
+            try:
+                ergebnis[feld] = [int(wert) for wert in str(roh).split(",")]
+            except ValueError:
+                return None
+        return ergebnis
 
     def messwerte(self) -> FritzboxMesswerte:
         """Vollstaendiger Schnappschuss fuer einen Poll-Durchlauf."""
