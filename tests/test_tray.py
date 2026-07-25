@@ -258,8 +258,17 @@ def test_alle_ereignistypen_haben_alltagstext() -> None:
 # -- _neue_ereignisse_seit (Ticket #50, Regressionstests nach G10-Fund) -----
 
 
-def _eintrag(minute: int, typ: EreignisTyp = EreignisTyp.RECONNECT) -> EreignisEintrag:
-    return EreignisEintrag(datetime(2026, 7, 22, 10, minute, tzinfo=UTC), typ)
+def _eintrag(
+    minute: int, typ: EreignisTyp = EreignisTyp.RECONNECT, sequenz: int | None = None
+) -> EreignisEintrag:
+    # sequenz folgt standardmaessig der Minute (Ticket #105: reale
+    # TrayZustand-Sequenznummern sind monoton steigend mit der Meldereihen-
+    # folge, hier also konsistent mit der zeitlichen Reihenfolge der Tests).
+    return EreignisEintrag(
+        datetime(2026, 7, 22, 10, minute, tzinfo=UTC),
+        typ,
+        sequenz if sequenz is not None else minute,
+    )
 
 
 def test_neue_ereignisse_seit_ohne_bekannten_liefert_alles() -> None:
@@ -294,6 +303,27 @@ def test_neue_ereignisse_seit_bekannter_herausgefallen_liefert_alles() -> None:
     herausgefallen = _eintrag(0)
     aktuelle = [_eintrag(3), _eintrag(2), _eintrag(1)]
     assert _neue_ereignisse_seit(aktuelle, herausgefallen) == aktuelle
+
+
+def test_neue_ereignisse_seit_identischer_letzter_bekannter_mehrfach() -> None:
+    # Ticket #105, realer Vorfall (Bericht_2026-07-25_Funktionstest-DSL-
+    # Resync.md): mehrere Ereignisse desselben Typs zum EXAKT gleichen
+    # Zeitpunkt (moeglich bei schnell aufeinanderfolgenden TR-064-Befunden
+    # im selben Poll). Die alte, werte-basierte list.index()-Suche fand in
+    # diesem Fall den FALSCHEN (ersten von vorn gefundenen) Eintrag und
+    # verschluckte alle dazwischenliegenden neuen Ereignisse komplett.
+    zeitpunkt = datetime(2026, 7, 25, 16, 46, 32, tzinfo=UTC)
+    letzter_bekannter = EreignisEintrag(
+        zeitpunkt, EreignisTyp.STOERUNG_VERMUTET, sequenz=5
+    )
+    neu_resync = EreignisEintrag(zeitpunkt, EreignisTyp.RESYNC, sequenz=6)
+    # Identisch (zeitpunkt, typ) zu letzter_bekannter, aber spaeter gemeldet:
+    neu_identisch = EreignisEintrag(
+        zeitpunkt, EreignisTyp.STOERUNG_VERMUTET, sequenz=7
+    )
+    aktuelle = [neu_identisch, neu_resync, letzter_bekannter]
+    neue = _neue_ereignisse_seit(aktuelle, letzter_bekannter)
+    assert neue == [neu_identisch, neu_resync]
 
 
 def test_neue_ereignisse_seit_bleibt_korrekt_ueber_ereignislisten_max_hinaus() -> None:

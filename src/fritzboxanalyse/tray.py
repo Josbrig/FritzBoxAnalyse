@@ -205,10 +205,20 @@ def _mini_zeitstrahl_marker(
 
 @dataclass(frozen=True, slots=True)
 class EreignisEintrag:
-    """Ein einzelner Eintrag der Live-Ereignisliste (Ticket #50)."""
+    """Ein einzelner Eintrag der Live-Ereignisliste (Ticket #50).
+
+    ``sequenz`` (Ticket #105) ist eine monoton steigende, pro
+    ``TrayZustand``-Instanz eindeutige Nummer -- OHNE sie waeren zwei
+    Eintraege mit identischem ``(zeitpunkt, typ)`` (real beobachtet:
+    mehrere ``stoerung_vermutet`` binnen derselben Sekunde bei einem
+    DSL-Resync) nicht unterscheidbar. ``_neue_ereignisse_seit()`` verliess
+    sich vorher auf ``list.index()``, das bei solchen Duplikaten den
+    FALSCHEN (weil ersten von vorn gefundenen) Eintrag traf und dadurch
+    tatsaechlich neue Ereignisse aus der Live-Anzeige verschluckte."""
 
     zeitpunkt: datetime
     typ: EreignisTyp
+    sequenz: int = 0
 
     def alltagstext(self) -> str:
         """Uhrzeit + alltagssprachliche Beschreibung, z. B. ``"14:32 —
@@ -234,28 +244,42 @@ def _neue_ereignisse_seit(
     Reine Funktion (GUI-frei testbar), ausgelagert aus
     ``HauptFenster._ereignisliste_aktualisieren`` (Ticket #50). ``aktuelle``
     ist neueste-zuerst (wie :attr:`TrayZustand.juengste_ereignisse`
-    liefert). Vergleicht gegen den zuletzt bekannten Eintrag selbst, nicht
-    gegen eine Anzahl (G10-Selbstreview MR !37, echter Bug in der ersten
-    Fassung): sobald :data:`EREIGNISLISTE_MAX` erreicht ist, faellt bei
-    jedem neuen Ereignis ein altes aus der zugrundeliegenden ``deque``
-    heraus -- die Gesamtlaenge von ``juengste_ereignisse`` bleibt dann
-    konstant, obwohl tatsaechlich ein neues Ereignis dazukam. Ein reiner
-    Laengenvergleich haette die Liste ab diesem Punkt fuer immer
+    liefert). Vergleicht gegen die ``sequenz`` des zuletzt bekannten
+    Eintrags, nicht gegen eine Anzahl (G10-Selbstreview MR !37, echter Bug
+    in der ersten Fassung): sobald :data:`EREIGNISLISTE_MAX` erreicht ist,
+    faellt bei jedem neuen Ereignis ein altes aus der zugrundeliegenden
+    ``deque`` heraus -- die Gesamtlaenge von ``juengste_ereignisse`` bleibt
+    dann konstant, obwohl tatsaechlich ein neues Ereignis dazukam. Ein
+    reiner Laengenvergleich haette die Liste ab diesem Punkt fuer immer
     eingefroren.
+
+    **Sequenznummer statt Werte-Vergleich (Ticket #105):** Die fruehere
+    Fassung suchte ``letzter_bekannter`` per ``list.index()`` -- das
+    vergleicht ``EreignisEintrag`` nach WERT (``zeitpunkt``, ``typ``).
+    Treten binnen kurzer Zeit mehrere Ereignisse desselben Typs zum
+    exakt gleichen Zeitpunkt auf (real beobachtet: mehrere
+    ``stoerung_vermutet`` binnen derselben Sekunde bei einem echten
+    DSL-Resync, siehe Bericht_2026-07-25_Funktionstest-DSL-Resync.md),
+    fand ``index()`` den FALSCHEN (naemlich den ersten von vorn
+    gefundenen, waehrend ``aktuelle`` neueste-zuerst sortiert ist)
+    identisch aussehenden Eintrag und verschluckte dadurch alle
+    dazwischenliegenden tatsaechlich neuen Ereignisse aus der Live-
+    Anzeige -- der Mini-Zeitstrahl war davon NICHT betroffen, da er bei
+    jedem Tick komplett neu gezeichnet wird statt inkrementell zu
+    vergleichen.
     """
     if not aktuelle:
         return []
     if letzter_bekannter is None:
         return aktuelle
-    try:
-        position = aktuelle.index(letzter_bekannter)
-    except ValueError:
-        # Letzter bekannter Eintrag ist aus der deque herausgefallen (mehr
-        # als EREIGNISLISTE_MAX neue Ereignisse seit dem letzten Tick) --
-        # alle aktuellen Eintraege sind dann neu gegenueber dem, was die
-        # GUI zuletzt gesehen hat.
+    neue = [e for e in aktuelle if e.sequenz > letzter_bekannter.sequenz]
+    if len(neue) == len(aktuelle):
+        # letzter_bekannter kommt in aktuelle gar nicht mehr vor (mehr als
+        # EREIGNISLISTE_MAX neue Ereignisse seit dem letzten Tick, oder er
+        # ist aus der deque herausgefallen) -- alle aktuellen Eintraege
+        # sind dann neu gegenueber dem, was die GUI zuletzt gesehen hat.
         return aktuelle
-    return aktuelle[:position]
+    return neue
 
 
 def _zeilen_mit_datumstrennzeilen(
@@ -344,6 +368,7 @@ class TrayZustand:
     _ereignisse: deque[EreignisEintrag] = field(
         default_factory=lambda: deque(maxlen=EREIGNISLISTE_MAX), init=False
     )
+    _naechste_ereignis_sequenz: int = field(default=0, init=False)
     _poll_thread_tot: bool = field(default=False, init=False)
 
     def poll_erfolgreich(self) -> None:
@@ -371,7 +396,10 @@ class TrayZustand:
         Hauptfenster wird er jetzt zusaetzlich gebraucht.
         """
         self._letzte_auffaelligkeit = self.jetzt()
-        self._ereignisse.appendleft(EreignisEintrag(self.wanduhr(), typ))
+        self._ereignisse.appendleft(
+            EreignisEintrag(self.wanduhr(), typ, self._naechste_ereignis_sequenz)
+        )
+        self._naechste_ereignis_sequenz += 1
 
     @property
     def juengste_ereignisse(self) -> list[EreignisEintrag]:
@@ -1374,10 +1402,14 @@ class HauptFenster:
             )
             return
         # Neueste zuerst, wie juengste_ereignisse es auch liefert -- Liste
-        # kommt bereits chronologisch aufsteigend aus der DB.
+        # kommt bereits chronologisch aufsteigend aus der DB. sequenz zaehlt
+        # hier nur INNERHALB dieser einmaligen Anzeige hoch (Ticket #105) --
+        # dieser Pfad vergleicht nie gegen TrayZustand._naechste_ereignis_
+        # sequenz, da _ereignisliste_letzter_bekannter erst beim naechsten
+        # periodischen Tick gesetzt wird, nicht hier.
         neueste_zuerst = [
-            EreignisEintrag(datetime.fromisoformat(e.ts), e.typ)
-            for e in reversed(ereignisse)
+            EreignisEintrag(datetime.fromisoformat(e.ts), e.typ, i)
+            for i, e in enumerate(reversed(ereignisse))
         ]
         # naechstes_bekanntes_datum=None: die Listbox ist an dieser Stelle
         # noch leer, es gibt also keinen bereits vorhandenen Eintrag, gegen
