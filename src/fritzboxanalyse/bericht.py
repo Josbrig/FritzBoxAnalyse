@@ -8,11 +8,13 @@ Dateisystemzugriff testbar bleibt. Das eigentliche Verdrahten mit dem
 Tray-Knopf, Schreiben auf den Desktop und Öffnen im Standardbrowser ist
 Ticket #31 vorbehalten (siehe dortige Akzeptanzkriterien).
 
-Aufbau (KONZEPT.md §6.3): Gesamt-Verdikt in Alltagssprache, Zeitstrahl je
-Zeitstrahl als SVG (markierter Nutzungszeitraum als Balken, Vorfall-Marker als runde
-Marker, alle Leitungs-Ereignisse als quadratische Marker darüber —
-unabhängig von der Korrelation, damit die volle Leitungshistorie sichtbar
-bleibt), Tabelle der Einzel-Verdikte, einklappbarer Rohdaten-Anhang.
+Aufbau (KONZEPT.md v2.11 §6.3): Gesamt-Verdikt in Alltagssprache,
+Zeitstrahl als SVG (markierter Nutzungszeitraum als Balken; bewertete
+Leitungs-Ereignisse als quadratische Marker — ereignisgetrieben seit
+Ticket #98, eigenständig ohne jeden Marker; Störungs-Marker als eigene
+dreieckige Annotations-Reihe darüber, Ticket #100 — rein visueller
+Hinweis OHNE Einfluss auf Ampel/Klartext), Tabelle der Einzel-Verdikte,
+einklappbarer Rohdaten-Anhang.
 Große Messreihen (beobachtet: >58000 Ping-Messwerte an einem Tag) werden
 im Anhang als Statistik (Min/Max/Median/Mittelwert) statt als volle
 Tabelle dargestellt, sonst wäre der Bericht als Datei unbrauchbar groß.
@@ -127,10 +129,20 @@ def ueberwachungsluecken_finden(
 _ZEITSTRAHL_HOEHE = 170
 _ZEITSTRAHL_BALKEN_Y = 30
 _ZEITSTRAHL_LEITUNG_Y = 12
+_ZEITSTRAHL_MARKER_Y = 21
 _ZEITSTRAHL_ACHSE_Y = 70
 _ZEITSTRAHL_LUECKE_Y = 60
 _ZEITSTRAHL_QUALITAET_Y = 100
 _ZEITSTRAHL_QUALITAET_HOEHE = 40
+
+_MARKER_FARBE = "#546e7a"
+"""Eigene Farbe fuer Stoerungs-Marker (Ticket #100, KONZEPT.md §5.4/§6.3):
+neutrales Blaugrau, bewusst optisch abgesetzt von den bewerteten
+Leitungs-Ereignissen (_LEITUNGSEREIGNIS_FARBE = #6a1b9a, Violett) und den
+Vorfall-Verdikten (_AMPEL_FARBEN, Rot/Gelb/Gruen) -- Marker sind seit
+v2.11 ein reiner visueller Hinweis ohne Einfluss auf Ampel/Klartext und
+duerfen deshalb weder wie ein Befund noch wie ein Leitungs-Ereignis
+aussehen."""
 
 # Mindestabstand (SVG-Einheiten) einer Stundenmarke vom rechten Rand, ab dem
 # sie ausgelassen wird -- verhindert eine Ueberlappung mit der rechtsbuendigen
@@ -148,6 +160,15 @@ _LEITUNGSEREIGNIS_BESCHRIFTUNG: dict[str, str] = {
     "ping_verlust_lan": "Ping-Verlust (Heimnetz)",
     "latenzspitze": "Latenzspitze",
 }
+
+_MARKER_BESCHRIFTUNG: dict[str, str] = {
+    "stoerung_manuell": "Störung vom Nutzer markiert",
+    "stoerung_vermutet": "Automatischer Störungsverdacht",
+}
+"""Ticket #100 -- Stoerungs-Marker sind seit KONZEPT.md v2.11 §5.4 ein
+rein visueller Hinweis, kein Befund; die Beschriftung formuliert das
+entsprechend zurueckhaltend ("markiert"/"Verdacht"), nicht wie ein
+bestaetigtes Ereignis."""
 
 
 _ZEITSTRAHL_MARKEN_ZIEL_ANZAHL = 12
@@ -237,10 +258,12 @@ unterhalb dessen sie zu einem Sammel-Marker zusammengefasst werden (Ticket
 angrenzende/ueberlappende Marker zusammenfassen, klar getrennte aber nicht."""
 
 
-def _leitungsereignisse_clustern(
-    leitungs_ereignisse: list[Ereignis], x: Callable[[str], float]
+def _ereignisse_clustern(
+    ereignisse: list[Ereignis],
+    x: Callable[[str], float],
+    beschriftung: Callable[[Ereignis], str],
 ) -> list[tuple[float, int, list[str]]]:
-    """Gruppiert dicht beieinanderliegende Leitungsereignisse zu Clustern.
+    """Gruppiert dicht beieinanderliegende Ereignisse zu Clustern.
 
     Reine Funktion (GUI-/SVG-frei testbar). Liefert
     (x-Position, Anzahl, Beschriftungen)-Tupel, sortiert nach x-Position.
@@ -250,35 +273,45 @@ def _leitungsereignisse_clustern(
     Cluster zugeschlagen -- dieselbe Grundidee wie
     :func:`ueberwachungsluecken_finden`, hier auf raeumliche statt
     zeitliche Naehe angewendet.
+
+    Verallgemeinert aus der urspruenglich leitungsereignis-spezifischen
+    Funktion (Ticket #100): dieselbe Clustering-Logik wird jetzt auch fuer
+    die Stoerungs-Marker-Reihe verwendet, um Code-Duplikation zu
+    vermeiden -- der Beschriftungs-Callback macht sie fuer beide
+    Ereigniskategorien wiederverwendbar.
     """
-    if not leitungs_ereignisse:
+    if not ereignisse:
         return []
     positionen = sorted(
-        (
-            (
-                x(e.ts),
-                _LEITUNGSEREIGNIS_BESCHRIFTUNG.get(e.typ.value, e.typ.value),
-            )
-            for e in leitungs_ereignisse
-        ),
+        ((x(e.ts), beschriftung(e)) for e in ereignisse),
         key=lambda paar: paar[0],
     )
     cluster: list[tuple[float, int, list[str]]] = []
     cluster_start_x, erste_beschriftung = positionen[0]
     cluster_xe = [cluster_start_x]
     cluster_beschriftungen = [erste_beschriftung]
-    for xp, beschriftung in positionen[1:]:
+    for xp, beschriftung_text in positionen[1:]:
         if xp - cluster_xe[-1] <= _MARKER_CLUSTER_ABSTAND:
             cluster_xe.append(xp)
-            cluster_beschriftungen.append(beschriftung)
+            cluster_beschriftungen.append(beschriftung_text)
         else:
             mitte = sum(cluster_xe) / len(cluster_xe)
             cluster.append((mitte, len(cluster_xe), cluster_beschriftungen))
             cluster_xe = [xp]
-            cluster_beschriftungen = [beschriftung]
+            cluster_beschriftungen = [beschriftung_text]
     mitte = sum(cluster_xe) / len(cluster_xe)
     cluster.append((mitte, len(cluster_xe), cluster_beschriftungen))
     return cluster
+
+
+def _leitungsereignisse_clustern(
+    leitungs_ereignisse: list[Ereignis], x: Callable[[str], float]
+) -> list[tuple[float, int, list[str]]]:
+    return _ereignisse_clustern(
+        leitungs_ereignisse,
+        x,
+        lambda e: _LEITUNGSEREIGNIS_BESCHRIFTUNG.get(e.typ.value, e.typ.value),
+    )
 
 
 def _korrelationsfenster_bereiche(
@@ -319,13 +352,20 @@ def _zeitstrahl_svg(
 ) -> str:
     ueberwachungsluecken = ueberwachungsluecken or []
     qualitaet_messungen = qualitaet_messungen or []
-    if not sitzungen and not ueberwachungsluecken and not qualitaet_messungen:
+    if (
+        not sitzungen
+        and not ueberwachungsluecken
+        and not qualitaet_messungen
+        and not leitungs_ereignisse
+        and not verdikt.marker
+    ):
         return "<p>Keine markierten Nutzungszeitraeume im Auswertungszeitraum.</p>"
     zeiten = [_als_datetime(s.start) for s in sitzungen] + [
         _als_datetime(s.ende) for s in sitzungen if s.ende
     ]
     zeiten += [_als_datetime(v.vorfall_ts) for v in verdikt.einzelverdikte]
     zeiten += [_als_datetime(e.ts) for e in leitungs_ereignisse]
+    zeiten += [_als_datetime(ma.ts) for ma in verdikt.marker]
     zeiten += [beginn for beginn, _ in ueberwachungsluecken]
     zeiten += [ende for _, ende in ueberwachungsluecken]
     zeiten += [_als_datetime(m.ts) for m in qualitaet_messungen]
@@ -384,10 +424,11 @@ def _zeitstrahl_svg(
             f' fill="{farbe}" opacity="{deckkraft}"><title>{titel}</title></circle>'
         )
     # Leitungs-Ereignisse als eigene Marker-Reihe oberhalb der
-    # Vorfall-Marker (KONZEPT.md §6.3: "Leitungs-Ereignisse als Marker
-    # darueber") -- unabhaengig davon, ob sie mit einem Vorfall-Marker
-    # korreliert wurden, damit der Leser die gesamte Leitungshistorie sieht.
-    # Dicht beieinanderliegende Ereignisse werden geclustert (Ticket #60):
+    # Vorfall-Verdikt-Kreise (KONZEPT.md §6.3) -- alle Leitungs-Ereignisse
+    # werden gezeigt, unabhaengig davon, welche davon zu einem Einzel-
+    # Verdikt gebuendelt wurden (Ticket #98), damit der Leser die gesamte
+    # Leitungshistorie sieht. Dicht beieinanderliegende Ereignisse werden
+    # geclustert (Ticket #60):
     # bei einem Mehrwochen-Zeitraum liegen mehrere Ereignisse eines Abends
     # oft auf denselben/benachbarte Pixel und wuerden sonst ununterscheidbar
     # uebereinander liegen.
@@ -411,6 +452,40 @@ def _zeitstrahl_svg(
             )
             teile.append(
                 f'<text x="{xp:.1f}" y="{_ZEITSTRAHL_LEITUNG_Y + 4}"'
+                f' text-anchor="middle" fill="white" font-size="8">{anzahl}</text>'
+            )
+    # Stoerungs-Marker als eigene Reihe zwischen Leitungs-Ereignissen und
+    # Vorfall-Verdikten (Ticket #100, KONZEPT.md v2.11 §5.4/§6.3): rein
+    # visueller Hinweis "hier vermutet ein Mensch/das Tool automatisch eine
+    # Stoerung" -- OHNE Einfluss auf die darunter liegenden Verdikte. Ein
+    # Dreieck statt Kreis/Quadrat haelt die Form bewusst von den bewerteten
+    # Reihen optisch getrennt, damit der Marker nicht mit einem Befund
+    # verwechselt wird. Dieselbe Clustering-Logik wie bei den
+    # Leitungs-Ereignissen (Ticket #60).
+    for xp, anzahl, beschriftungen in _ereignisse_clustern(
+        list(verdikt.marker),
+        x,
+        lambda e: _MARKER_BESCHRIFTUNG.get(e.typ.value, e.typ.value),
+    ):
+        if anzahl == 1:
+            titel = html.escape(beschriftungen[0])
+            teile.append(
+                f'<polygon points="{xp:.1f},{_ZEITSTRAHL_MARKER_Y - 4}'
+                f" {xp - 4:.1f},{_ZEITSTRAHL_MARKER_Y + 3}"
+                f' {xp + 4:.1f},{_ZEITSTRAHL_MARKER_Y + 3}"'
+                f' fill="{_MARKER_FARBE}"><title>{titel}</title></polygon>'
+            )
+        else:
+            titel = html.escape(f"{anzahl} Markierungen: " + ", ".join(beschriftungen))
+            teile.append(
+                f'<polygon points="{xp:.1f},{_ZEITSTRAHL_MARKER_Y - 6}'
+                f" {xp - 6:.1f},{_ZEITSTRAHL_MARKER_Y + 4}"
+                f' {xp + 6:.1f},{_ZEITSTRAHL_MARKER_Y + 4}"'
+                f' fill="{_MARKER_FARBE}" stroke="white" stroke-width="1">'
+                f"<title>{titel}</title></polygon>"
+            )
+            teile.append(
+                f'<text x="{xp:.1f}" y="{_ZEITSTRAHL_MARKER_Y + 3}"'
                 f' text-anchor="middle" fill="white" font-size="8">{anzahl}</text>'
             )
     # Ueberwachungsluecken als graue Balken zwischen Leitungsereignissen und
@@ -673,7 +748,7 @@ def _verdikt_tabelle(verdikt: GesamtVerdikt) -> str:
     gemessen" -- beide bleiben eigene, unabhaengige Abschnitte im Bericht.
     """
     if not verdikt.einzelverdikte:
-        return "<p>Keine Vorfall-Marker im Auswertungszeitraum.</p>"
+        return "<p>Keine Vorfälle im Auswertungszeitraum aufgezeichnet.</p>"
     gruene = [v for v in verdikt.einzelverdikte if v.ampel == Ampel.GRUEN]
     auffaellige = [v for v in verdikt.einzelverdikte if v.ampel != Ampel.GRUEN]
     zeilen = "".join(_verdikt_zeile(v) for v in auffaellige)
@@ -783,12 +858,14 @@ def _gesamt_verdikt_text(verdikt: GesamtVerdikt) -> str:
     """Mindestens zwei Saetze Alltagssprache (KONZEPT.md §6.3): der
     Kernverdikt-Klartext (kann selbst schon mehrsaetzig sein) gefolgt von
     einem zusaetzlichen Satz, der ihn in die Gesamtzahl der aufgezeichneten
-    Vorfall-Marker einordnet."""
+    Vorfaelle einordnet. Seit Ticket #98 entstehen Vorfaelle direkt aus
+    Leitungs-Ereignissen, nicht mehr aus Stoerungs-Markern -- der Text
+    unten spricht daher bewusst nicht mehr von "markieren"."""
     if verdikt.mehrheitsbild is None:
         return (
-            "Es wurden keine Vorfaelle aufgezeichnet — es gibt noch"
-            " nichts auszuwerten. Sobald eine Stoerung markiert wurde,"
-            " erscheint hier ein Verdikt."
+            "Es wurden keine Vorfaelle aufgezeichnet — die Leitung war im"
+            " Auswertungszeitraum durchgehend stabil, sofern die"
+            " Ueberwachung lief."
         )
     passendes = next(
         (v for v in verdikt.einzelverdikte if v.ampel == verdikt.mehrheitsbild),
@@ -876,6 +953,7 @@ def _zeitstrahl_legende(
     hat_sitzungen: bool,
     hat_einzelverdikte: bool,
     hat_leitungs_ereignisse: bool,
+    hat_marker: bool,
     hat_ueberwachungsluecken: bool,
     hat_qualitaet: bool,
 ) -> str:
@@ -903,13 +981,13 @@ def _zeitstrahl_legende(
             "</span>Markierter Nutzungszeitraum"
         )
     if hat_einzelverdikte:
+        # Seit Ticket #98 entsteht nie mehr ein gruenes Einzelverdikt (jedes
+        # Cluster enthaelt per Aufbau mindestens einen auffaelligen Treffer)
+        # -- die Legende nennt deshalb nur noch gelb/rot.
         eintraege.append(
             '<span style="display:inline-block;width:12px;height:12px;'
-            "border-radius:50%;background:#2e7d32;vertical-align:middle;"
-            'margin-right:4px;"></span>Vorfall-Verdikt: grün = Leitung stabil, '
-            '<span style="display:inline-block;width:12px;height:12px;'
             "border-radius:50%;background:#dbab09;vertical-align:middle;"
-            'margin:0 4px;"></span>gelb = Auffälligkeit, '
+            'margin-right:4px;"></span>Vorfall-Verdikt: gelb = Auffälligkeit, '
             '<span style="display:inline-block;width:12px;height:12px;'
             "border-radius:50%;background:#c62828;vertical-align:middle;"
             'margin-left:4px;"></span>rot = Leitung/Provider-Problem'
@@ -921,6 +999,17 @@ def _zeitstrahl_legende(
             'margin-right:4px;"></span>Leitungs-Ereignis (Reconnect/Resync/'
             "Fehler-Burst/Ping-Verlust/Latenzspitze) — Zahl im Marker: "
             "mehrere Ereignisse dicht beieinander"
+        )
+    if hat_marker:
+        # Ticket #100: rein visueller Hinweis, bewusst NICHT als Befund
+        # formuliert -- "markiert"/"Verdacht" statt "Stoerung".
+        eintraege.append(
+            '<span style="display:inline-block;width:0;height:0;'
+            f"border-left:6px solid transparent;border-right:6px solid"
+            f' transparent;border-bottom:9px solid {_MARKER_FARBE};'
+            'vertical-align:middle;margin-right:4px;"></span>'
+            "Störungs-Marker (vom Nutzer gesetzt oder automatisch) —"
+            " reiner Hinweis, ohne Einfluss auf das Verdikt"
         )
     if hat_ueberwachungsluecken:
         eintraege.append(
@@ -954,11 +1043,13 @@ def erzeuge_bericht(
 
     ``leitungs_ereignisse`` sind alle Leitungs-Ereignisse (Reconnect,
     Resync, Fehler-Burst, Ping-Verlust, Latenzspitze) im Auswertungs-
-    zeitraum — unabhaengig davon, ob sie mit einem Vorfall-Marker
-    korrelieren; sie erscheinen im Zeitstrahl als eigene Marker-Reihe
-    (KONZEPT.md §6.3). Vorfall-Marker (``stoerung_manuell``/
-    ``stoerung_vermutet``) gehoeren dort nicht hinein, da sie bereits ueber
-    ``verdikt.einzelverdikte`` abgedeckt sind.
+    zeitraum; sie erscheinen im Zeitstrahl als eigene Marker-Reihe
+    (KONZEPT.md §6.3), unabhaengig davon, welche davon zu einem
+    Einzel-Verdikt gebuendelt wurden (Ticket #98). Stoerungs-Marker
+    (``stoerung_manuell``/``stoerung_vermutet``) kommen ueber
+    ``verdikt.marker`` (Ticket #100) und erscheinen als eigene, dritte
+    Reihe -- rein visueller Hinweis, OHNE Einfluss auf
+    ``verdikt.einzelverdikte``.
 
     ``poll_erfolg_messungen`` (Ticket #52/#56) sind die Herzschlag-
     Messwerte aus ``monitor.py`` (Ticket #54) -- daraus werden Ueber-
@@ -995,6 +1086,7 @@ def erzeuge_bericht(
         hat_sitzungen=bool(sitzungen),
         hat_einzelverdikte=bool(verdikt.einzelverdikte),
         hat_leitungs_ereignisse=bool(leitungs_ereignisse),
+        hat_marker=bool(verdikt.marker),
         hat_ueberwachungsluecken=bool(ueberwachungsluecken),
         hat_qualitaet=bool(qualitaet_messungen),
     )
