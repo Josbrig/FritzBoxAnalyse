@@ -22,7 +22,6 @@ wirklich ausbleibt -- deterministisch unabhaengig von Systemlast.
 import socket
 import threading
 import time
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -1075,20 +1074,59 @@ def test_system_schleife_speichert_tcp_retransmit_delta(
 # -- Windows-Ereignisprotokoll als Zweitquelle (Ticket #76) ------------------
 
 
-def test_windows_netzwerk_events_lesen_parst_zeilen(
+def test_windows_netzwerk_events_lesen_parst_json_mit_record_id(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     ausgabe = (
-        "Netzwerkstatus\xe4nderung ausgel\xf6st\r\n"
-        "\tNeues Internetverbindungsprofil: false\r\n"
+        '[{"RecordId":101,"Message":"Netzwerkstatus\xe4nderung ausgel\xf6st"},'
+        '{"RecordId":102,"Message":"Verbindung wiederhergestellt"}]'
     ).encode("cp850")
     monkeypatch.setattr(
         monitor_modul.subprocess,
         "run",
         lambda *a, **kw: _FakeCompletedProcess(ausgabe),
     )
-    zeilen = _windows_netzwerk_events_lesen(datetime.now(UTC))
-    assert len(zeilen) == 2
+    events = _windows_netzwerk_events_lesen(0)
+    assert events == [
+        (101, "Netzwerkstatus\xe4nderung ausgel\xf6st"),
+        (102, "Verbindung wiederhergestellt"),
+    ]
+
+
+def test_windows_netzwerk_events_lesen_einzelnes_objekt_ohne_array(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # ConvertTo-Json liefert bei genau einem Treffer ein einzelnes Objekt
+    # statt eines Arrays mit einem Element -- PowerShell-Eigenheit.
+    ausgabe = b'{"RecordId":42,"Message":"Einzelereignis"}'
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(ausgabe),
+    )
+    assert _windows_netzwerk_events_lesen(0) == [(42, "Einzelereignis")]
+
+
+def test_windows_netzwerk_events_lesen_dedupliziert_ueber_record_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Ticket #95: Get-WinEvent liefert bei ueberlappenden StartTime-Fenstern
+    # denselben Eintrag erneut zurueck (hier simuliert, indem der Fake
+    # bewusst auch RecordId 101 <= seit_record_id im Rueckgabewert enthaelt,
+    # wie es ein zu grosszuegiger Zeitfilter tun wuerde). Der Aufrufer filtert
+    # bereits per Where-Object im PowerShell-Kommando; dieser Test bindet nur
+    # das Python-seitige Parsing ab, das Kommando selbst wird unten geprueft.
+    ausgabe = b'[{"RecordId":103,"Message":"Neues Ereignis"}]'
+    aufgerufenes_kommando: list[str] = []
+
+    def fake_run(befehl, **kw):
+        aufgerufenes_kommando.append(befehl[-1])
+        return _FakeCompletedProcess(ausgabe)
+
+    monkeypatch.setattr(monitor_modul.subprocess, "run", fake_run)
+    events = _windows_netzwerk_events_lesen(102)
+    assert events == [(103, "Neues Ereignis")]
+    assert "-gt 102" in aufgerufenes_kommando[0]
 
 
 def test_windows_netzwerk_events_lesen_ohne_treffer_liefert_leer(
@@ -1102,7 +1140,18 @@ def test_windows_netzwerk_events_lesen_ohne_treffer_liefert_leer(
         "run",
         lambda *a, **kw: _FakeCompletedProcess(b""),
     )
-    assert _windows_netzwerk_events_lesen(datetime.now(UTC)) == []
+    assert _windows_netzwerk_events_lesen(0) == []
+
+
+def test_windows_netzwerk_events_lesen_ungueltiges_json_liefert_leer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(b"kein-json"),
+    )
+    assert _windows_netzwerk_events_lesen(0) == []
 
 
 def test_windows_netzwerk_events_lesen_timeout_liefert_leer(
@@ -1112,7 +1161,7 @@ def test_windows_netzwerk_events_lesen_timeout_liefert_leer(
         raise monitor_modul.subprocess.TimeoutExpired(cmd="x", timeout=20)
 
     monkeypatch.setattr(monitor_modul.subprocess, "run", wirft_timeout)
-    assert _windows_netzwerk_events_lesen(datetime.now(UTC)) == []
+    assert _windows_netzwerk_events_lesen(0) == []
 
 
 def test_system_schleife_speichert_windows_events_nach_intervall(
@@ -1128,7 +1177,7 @@ def test_system_schleife_speichert_windows_events_nach_intervall(
     monkeypatch.setattr(
         monitor_modul,
         "_windows_netzwerk_events_lesen",
-        lambda seit: ["Testereignis A"],
+        lambda seit_record_id: [(1, "Testereignis A")],
     )
     konfiguration = _konfiguration(tmp_path)
     monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())

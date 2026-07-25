@@ -23,7 +23,7 @@ import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from fritzboxanalyse.ereignisse import (
@@ -498,11 +498,23 @@ def _pathping_und_port_analyse(
     return ergebnis
 
 
-def _windows_netzwerk_events_lesen(seit: datetime) -> list[str]:
-    """Liest Windows-Netzwerkereignisse seit ``seit`` (Ticket #76) --
-    unabhaengige Zweitquelle: "hat Windows selbst einen Link-Verlust zur
-    exakt gleichen Zeit gesehen?" (CLAUDE.md-Regel: angezeigten Zustand
-    gegen echte Systemrealitaet verifizieren).
+def _windows_netzwerk_events_lesen(
+    seit_record_id: int,
+) -> list[tuple[int, str]]:
+    """Liest Windows-Netzwerkereignisse mit ``RecordId`` > ``seit_record_id``
+    (Ticket #76) -- unabhaengige Zweitquelle: "hat Windows selbst einen
+    Link-Verlust zur exakt gleichen Zeit gesehen?" (CLAUDE.md-Regel:
+    angezeigten Zustand gegen echte Systemrealitaet verifizieren).
+
+    Dedupliziert ueber ``RecordId`` statt ueber einen Zeitstempel (Ticket
+    #95): ``Get-WinEvent -FilterHashtable @{StartTime=...}`` liefert bei
+    ueberlappenden Fenstern denselben Log-Eintrag erneut, wenn er auf die
+    Startsekunde des naechsten Polls faellt. ``RecordId`` ist im Windows-
+    Ereignisprotokoll pro Log strikt monoton und eindeutig, ein Nachlade-
+    Fenster anhand der zuletzt gesehenen ``RecordId`` ist daher exakt statt
+    naeherungsweise. Ein zusaetzlicher Zeitfilter (letzte 24 h) begrenzt
+    die Abfragekosten beim allerersten Poll (``seit_record_id == 0``), ohne
+    fuer die Deduplizierung selbst massgeblich zu sein.
 
     Real auf ENTWICKLUNGSRECHNER verifiziert: ``Get-WinEvent`` wirft bei KEINEM
     Treffer im Zeitraum eine terminierende Exception (auch mit try/catch
@@ -513,12 +525,16 @@ def _windows_netzwerk_events_lesen(seit: datetime) -> list[str]:
     geprueft, da PowerShell Fehlertexte darin auch bei harmlosen "keine
     Treffer"-Faellen schreiben kann.
     """
-    zeitstempel = seit.strftime("%Y-%m-%dT%H:%M:%S")
+    vor_24h = (datetime.now(UTC) - timedelta(hours=24)).strftime(
+        "%Y-%m-%dT%H:%M:%S"
+    )
     kommando = (
         "try { Get-WinEvent -FilterHashtable @{LogName="
         "'Microsoft-Windows-NetworkProfile/Operational'; StartTime="
-        f"'{zeitstempel}'}} -ErrorAction Stop |"
-        " Select-Object -ExpandProperty Message } catch {}"
+        f"'{vor_24h}'}} -ErrorAction Stop |"
+        f" Where-Object {{ $_.RecordId -gt {seit_record_id} }} |"
+        " Select-Object RecordId, Message | ConvertTo-Json -Compress }"
+        " catch {}"
     )
     try:
         ergebnis = subprocess.run(  # noqa: S603 - festes Kommando, shell=False
@@ -535,8 +551,30 @@ def _windows_netzwerk_events_lesen(seit: datetime) -> list[str]:
         )
     except (OSError, subprocess.TimeoutExpired):
         return []
-    ausgabe = dekodiere_konsolenausgabe(ergebnis.stdout)
-    return [zeile for zeile in ausgabe.splitlines() if zeile.strip()]
+    ausgabe = dekodiere_konsolenausgabe(ergebnis.stdout).strip()
+    if not ausgabe:
+        return []
+    try:
+        rohdaten = json.loads(ausgabe)
+    except json.JSONDecodeError:
+        logger.warning(
+            "Windows-Ereignisprotokoll-Ausgabe nicht als JSON parsbar"
+        )
+        return []
+    if isinstance(rohdaten, dict):
+        rohdaten = [rohdaten]
+    events: list[tuple[int, str]] = []
+    for eintrag in rohdaten:
+        if not isinstance(eintrag, dict):
+            continue
+        record_id = eintrag.get("RecordId")
+        text = eintrag.get("Message")
+        if not isinstance(record_id, int) or not isinstance(text, str):
+            continue
+        if not text.strip():
+            continue
+        events.append((record_id, text))
+    return events
 
 
 def _nic_energiesparen_aktiv() -> bool | None:
@@ -1202,7 +1240,8 @@ class Monitor:
         rx_vorher: float | None = None
         tx_vorher: float | None = None
         retransmits_vorher: int | None = None
-        letzter_event_abruf = datetime.now(UTC)
+        letzter_event_poll = datetime.now(UTC)
+        letzte_event_record_id = 0
         try:
             provider_dns = self._zugriff.provider_dns_server()
         except Exception:
@@ -1273,20 +1312,25 @@ class Monitor:
 
                 jetzt_utc = datetime.now(UTC)
                 if (
-                    jetzt_utc - letzter_event_abruf
+                    jetzt_utc - letzter_event_poll
                 ).total_seconds() >= WINDOWS_EVENT_POLL_INTERVALL_S:
                     try:
-                        events = _windows_netzwerk_events_lesen(letzter_event_abruf)
+                        events = _windows_netzwerk_events_lesen(
+                            letzte_event_record_id
+                        )
                     except Exception:
                         logger.exception(
                             "Windows-Ereignisprotokoll-Abruf fehlgeschlagen"
                         )
                         events = []
-                    for text in events:
+                    for record_id, text in events:
                         speicher.ereignis_schreiben(
                             EreignisTyp.WINDOWS_NETZWERK_EVENT, {"text": text}
                         )
-                    letzter_event_abruf = jetzt_utc
+                        letzte_event_record_id = max(
+                            letzte_event_record_id, record_id
+                        )
+                    letzter_event_poll = jetzt_utc
 
                 if provider_dns is not None:
                     try:
