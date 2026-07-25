@@ -1481,6 +1481,29 @@ def test_tiefenanalyse_ausloesen_nach_ablauf_der_sperrfrist_erneut_moeglich(
     assert len(aufrufe) == 2
 
 
+@pytest.mark.parametrize(
+    "ausloese_typ",
+    [EreignisTyp.RESYNC, EreignisTyp.FEHLERBURST],
+)
+def test_resync_und_fehlerburst_loesen_stoerungsverdacht_aus(
+    tmp_path: Path, ausloese_typ: EreignisTyp
+) -> None:
+    # Ticket #97: RESYNC und FEHLERBURST fehlten urspruenglich in
+    # STOERUNGSVERDACHT_TYPEN, obwohl beide in KONZEPT.md §5.5 eigene
+    # Verdikt-Zeilen besitzen -- ein Resync/Fehler-Burst ohne begleitenden
+    # Reconnect erzeugte dadurch nie einen Vorfall.
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+    with Speicher(konfiguration.db_pfad) as speicher:
+        monitor._ereignis_speichern(  # noqa: SLF001
+            speicher, ausloese_typ, {}
+        )
+        ereignisse = speicher.ereignisse_lesen("0", "9999")
+    typen = [e.typ for e in ereignisse]
+    assert ausloese_typ in typen
+    assert EreignisTyp.STOERUNG_VERMUTET in typen
+
+
 def test_stoerungsverdacht_loest_tiefenanalyse_aus(tmp_path: Path) -> None:
     konfiguration = _konfiguration(tmp_path)
     monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())

@@ -396,7 +396,9 @@ def test_keine_latenzbewertung_ohne_basis() -> None:
 
 def test_stoerung_vermutet_typen() -> None:
     assert ist_stoerungsverdacht(EreignisTyp.RECONNECT)
+    assert ist_stoerungsverdacht(EreignisTyp.RESYNC)
+    assert ist_stoerungsverdacht(EreignisTyp.FEHLERBURST)
     assert ist_stoerungsverdacht(EreignisTyp.PING_VERLUST_WAN)
     assert ist_stoerungsverdacht(EreignisTyp.PING_VERLUST_LAN)
-    assert not ist_stoerungsverdacht(EreignisTyp.FEHLERBURST)
     assert not ist_stoerungsverdacht(EreignisTyp.LATENZSPITZE)
+    assert not ist_stoerungsverdacht(EreignisTyp.TIEFENANALYSE_ERGEBNIS)

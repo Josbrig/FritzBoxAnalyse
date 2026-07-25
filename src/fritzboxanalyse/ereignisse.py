@@ -58,12 +58,18 @@ SNR_MARGE_KRITISCH_DB: Final[float] = 6.0
 STOERUNGSVERDACHT_TYPEN: Final[frozenset[EreignisTyp]] = frozenset(
     {
         EreignisTyp.RECONNECT,
+        EreignisTyp.RESYNC,
+        EreignisTyp.FEHLERBURST,
         EreignisTyp.PING_VERLUST_WAN,
         EreignisTyp.PING_VERLUST_LAN,
     }
 )
 """Ereignistypen, die einen automatischen Stoerungsverdacht ausloesen
-(Docs/KONZEPT.md §5.4: "Ping-Ausfall oder Reconnect")."""
+(Docs/KONZEPT.md §5.5, "jedes Leitungs-Ereignis erzeugt fuer sich einen
+bewerteten Vorfall-Abschnitt" -- Ticket #97: RESYNC und FEHLERBURST fehlten
+urspruenglich, obwohl beide in §5.5 eigene Verdikt-Zeilen besitzen; ein
+Resync/Fehler-Burst ohne begleitenden Reconnect erschien dadurch nie in der
+Verdikt-Tabelle des Berichts."""
 
 
 @dataclass(frozen=True, slots=True)
