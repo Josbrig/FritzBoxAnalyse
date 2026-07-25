@@ -1,7 +1,7 @@
 # FritzBox-Leitungsdiagnose – Konzept
 
 **Arbeitstitel:** LeitungsWächter (endgültiger Name offen)
-**Stand:** 2026-07-25 (v2.10 — §5.4/§5.5: Störungs-Marker sind rein visuelle Annotation, Leitungsbewertung läuft durchgehend und markerunabhängig; siehe Docs/Bericht_2026-07-25_Ticket94-Architekturklaerung.md)
+**Stand:** 2026-07-25 (v2.11 — §5.4/§5.5: Störungs-Marker sind rein visuelle Annotation, Leitungsbewertung läuft durchgehend und markerunabhängig; Zuordnung Ping-Verlust↔Reconnect über die zurückgerechnete FritzBox-Uptime statt über einen gerätespezifisch kalibrierten Zeitschwellwert; siehe Docs/Bericht_2026-07-25_Ticket94-Architekturklaerung.md)
 **Zweck dieses Dokuments:** Vollständige Vorgabe für die Implementierung durch einen Agenten. Alle Entscheidungen, die der Implementierer nicht selbst treffen soll, stehen hier. Offene Punkte sind am Ende gesammelt.
 
 ---
@@ -127,13 +127,21 @@ Die Bewertung läuft **ereignisgetrieben über den gesamten Auswertungszeitraum*
 |---|---|---|
 | Resync oder Reconnect | 🔴 **Leitung/Provider** | „Die Internetverbindung ist genau in diesem Moment abgerissen. Das ist ein Fall für den Internetanbieter." |
 | Fehler-Burst ohne Resync | 🟡 **Leitung grenzwertig** | „Die Leitung hatte Übertragungsfehler, brach aber nicht ganz ab." |
-| Ping-Verlust nur zu Internet-Zielen, FritzBox erreichbar, **kein** zeitlich unmittelbar zugehöriger Resync/Reconnect | 🟡 **Provider-Netz (Verdacht)** | „Die FritzBox war erreichbar, das Internet dahinter kurz nicht. Eine Bestätigung durch die FritzBox selbst (Reconnect) liegt zu diesem Zeitpunkt nicht vor." |
-| Ping-Verlust auch zur FritzBox, **kein** zeitlich unmittelbar zugehöriger Resync/Reconnect | 🟡 **Heimnetz (Verdacht)** | „Der PC hat kurz die FritzBox nicht erreicht – WLAN/Kabel im Haus prüfen. Eine Bestätigung durch die FritzBox selbst liegt zu diesem Zeitpunkt nicht vor." |
+| Ping-Verlust nur zu Internet-Zielen, FritzBox erreichbar, **kein** demselben Ausfall zuzuordnender Reconnect (Rückrechnung s. u.) | 🟡 **Provider-Netz (Verdacht)** | „Die FritzBox war erreichbar, das Internet dahinter kurz nicht. Eine Bestätigung durch die FritzBox selbst (Reconnect) liegt zu diesem Zeitpunkt nicht vor." |
+| Ping-Verlust auch zur FritzBox, **kein** demselben Ausfall zuzuordnender Reconnect (Rückrechnung s. u.) | 🟡 **Heimnetz (Verdacht)** | „Der PC hat kurz die FritzBox nicht erreicht – WLAN/Kabel im Haus prüfen. Eine Bestätigung durch die FritzBox selbst liegt zu diesem Zeitpunkt nicht vor." |
 | *(kein Einzel-Verdikt)* Gar kein Leitungs-Ereignis im gesamten Auswertungszeitraum | 🟢 **Leitung war stabil** — nur als **Gesamtaussage**, siehe unten | „Die Verbindung war im Auswertungszeitraum nachweislich in Ordnung. Die Ursache liegt außerhalb der eigenen Leitung (NAT oder Gegenstelle) – dieser Bericht belegt das gegenüber Dritten." |
 
-**Kausalitätsprüfung Ping-Verlust ↔ Resync/Reconnect:** Der harte „Leitung/Provider"-Text ist ausschließlich Ereignissen vorbehalten, die durch die FritzBox selbst (TR-064) bestätigt wurden. Ein Ping-Verlust erhält den harten Text nur, wenn ein Resync/Reconnect **zeitlich unmittelbar** (technische Kausalität: ein Reconnect erfolgt unmittelbar nach/während dem Verbindungsabriss, nicht Minuten später) demselben Ping-Verlust-Ereignis zuzuordnen ist — nicht schon deshalb, weil irgendwo im weiteren Auswertungszeitraum zusätzlich ein Resync/Reconnect auftrat. Liegt kein zeitlich unmittelbarer Zusammenhang vor, wird ein eigenständiger Vorfall mit dem entsprechend vorsichtigeren „(Verdacht)"-Text erzeugt, auch wenn im weiteren Verlauf zusätzlich (unabhängig) ein Resync/Reconnect protokolliert wurde.
+**Zuordnung Ping-Verlust ↔ bestätigter Reconnect:** Der harte „Leitung/Provider"-Text ist ausschließlich Ereignissen vorbehalten, die durch die FritzBox selbst (TR-064) bestätigt wurden. Ein Ping-Verlust erhält den harten Text nur, wenn er **demselben Ausfall** zuzuordnen ist wie ein bestätigter Reconnect — nicht schon deshalb, weil irgendwo im weiteren Auswertungszeitraum zusätzlich ein Resync/Reconnect auftrat.
 
-> **Offene Umsetzungsentscheidung (bewusst hier nicht vorweggenommen):** Der konkrete Schwellwert für „zeitlich unmittelbar" ist im Umsetzungsticket **am realen System zu verifizieren** (Regel G16) und dort mit Begründung festzuschreiben — er lässt sich nicht seriös am Schreibtisch festlegen, da er vom tatsächlichen zeitlichen Versatz zwischen Paketverlust auf dem Mess-PC und der TR-064-seitigen Meldung des Reconnects abhängt. Bis dahin gilt: im Zweifel den **vorsichtigeren** Text wählen (oberstes Gebot „Fakten": Befund nicht stärker darstellen als belegt).
+**Die Zuordnung erfolgt über den zurückgerechneten Abrisszeitpunkt, nicht über einen kalibrierten Zeitschwellwert** (Vorgabe Jörg, 2026-07-25). Ein fester Verzögerungs-Grenzwert wäre nicht tragfähig: Er hinge von FritzBox-Modell, Anschlussart (DSL/Kabel), FritzOS-Version und Konfiguration ab; ein am eigenen Gerät gemessener Wert wäre am Zielanschluss ungültig. Stattdessen liefert die FritzBox die Information selbst:
+
+```
+abriss_zeitpunkt = poll_zeitpunkt − uptime_nachher_s
+```
+
+`uptime_nachher_s` (Sekunden seit Verbindungsaufbau, aus `GetStatusInfo`) wird bereits heute bei jedem Uptime-Rücksprung als Ereignis-Detail gespeichert. Ein Ping-Verlust gilt als zugehörig, wenn er in das so bestimmte Ausfallfenster fällt. Die einzige verbleibende Unschärfe ist das **bekannte Poll-Intervall** (§5.1, `FRITZBOX_POLL_INTERVALL_S`) — der Reconnect wird frühestens beim nächsten Poll bemerkt. Diese Toleranz ist konstant und aus der Konstante ableitbar, kein gerätespezifischer Messwert.
+
+> **Fallback, wenn keine Uptime vorliegt:** Wird ein Reconnect allein über den IP-Wechsel erkannt, oder liefert das Gerät (z. B. manche Kabel-Modelle) keine Uptime, ist keine Rückrechnung möglich. Dann gilt die konservative Regel: **den vorsichtigeren „(Verdacht)"-Text wählen** — kein Rückfall auf einen geschätzten Zeitschwellwert. Begründung: oberstes Gebot „Fakten" — ein Befund darf nie stärker dargestellt werden, als er belegt ist.
 
 **Keine Bewertung ereignisfreier Zeit (Vorgabe Jörg, 2026-07-25):** Es werden **ausschließlich Leitungs-Ereignisse** zu Einzel-Verdikten. Ereignisfreie Zeiträume erzeugen **keine** grünen Einzel-Verdikte und keine künstliche Abschnittsbildung (weder feste Intervalle noch Lücken-Abschnitte). Der stabile Zustand wird stattdessen **als Gesamtaussage** im Bericht dargestellt („im Auswertungszeitraum keine Auffälligkeit festgestellt", zusammen mit den Überwachungslücken nach §5.1/§6.3). *Begründung:* Eine intervallbasierte Abschnittsbildung würde an einem ruhigen Tag beliebig viele grüne Verdikte erzeugen, die jedes rote Einzel-Verdikt im Mehrheitsbild überstimmen — die Handlungsempfehlung würde faktisch nie mehr auslösen. Die 🟢-Zeile der Tabelle oben ist damit **keine** Einzel-Verdikt-Kategorie, sondern beschreibt die Gesamtaussage bei vollständig ereignisfreiem Zeitraum.
 
