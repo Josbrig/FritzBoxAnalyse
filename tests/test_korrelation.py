@@ -34,108 +34,146 @@ def m(metrik: str, sekunden_versatz: float = 0.0, wert: float = 5.0) -> Messung:
     return Messung(ts=ts, quelle="system", metrik=metrik, wert=wert)
 
 
-def test_kein_delta_ereignis_liefert_leeres_gesamtverdikt() -> None:
-    ergebnis = korrelieren([e(EreignisTyp.RECONNECT)])
+# -- Ereignisgetriebene Vorfall-Erzeugung (Ticket #98) -----------------------
+
+
+def test_keine_leitungs_ereignisse_liefert_leeres_gesamtverdikt() -> None:
+    ergebnis = korrelieren([])
     assert ergebnis.einzelverdikte == ()
     assert ergebnis.mehrheitsbild is None
     assert ergebnis.handlungsempfehlung is None
+    assert ergebnis.marker == ()
 
 
-def test_reconnect_im_fenster_ist_leitung_provider() -> None:
-    ergebnis = korrelieren(
-        [e(EreignisTyp.STOERUNG_MANUELL), e(EreignisTyp.RECONNECT, 10)]
-    )
+def test_nur_marker_ohne_leitungs_ereignis_liefert_leeres_gesamtverdikt() -> None:
+    # Ticket #98/KONZEPT.md v2.11: Marker allein erzeugen KEIN Einzelverdikt.
+    ergebnis = korrelieren([e(EreignisTyp.STOERUNG_MANUELL)])
+    assert ergebnis.einzelverdikte == ()
+    assert len(ergebnis.marker) == 1
+
+
+def test_reconnect_allein_ist_leitung_provider() -> None:
+    ergebnis = korrelieren([e(EreignisTyp.RECONNECT)])
     assert len(ergebnis.einzelverdikte) == 1
     v = ergebnis.einzelverdikte[0]
     assert v.ampel is Ampel.ROT
     assert v.bezeichnung == "Leitung/Provider"
 
 
-def test_resync_im_fenster_ist_leitung_provider() -> None:
-    ergebnis = korrelieren(
-        [e(EreignisTyp.STOERUNG_VERMUTET), e(EreignisTyp.RESYNC, -30)]
-    )
+def test_resync_allein_ist_leitung_provider() -> None:
+    ergebnis = korrelieren([e(EreignisTyp.RESYNC)])
     assert ergebnis.einzelverdikte[0].bezeichnung == "Leitung/Provider"
 
 
 def test_fehlerburst_ohne_resync_ist_grenzwertig() -> None:
-    ergebnis = korrelieren(
-        [e(EreignisTyp.STOERUNG_MANUELL), e(EreignisTyp.FEHLERBURST, 5)]
-    )
+    ergebnis = korrelieren([e(EreignisTyp.FEHLERBURST)])
     assert ergebnis.einzelverdikte[0].bezeichnung == "Leitung grenzwertig"
     assert ergebnis.einzelverdikte[0].ampel is Ampel.GELB
 
 
 def test_ping_verlust_wan_ist_provider_netz() -> None:
-    ergebnis = korrelieren(
-        [e(EreignisTyp.STOERUNG_MANUELL), e(EreignisTyp.PING_VERLUST_WAN, -5)]
-    )
+    ergebnis = korrelieren([e(EreignisTyp.PING_VERLUST_WAN)])
     assert ergebnis.einzelverdikte[0].bezeichnung == "Provider-Netz"
 
 
 def test_ping_verlust_lan_ist_heimnetz() -> None:
-    ergebnis = korrelieren(
-        [e(EreignisTyp.STOERUNG_MANUELL), e(EreignisTyp.PING_VERLUST_LAN, 0)]
-    )
+    ergebnis = korrelieren([e(EreignisTyp.PING_VERLUST_LAN)])
     assert ergebnis.einzelverdikte[0].bezeichnung == "Heimnetz"
 
 
-def test_nichts_im_fenster_ist_leitung_stabil() -> None:
-    ergebnis = korrelieren([e(EreignisTyp.STOERUNG_MANUELL)])
-    assert ergebnis.einzelverdikte[0].bezeichnung == "Leitung war stabil"
-    assert ergebnis.einzelverdikte[0].ampel is Ampel.GRUEN
+def test_marker_beeinflusst_verdikt_nicht() -> None:
+    # Ticket #98: Stoerungs-Marker fliessen NICHT mehr in Ampel/Klartext
+    # ein -- ob ein Marker vorhanden ist oder nicht, aendert am Verdikt
+    # nichts.
+    mit_marker = korrelieren(
+        [e(EreignisTyp.STOERUNG_MANUELL), e(EreignisTyp.PING_VERLUST_LAN, 5)]
+    )
+    ohne_marker = korrelieren([e(EreignisTyp.PING_VERLUST_LAN, 5)])
+    assert mit_marker.einzelverdikte == ohne_marker.einzelverdikte
+    assert len(mit_marker.marker) == 1
+    assert len(ohne_marker.marker) == 0
 
 
-def test_ereignis_ausserhalb_des_fensters_zaehlt_nicht() -> None:
+def test_zwei_ereignisse_ausserhalb_des_fensters_sind_getrennte_vorfaelle() -> None:
     ergebnis = korrelieren(
         [
-            e(EreignisTyp.STOERUNG_MANUELL),
+            e(EreignisTyp.RECONNECT, 0),
             e(EreignisTyp.RECONNECT, KORRELATIONSFENSTER_S + 1),
         ]
     )
-    assert ergebnis.einzelverdikte[0].bezeichnung == "Leitung war stabil"
+    assert len(ergebnis.einzelverdikte) == 2
 
 
-def test_ereignis_genau_am_fensterrand_zaehlt() -> None:
+def test_ereignis_genau_am_fensterrand_zaehlt_zum_selben_vorfall() -> None:
     ergebnis = korrelieren(
         [
-            e(EreignisTyp.STOERUNG_MANUELL),
+            e(EreignisTyp.PING_VERLUST_LAN, 0),
             e(EreignisTyp.RECONNECT, KORRELATIONSFENSTER_S),
         ]
     )
+    assert len(ergebnis.einzelverdikte) == 1
     assert ergebnis.einzelverdikte[0].bezeichnung == "Leitung/Provider"
 
 
 def test_prioritaet_reconnect_schlaegt_pingverlust() -> None:
     ergebnis = korrelieren(
         [
-            e(EreignisTyp.STOERUNG_MANUELL),
             e(EreignisTyp.PING_VERLUST_LAN, -1),
             e(EreignisTyp.RECONNECT, 1),
         ]
     )
+    assert len(ergebnis.einzelverdikte) == 1
     assert ergebnis.einzelverdikte[0].bezeichnung == "Leitung/Provider"
 
 
 def test_prioritaet_wan_schlaegt_lan() -> None:
     ergebnis = korrelieren(
         [
-            e(EreignisTyp.STOERUNG_MANUELL),
             e(EreignisTyp.PING_VERLUST_LAN, -1),
             e(EreignisTyp.PING_VERLUST_WAN, 1),
         ]
     )
+    assert len(ergebnis.einzelverdikte) == 1
     assert ergebnis.einzelverdikte[0].bezeichnung == "Provider-Netz"
 
 
-def test_mehrheitsbild_bei_mehreren_delta_ereignissen() -> None:
+def test_vorfaelle_werden_zeitlich_gebuendelt_nicht_gesplittet() -> None:
+    # Vorgabe Joerg 2026-07-25: ein Ausfall (Reconnect + der dadurch
+    # ausgeloeste Ping-Verlust) soll EIN Vorfall sein, nicht zwei.
     ergebnis = korrelieren(
         [
-            e(EreignisTyp.STOERUNG_MANUELL, 0),
-            e(EreignisTyp.RECONNECT, 1),
-            e(EreignisTyp.STOERUNG_MANUELL, 1000),
-            e(EreignisTyp.RECONNECT, 1001),
-            e(EreignisTyp.STOERUNG_MANUELL, 2000),
+            e(EreignisTyp.PING_VERLUST_LAN, -1),
+            e(EreignisTyp.RECONNECT, 0),
+            e(EreignisTyp.PING_VERLUST_LAN, 1),
+        ]
+    )
+    assert len(ergebnis.einzelverdikte) == 1
+
+
+def test_gleitendes_fenster_reiht_laengeren_ausfall_zu_einem_vorfall() -> None:
+    # Ein Ereignis darf innerhalb des Fensters zum ZULETZT hinzugefuegten
+    # Ereignis des Clusters liegen (gleitendes Fenster) -- nicht nur zum
+    # Cluster-Beginn, sonst wuerde ein laenger andauernder Ausfall
+    # kuenstlich in mehrere Vorfaelle zerfallen.
+    ergebnis = korrelieren(
+        [
+            e(EreignisTyp.RECONNECT, 0),
+            e(EreignisTyp.PING_VERLUST_LAN, KORRELATIONSFENSTER_S - 1),
+            e(
+                EreignisTyp.PING_VERLUST_WAN,
+                2 * (KORRELATIONSFENSTER_S - 1),
+            ),
+        ]
+    )
+    assert len(ergebnis.einzelverdikte) == 1
+
+
+def test_mehrheitsbild_bei_mehreren_vorfaellen() -> None:
+    ergebnis = korrelieren(
+        [
+            e(EreignisTyp.RECONNECT, 0),
+            e(EreignisTyp.RECONNECT, 1000),
+            e(EreignisTyp.PING_VERLUST_LAN, 2000),
         ]
     )
     assert len(ergebnis.einzelverdikte) == 3
@@ -143,81 +181,70 @@ def test_mehrheitsbild_bei_mehreren_delta_ereignissen() -> None:
 
 
 def test_handlungsempfehlung_ab_schwelle() -> None:
-    ereignisse = []
-    for i in range(HANDLUNGSEMPFEHLUNG_SCHWELLE):
-        versatz = i * 1000
-        ereignisse.append(e(EreignisTyp.STOERUNG_MANUELL, versatz))
-        ereignisse.append(e(EreignisTyp.RECONNECT, versatz + 1))
+    ereignisse = [
+        e(EreignisTyp.RECONNECT, i * 1000) for i in range(HANDLUNGSEMPFEHLUNG_SCHWELLE)
+    ]
     ergebnis = korrelieren(ereignisse)
     assert ergebnis.handlungsempfehlung is not None
     assert "Störungsmeldung" in ergebnis.handlungsempfehlung
 
 
 def test_keine_handlungsempfehlung_unter_schwelle() -> None:
-    ereignisse = []
-    for i in range(HANDLUNGSEMPFEHLUNG_SCHWELLE - 1):
-        versatz = i * 1000
-        ereignisse.append(e(EreignisTyp.STOERUNG_MANUELL, versatz))
-        ereignisse.append(e(EreignisTyp.RECONNECT, versatz + 1))
+    ereignisse = [
+        e(EreignisTyp.RECONNECT, i * 1000)
+        for i in range(HANDLUNGSEMPFEHLUNG_SCHWELLE - 1)
+    ]
     ergebnis = korrelieren(ereignisse)
     assert ergebnis.handlungsempfehlung is None
 
 
-def test_handlungsempfehlung_bei_stabiler_leitung_ist_nat_hinweis() -> None:
-    ereignisse = [
-        e(EreignisTyp.STOERUNG_MANUELL, i * 1000)
-        for i in range(HANDLUNGSEMPFEHLUNG_SCHWELLE)
-    ]
-    ergebnis = korrelieren(ereignisse)
-    assert ergebnis.handlungsempfehlung is not None
-    assert "NAT" in ergebnis.handlungsempfehlung
-
-
-def test_stoerung_vermutet_wird_wie_stoerung_manuell_behandelt() -> None:
-    ergebnis = korrelieren(
-        [e(EreignisTyp.STOERUNG_VERMUTET), e(EreignisTyp.RECONNECT, 1)]
-    )
-    assert len(ergebnis.einzelverdikte) == 1
-    assert ergebnis.einzelverdikte[0].bezeichnung == "Leitung/Provider"
-
-
 def test_ausschlaggebendes_ereignis_wird_mitgeliefert() -> None:
-    reconnect = e(EreignisTyp.RECONNECT, 10)
+    reconnect = e(EreignisTyp.RECONNECT, 0)
     reconnect = Ereignis(
         ts=reconnect.ts,
         typ=reconnect.typ,
         details={"uptime_vorher_s": 86400, "uptime_nachher_s": 5},
     )
-    ergebnis = korrelieren([e(EreignisTyp.STOERUNG_MANUELL), reconnect])
+    ergebnis = korrelieren([reconnect])
     v = ergebnis.einzelverdikte[0]
     assert v.ausschlaggebend is not None
     assert v.ausschlaggebend.typ is EreignisTyp.RECONNECT
     assert v.ausschlaggebend.details["uptime_vorher_s"] == 86400
 
 
-def test_leitung_stabil_hat_kein_ausschlaggebendes_ereignis() -> None:
-    ergebnis = korrelieren([e(EreignisTyp.STOERUNG_MANUELL)])
-    assert ergebnis.einzelverdikte[0].ausschlaggebend is None
-
-
-def test_ausschlaggebendes_ereignis_ist_das_zeitlich_naechste() -> None:
-    fern = e(EreignisTyp.RECONNECT, -100)
-    nah = e(EreignisTyp.RECONNECT, 5)
-    ergebnis = korrelieren([e(EreignisTyp.STOERUNG_MANUELL), fern, nah])
-    assert ergebnis.einzelverdikte[0].ausschlaggebend is not None
-    assert ergebnis.einzelverdikte[0].ausschlaggebend.ts == nah.ts
+def test_ausschlaggebendes_ereignis_ist_naechste_am_vorfallbeginn() -> None:
+    frueher = e(EreignisTyp.RECONNECT, 0)
+    spaeter = e(EreignisTyp.RECONNECT, 5)
+    ergebnis = korrelieren([frueher, spaeter])
+    assert len(ergebnis.einzelverdikte) == 1
+    ausschlaggebend = ergebnis.einzelverdikte[0].ausschlaggebend
+    assert ausschlaggebend is not None
+    assert ausschlaggebend.ts == frueher.ts
 
 
 def test_einzelverdikte_sind_zeitlich_sortiert() -> None:
     ergebnis = korrelieren(
         [
-            e(EreignisTyp.STOERUNG_MANUELL, 2000),
-            e(EreignisTyp.STOERUNG_MANUELL, 0),
-            e(EreignisTyp.STOERUNG_MANUELL, 1000),
+            e(EreignisTyp.RECONNECT, 2000),
+            e(EreignisTyp.RECONNECT, 0),
+            e(EreignisTyp.RECONNECT, 1000),
         ]
     )
     zeiten = [v.vorfall_ts for v in ergebnis.einzelverdikte]
     assert zeiten == sorted(zeiten)
+
+
+def test_marker_werden_zeitlich_sortiert_zurueckgegeben() -> None:
+    ergebnis = korrelieren(
+        [
+            e(EreignisTyp.STOERUNG_MANUELL, 2000),
+            e(EreignisTyp.STOERUNG_VERMUTET, 0),
+            e(EreignisTyp.STOERUNG_MANUELL, 1000),
+        ]
+    )
+    zeiten = [ma.ts for ma in ergebnis.marker]
+    assert zeiten == sorted(zeiten)
+    assert len(ergebnis.marker) == 3
 
 
 # -- Treiber-/Firmware-Aussetzer-Korrelation (Ticket #88) --------------------
@@ -292,7 +319,7 @@ def test_interleaving_hinweis_bei_snr_einbruch() -> None:
     # Akzeptanzkriterium Ticket #90: SNR_EINBRUCH-Ereignis unter den
     # zugrundeliegenden Daten -> Interleaving-Hinweis in der Empfehlung.
     ereignisse = [
-        e(EreignisTyp.STOERUNG_MANUELL, 0),
+        e(EreignisTyp.RECONNECT, 0),
         e(EreignisTyp.SNR_EINBRUCH, 5),
     ]
     ergebnis = korrelieren(ereignisse)
@@ -302,7 +329,7 @@ def test_interleaving_hinweis_bei_snr_einbruch() -> None:
 
 def test_kein_interleaving_hinweis_ohne_snr_einbruch() -> None:
     # Akzeptanzkriterium Ticket #90: kein SNR_EINBRUCH -> kein Hinweis.
-    ereignisse = [e(EreignisTyp.STOERUNG_MANUELL, 0)]
+    ereignisse = [e(EreignisTyp.RECONNECT, 0)]
     ergebnis = korrelieren(ereignisse)
     if ergebnis.handlungsempfehlung is not None:
         assert _INTERLEAVING_HINWEIS_TEXT not in ergebnis.handlungsempfehlung
@@ -315,8 +342,7 @@ def test_interleaving_hinweis_ergaenzt_bestehende_empfehlung() -> None:
     ereignisse = [e(EreignisTyp.SNR_EINBRUCH, -5)]
     for i in range(HANDLUNGSEMPFEHLUNG_SCHWELLE):
         versatz = i * 1000
-        ereignisse.append(e(EreignisTyp.STOERUNG_MANUELL, versatz))
-        ereignisse.append(e(EreignisTyp.RECONNECT, versatz + 1))
+        ereignisse.append(e(EreignisTyp.RECONNECT, versatz))
     ergebnis = korrelieren(ereignisse)
     assert ergebnis.handlungsempfehlung is not None
     assert "Störungsmeldung" in ergebnis.handlungsempfehlung
@@ -328,7 +354,7 @@ def test_interleaving_hinweis_allein_ohne_schwellen_empfehlung() -> None:
     # haeufigkeitsbasierte Empfehlung soll den Hinweis trotzdem allein
     # liefern koennen.
     ereignisse = [
-        e(EreignisTyp.STOERUNG_MANUELL, 0),
+        e(EreignisTyp.RECONNECT, 0),
         e(EreignisTyp.SNR_EINBRUCH, 1),
     ]
     ergebnis = korrelieren(ereignisse)
@@ -342,7 +368,7 @@ def test_snr_einbruch_ausserhalb_jedes_fensters_zaehlt_trotzdem() -> None:
     # trotzdem, da er als eigenstaendiger Nachweis (nicht als
     # Vorfall-Erklaerung) gilt.
     ereignisse = [
-        e(EreignisTyp.STOERUNG_MANUELL, 0),
+        e(EreignisTyp.RECONNECT, 0),
         e(EreignisTyp.SNR_EINBRUCH, KORRELATIONSFENSTER_S + 500),
     ]
     ergebnis = korrelieren(ereignisse)
