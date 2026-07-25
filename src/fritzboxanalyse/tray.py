@@ -155,11 +155,14 @@ _STOERUNGS_EREIGNIS_TYPEN = frozenset(
 )
 
 _MINI_ZEITSTRAHL_STOERUNG_FARBE = "#c62828"
-"""Farbe fuer Vorfall-Marker im Mini-Zeitstrahl (Ticket #62) --
-dieselbe Rot-Farbe wie das ROT-Ampel-Verdikt in bericht.py, da ein
-Vorfall-Marker das fachlich zentrale Ereignis des gesamten Projekts ist
-(KONZEPT.md §1) und sich deutlich von den Leitungsereignis-Markern
-(_LEITUNGSEREIGNIS_FARBE, lila) abheben soll."""
+"""Farbe fuer Stoerungs-Marker im Mini-Zeitstrahl (Ticket #62) --
+dieselbe Rot-Farbe wie das ROT-Ampel-Verdikt in bericht.py, damit sie sich
+im schnellen Statusfenster-Ueberblick deutlich von den
+Leitungsereignis-Markern (_LEITUNGSEREIGNIS_FARBE, lila) abheben. Rein
+optische Hervorhebung im Mini-Zeitstrahl -- unabhaengig davon, dass
+Stoerungs-Marker seit KONZEPT.md v2.11 §5.4 keinen Einfluss mehr auf die
+Verdikt-Berechnung selbst haben (Ticket #98/#100, siehe korrelation.py/
+bericht.py)."""
 
 
 def _mini_zeitstrahl_farbe(typ: EreignisTyp) -> str:

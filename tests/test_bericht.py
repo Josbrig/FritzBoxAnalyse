@@ -867,7 +867,8 @@ def test_legende_zeigt_einzelverdikte() -> None:
     )
     html_text = erzeuge_bericht(verdikt, [], {})
     assert "Vorfall-Verdikt" in html_text
-    assert "grün" in html_text
+    # Seit Ticket #98 entsteht nie mehr ein gruenes Einzelverdikt -- die
+    # Legende nennt deshalb nur noch gelb/rot.
     assert "gelb" in html_text
     assert "rot" in html_text
 
@@ -880,6 +881,104 @@ def test_legende_zeigt_leitungsereignisse() -> None:
         LEERES_VERDIKT, [], {}, leitungs_ereignisse=leitungs_ereignisse
     )
     assert "Leitungs-Ereignis" in html_text
+
+
+# -- Stoerungs-Marker als eigene Annotations-Reihe (Ticket #100) -------------
+
+
+def _verdikt_mit_marker(marker: tuple[Ereignis, ...]) -> GesamtVerdikt:
+    return GesamtVerdikt(
+        einzelverdikte=(),
+        mehrheitsbild=None,
+        handlungsempfehlung=None,
+        marker=marker,
+    )
+
+
+def test_legende_zeigt_marker_bei_vorhandenen_markern() -> None:
+    verdikt = _verdikt_mit_marker(
+        (
+            Ereignis(
+                ts="2026-07-19T20:00:00+00:00",
+                typ=EreignisTyp.STOERUNG_MANUELL,
+                details={},
+            ),
+        )
+    )
+    html_text = erzeuge_bericht(verdikt, [], {})
+    assert "Störungs-Marker" in html_text
+    assert "ohne Einfluss auf das Verdikt" in html_text
+
+
+def test_legende_zeigt_keine_marker_zeile_ohne_marker() -> None:
+    html_text = erzeuge_bericht(LEERES_VERDIKT, [], {})
+    assert "Störungs-Marker" not in html_text
+
+
+def test_marker_erscheint_als_polygon_im_zeitstrahl() -> None:
+    # Akzeptanzkriterium (a): Marker als EIGENE Reihe, nicht als
+    # Einzelverdikt-Marker (<circle>) und nicht als Leitungsereignis-Marker
+    # (<rect>).
+    verdikt = _verdikt_mit_marker(
+        (
+            Ereignis(
+                ts="2026-07-19T20:00:00+00:00",
+                typ=EreignisTyp.STOERUNG_VERMUTET,
+                details={},
+            ),
+        )
+    )
+    html_text = erzeuge_bericht(verdikt, [], {})
+    assert "<polygon" in html_text
+    assert "Automatischer Störungsverdacht" in html_text
+
+
+def test_marker_beeinflusst_verdikt_tabelle_nicht() -> None:
+    # Akzeptanzkriterium (a): ein Marker allein (ohne Einzelverdikt) fuehrt
+    # NICHT zu einer Zeile in der Verdikt-Tabelle.
+    verdikt = _verdikt_mit_marker(
+        (
+            Ereignis(
+                ts="2026-07-19T20:00:00+00:00",
+                typ=EreignisTyp.STOERUNG_MANUELL,
+                details={},
+            ),
+        )
+    )
+    html_text = erzeuge_bericht(verdikt, [], {})
+    assert "Automatischer Störungsverdacht" not in _verdikt_tabellen_ausschnitt(
+        html_text
+    )
+
+
+def _verdikt_tabellen_ausschnitt(html_text: str) -> str:
+    start = html_text.find("<table")
+    ende = html_text.find("</table>")
+    return html_text[start:ende] if start != -1 and ende != -1 else ""
+
+
+def test_mehrere_marker_werden_geclustert() -> None:
+    # Drei Marker in wenigen Sekunden, aber ueber einen Gesamtzeitraum von
+    # mehreren Stunden verteilt (durch die zusaetzlichen Leitungs-Ereignisse
+    # an den Randzeitpunkten) -- nur dann liegen sie im Pixel-Raster nah
+    # genug beieinander, um geclustert zu werden (_MARKER_CLUSTER_ABSTAND).
+    marker = tuple(
+        Ereignis(
+            ts=f"2026-07-19T20:00:0{i}+00:00",
+            typ=EreignisTyp.STOERUNG_MANUELL,
+            details={},
+        )
+        for i in range(3)
+    )
+    rahmen_ereignisse = [
+        Ereignis(ts="2026-07-19T18:00:00+00:00", typ=EreignisTyp.RECONNECT, details={}),
+        Ereignis(ts="2026-07-20T02:00:00+00:00", typ=EreignisTyp.RECONNECT, details={}),
+    ]
+    verdikt = _verdikt_mit_marker(marker)
+    html_text = erzeuge_bericht(
+        verdikt, [], {}, leitungs_ereignisse=rahmen_ereignisse
+    )
+    assert "3 Markierungen" in html_text
 
 
 def test_legende_zeigt_ueberwachungsluecken() -> None:
