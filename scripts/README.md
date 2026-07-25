@@ -21,8 +21,22 @@ Skripttext oder in Aufrufparametern):
 |---|---|
 | `get_ticket.ps1 -id <N>` | Vollstaendige Ticket-Details als JSON |
 | `list_open_tickets.ps1` | Alle offenen Tickets auflisten |
+| `list_all_tickets.ps1` | Alle Tickets auflisten (auch geschlossene) |
+| `create_ticket.ps1` | Neues Ticket anlegen |
 | `start_ticket.ps1 -id <N> -branch <name>` | Status auf "In Bearbeitung", Notiz mit Branch-Namen |
 | `close_ticket.ps1 -id <N> -note <text>` | Status auf "Erledigt", Abschlussnotiz |
+| `list_versions.ps1` | Meilensteine mit Ticket-Belegung (gesamt/offen) auflisten |
+| `create_version.ps1 -name <n> [-description <d>]` | Neuen Meilenstein anlegen |
+| `set_version.ps1 -ids "<N,N,...>" -versionId <V>` | Tickets einem Meilenstein zuordnen (mit GET-Nachpruefung) |
+
+**Verifikationspflicht:** Redmine verwirft unzulaessige Feldaenderungen
+still mit HTTP 204 ohne Fehlermeldung. `set_version.ps1` prueft deshalb
+nach jedem Schreibzugriff per GET nach und meldet stille Verwerfungen als
+Fehler -- dasselbe Muster gilt fuer jede eigene Redmine-Automatisierung.
+
+**Aufrufhinweis:** Beim Start ueber `pwsh -File` kommen alle Argumente als
+Zeichenketten an; Listenparameter deshalb quoten
+(`-ids "96,97,98"`).
 
 ## `scripts/gitlab/`
 
