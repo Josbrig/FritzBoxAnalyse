@@ -30,7 +30,7 @@ Ping-Verlust-LAN.
 """
 
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Final
 
@@ -39,6 +39,7 @@ from fritzboxanalyse.speicher import Ereignis, EreignisTyp, Messung
 __all__ = [
     "HANDLUNGSEMPFEHLUNG_SCHWELLE",
     "KORRELATIONSFENSTER_S",
+    "RECONNECT_BESTAETIGUNG_TOLERANZ_S",
     "TREIBER_AUSSETZER_FENSTER_S",
     "Ampel",
     "EinzelVerdikt",
@@ -55,6 +56,25 @@ Ereignissen, damit sie noch demselben Vorfall zugerechnet werden (Ticket
 HANDLUNGSEMPFEHLUNG_SCHWELLE: Final[int] = 3
 """Ab so vielen gleichlautenden Einzel-Verdikten gibt es eine konkrete
 Handlungsempfehlung (KONZEPT.md §5.5)."""
+
+RECONNECT_BESTAETIGUNG_TOLERANZ_S: Final[float] = 10.0
+"""Toleranz um den aus der FritzBox-Uptime zurueckgerechneten Abriss-
+zeitpunkt, innerhalb derer ein Ping-Verlust als DEMSELBEN Ausfall
+zugeordnet gilt (Ticket #99, KONZEPT.md §5.5 "Zuordnung Ping-Verlust ↔
+bestaetigter Reconnect").
+
+Bewusst KEIN gerätespezifisch kalibrierter Zeitschwellwert (waere von
+FritzBox-Modell/Anschlussart/FritzOS-Version abhaengig und am
+Zielanschluss ungueltig) -- entspricht stattdessen dem bekannten,
+konstanten FritzBox-Poll-Intervall (``FRITZBOX_POLL_INTERVALL_S`` in
+``monitor.py``, aktuell 10s): der Reconnect wird fruehestens beim
+naechsten Poll bemerkt, ein Ping-Verlust kann also bis zu einem
+Poll-Intervall VOR dem gemeldeten Reconnect-Zeitpunkt liegen und trotzdem
+zu demselben, bereits laufenden Ausfall gehoeren. ``korrelation.py``
+importiert die Konstante bewusst nicht aus ``monitor.py`` (keine IO-
+Abhaengigkeit in der reinen Verdikt-Logik), daher als eigener Wert
+gefuehrt -- bei einer Aenderung von ``FRITZBOX_POLL_INTERVALL_S`` ist
+dieser Wert mitzuziehen."""
 
 _STOERUNGS_TYPEN: Final[frozenset[EreignisTyp]] = frozenset(
     {EreignisTyp.STOERUNG_MANUELL, EreignisTyp.STOERUNG_VERMUTET}
@@ -211,19 +231,100 @@ _SCHLUESSEL_PRIORITAET: Final[tuple[str, ...]] = (
     "heimnetz",
 )
 
+_PING_VERLUST_SCHLUESSEL: Final[frozenset[str]] = frozenset(
+    {"provider_netz", "heimnetz"}
+)
+
+_VERDACHT_ANHANG: Final[str] = (
+    " Eine Bestätigung durch die FritzBox selbst (Reconnect) liegt zu"
+    " diesem Zeitpunkt nicht vor."
+)
+
+
+def _uptime_abriss_zeitpunkt(reconnect: Ereignis) -> datetime | None:
+    """Rechnet den tatsaechlichen Verbindungsabriss aus der von der
+    FritzBox gemeldeten Uptime zurueck (Ticket #99, KONZEPT.md §5.5):
+    ``abriss_zeitpunkt = poll_zeitpunkt - uptime_nachher_s``.
+
+    Liefert ``None``, wenn kein ``uptime_nachher_s`` vorliegt --
+    ``_pruefe_reconnect()`` (ereignisse.py) setzt dieses Detail NUR beim
+    Uptime-Ruecksprung, nicht bei einem allein per IP-Wechsel erkannten
+    Reconnect. In diesem Fall ist keine Rueckrechnung moeglich (Fallback,
+    KONZEPT.md §5.5)."""
+    uptime_nachher_s = reconnect.details.get("uptime_nachher_s")
+    if not isinstance(uptime_nachher_s, int | float):
+        return None
+    poll_zeitpunkt = _als_datetime(reconnect.ts)
+    return poll_zeitpunkt - timedelta(seconds=uptime_nachher_s)
+
+
+def _reconnect_bestaetigt_ping_verlust(
+    ping_verlust_zeit: datetime, cluster: list[Ereignis]
+) -> bool:
+    """Prueft, ob ein Ping-Verlust zeitlich demselben Ausfall zuzuordnen
+    ist wie ein RECONNECT im selben Cluster (Ticket #99) -- ueber den aus
+    der FritzBox-Uptime zurueckgerechneten Abrisszeitpunkt, NICHT ueber
+    einen kalibrierten Zeitschwellwert (KONZEPT.md §5.5). Ein RESYNC ohne
+    zugehoerigen RECONNECT liefert keine Uptime und kann daher nie
+    bestaetigen -- das ist der dokumentierte Fallback-Fall."""
+    for ereignis in cluster:
+        if ereignis.typ is not EreignisTyp.RECONNECT:
+            continue
+        abriss = _uptime_abriss_zeitpunkt(ereignis)
+        if abriss is None:
+            continue
+        abstand = abs((ping_verlust_zeit - abriss).total_seconds())
+        if abstand <= RECONNECT_BESTAETIGUNG_TOLERANZ_S:
+            return True
+    return False
+
 
 def _einzelverdikt(cluster: list[Ereignis]) -> EinzelVerdikt:
     """Bildet das Verdikt fuer einen bereits gebuendelten Vorfall (Ticket
     #98). ``cluster`` ist nach Zeit sortiert und enthaelt mindestens ein
     Ereignis aus :data:`_ALLE_VORFALL_TYPEN`; ``vorfall_ts`` ist der
-    Zeitpunkt des ersten Ereignisses im Cluster."""
+    Zeitpunkt des ersten Ereignisses im Cluster.
+
+    Kausalitaetspruefung (Ticket #99): Ein Ping-Verlust bekommt den harten
+    "leitung_provider"-Text nur, wenn ein RECONNECT im Cluster ihn ueber
+    die zurueckgerechnete Uptime zeitlich bestaetigt -- nicht bereits
+    deshalb, weil irgendein RESYNC/RECONNECT (auch ohne Uptime-Bezug oder
+    zeitlich entfernt) im selben 120s-Cluster liegt. Ohne Bestaetigung
+    bleibt es beim vorsichtigeren "(Verdacht)"-Text, selbst wenn ein
+    Resync/Reconnect im Cluster vorhanden ist."""
     typen = {e.typ for e in cluster}
     for schluessel in _SCHLUESSEL_PRIORITAET:
         if typen & _TYPEN_JE_SCHLUESSEL[schluessel]:
             break
     else:  # pragma: no cover - cluster enthaelt laut Aufbau immer >=1 Treffer
         schluessel = "leitung_stabil"
+
+    ping_kandidaten = [
+        e
+        for e in cluster
+        if e.typ in (EreignisTyp.PING_VERLUST_WAN, EreignisTyp.PING_VERLUST_LAN)
+    ]
+    if schluessel == "leitung_provider" and ping_kandidaten:
+        # Cluster enthaelt sowohl Resync/Reconnect ALS AUCH Ping-Verlust --
+        # nur bei zeitlich bestaetigtem Zusammenhang hart bleiben, sonst
+        # auf den Ping-Verlust-Befund zurueckfallen ("(Verdacht)"-Text).
+        bestaetigt = any(
+            _reconnect_bestaetigt_ping_verlust(_als_datetime(pv.ts), cluster)
+            for pv in ping_kandidaten
+        )
+        if not bestaetigt:
+            schluessel = (
+                "provider_netz"
+                if any(
+                    e.typ is EreignisTyp.PING_VERLUST_WAN for e in ping_kandidaten
+                )
+                else "heimnetz"
+            )
+
     ampel, bezeichnung, klartext = _REGEL_NACH_SCHLUESSEL[schluessel]
+    if schluessel in _PING_VERLUST_SCHLUESSEL:
+        klartext = f"{klartext}{_VERDACHT_ANHANG}"
+        bezeichnung = f"{bezeichnung} (Verdacht)"
     passende_typen = _TYPEN_JE_SCHLUESSEL.get(schluessel, frozenset())
     vorfall_zeit = _als_datetime(cluster[0].ts)
     kandidaten = [e for e in cluster if e.typ in passende_typen]

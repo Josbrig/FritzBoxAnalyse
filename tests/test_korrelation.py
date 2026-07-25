@@ -4,6 +4,7 @@ from fritzboxanalyse.korrelation import (
     _INTERLEAVING_HINWEIS_TEXT,
     HANDLUNGSEMPFEHLUNG_SCHWELLE,
     KORRELATIONSFENSTER_S,
+    RECONNECT_BESTAETIGUNG_TOLERANZ_S,
     TREIBER_AUSSETZER_FENSTER_S,
     Ampel,
     korrelieren,
@@ -22,6 +23,22 @@ def e(typ: EreignisTyp, sekunden_versatz: float = 0.0) -> Ereignis:
         datetime.fromisoformat(T0) + timedelta(seconds=sekunden_versatz)
     ).astimezone(UTC).isoformat()
     return Ereignis(ts=ts, typ=typ, details={})
+
+
+def reconnect_mit_uptime(
+    poll_versatz_s: float, uptime_nachher_s: float
+) -> Ereignis:
+    """Erzeugt ein RECONNECT-Ereignis mit ``uptime_nachher_s``-Detail, wie
+    es ``_pruefe_reconnect()`` (ereignisse.py) bei einem Uptime-Ruecksprung
+    liefert -- fuer Tests der Kausalitaetspruefung (Ticket #99). Der
+    zurueckgerechnete Abrisszeitpunkt ist ``poll_versatz_s -
+    uptime_nachher_s`` Sekunden nach T0."""
+    reconnect = e(EreignisTyp.RECONNECT, poll_versatz_s)
+    return Ereignis(
+        ts=reconnect.ts,
+        typ=reconnect.typ,
+        details={"uptime_nachher_s": uptime_nachher_s},
+    )
 
 
 def m(metrik: str, sekunden_versatz: float = 0.0, wert: float = 5.0) -> Messung:
@@ -71,14 +88,16 @@ def test_fehlerburst_ohne_resync_ist_grenzwertig() -> None:
     assert ergebnis.einzelverdikte[0].ampel is Ampel.GELB
 
 
-def test_ping_verlust_wan_ist_provider_netz() -> None:
+def test_ping_verlust_wan_ohne_reconnect_ist_provider_netz_verdacht() -> None:
+    # Ticket #99: ohne TR-064-bestaetigten Reconnect bleibt es beim
+    # vorsichtigeren "(Verdacht)"-Text.
     ergebnis = korrelieren([e(EreignisTyp.PING_VERLUST_WAN)])
-    assert ergebnis.einzelverdikte[0].bezeichnung == "Provider-Netz"
+    assert ergebnis.einzelverdikte[0].bezeichnung == "Provider-Netz (Verdacht)"
 
 
-def test_ping_verlust_lan_ist_heimnetz() -> None:
+def test_ping_verlust_lan_ohne_reconnect_ist_heimnetz_verdacht() -> None:
     ergebnis = korrelieren([e(EreignisTyp.PING_VERLUST_LAN)])
-    assert ergebnis.einzelverdikte[0].bezeichnung == "Heimnetz"
+    assert ergebnis.einzelverdikte[0].bezeichnung == "Heimnetz (Verdacht)"
 
 
 def test_marker_beeinflusst_verdikt_nicht() -> None:
@@ -105,9 +124,12 @@ def test_zwei_ereignisse_ausserhalb_des_fensters_sind_getrennte_vorfaelle() -> N
 
 
 def test_ereignis_genau_am_fensterrand_zaehlt_zum_selben_vorfall() -> None:
+    # Prueft die Buendelungsgrenze aus Ticket #98 (unabhaengig von der
+    # Kausalitaetspruefung #99): ohne Ping-Verlust im Cluster bleibt ein
+    # Reconnect immer hart.
     ergebnis = korrelieren(
         [
-            e(EreignisTyp.PING_VERLUST_LAN, 0),
+            e(EreignisTyp.FEHLERBURST, 0),
             e(EreignisTyp.RECONNECT, KORRELATIONSFENSTER_S),
         ]
     )
@@ -115,18 +137,7 @@ def test_ereignis_genau_am_fensterrand_zaehlt_zum_selben_vorfall() -> None:
     assert ergebnis.einzelverdikte[0].bezeichnung == "Leitung/Provider"
 
 
-def test_prioritaet_reconnect_schlaegt_pingverlust() -> None:
-    ergebnis = korrelieren(
-        [
-            e(EreignisTyp.PING_VERLUST_LAN, -1),
-            e(EreignisTyp.RECONNECT, 1),
-        ]
-    )
-    assert len(ergebnis.einzelverdikte) == 1
-    assert ergebnis.einzelverdikte[0].bezeichnung == "Leitung/Provider"
-
-
-def test_prioritaet_wan_schlaegt_lan() -> None:
+def test_prioritaet_wan_schlaegt_lan_ohne_reconnect() -> None:
     ergebnis = korrelieren(
         [
             e(EreignisTyp.PING_VERLUST_LAN, -1),
@@ -134,7 +145,85 @@ def test_prioritaet_wan_schlaegt_lan() -> None:
         ]
     )
     assert len(ergebnis.einzelverdikte) == 1
-    assert ergebnis.einzelverdikte[0].bezeichnung == "Provider-Netz"
+    assert ergebnis.einzelverdikte[0].bezeichnung == "Provider-Netz (Verdacht)"
+
+
+# -- Kausalitaetspruefung Ping-Verlust <-> bestaetigter Reconnect (Ticket #99) -
+
+
+def test_ping_verlust_mit_unmittelbar_zugehoerigem_reconnect_bleibt_hart() -> None:
+    # Akzeptanzkriterium (c): Reconnect bestaetigt den Ping-Verlust ueber
+    # die zurueckgerechnete Uptime -> harter Text bleibt.
+    reconnect = reconnect_mit_uptime(poll_versatz_s=10, uptime_nachher_s=11)
+    # Zurueckgerechneter Abriss: 10 - 11 = -1s nach T0.
+    ergebnis = korrelieren(
+        [e(EreignisTyp.PING_VERLUST_LAN, -1), reconnect]
+    )
+    assert len(ergebnis.einzelverdikte) == 1
+    assert ergebnis.einzelverdikte[0].bezeichnung == "Leitung/Provider"
+
+
+def test_ping_verlust_ohne_reconnect_im_cluster_bleibt_verdacht() -> None:
+    # Akzeptanzkriterium (b): kein Reconnect im Fenster -> Verdacht-Text.
+    ergebnis = korrelieren([e(EreignisTyp.PING_VERLUST_LAN, -1)])
+    assert ergebnis.einzelverdikte[0].bezeichnung == "Heimnetz (Verdacht)"
+
+
+def test_ping_verlust_mit_spaeterem_unbestaetigtem_reconnect_bleibt_verdacht() -> None:
+    # Akzeptanzkriterium (d): der Feldtest-Fall aus Ticket #94/#99 -- ein
+    # frueher Ping-Verlust und ein erst 77s spaeter TR-064-bestaetigter
+    # Reconnect liegen zwar im selben 120s-Cluster, sind aber laut
+    # zurueckgerechneter Uptime NICHT derselbe Ausfall.
+    reconnect = reconnect_mit_uptime(poll_versatz_s=77, uptime_nachher_s=0)
+    # Zurueckgerechneter Abriss: 77 - 0 = 77s nach T0, Ping-Verlust bei 0s
+    # -> Abstand 77s, weit ausserhalb RECONNECT_BESTAETIGUNG_TOLERANZ_S.
+    ergebnis = korrelieren([e(EreignisTyp.PING_VERLUST_LAN, 0), reconnect])
+    assert len(ergebnis.einzelverdikte) == 1
+    assert ergebnis.einzelverdikte[0].bezeichnung == "Heimnetz (Verdacht)"
+
+
+def test_ping_verlust_wan_spaeterer_unbestaetigter_reconnect_bleibt_verdacht() -> None:
+    reconnect = reconnect_mit_uptime(poll_versatz_s=77, uptime_nachher_s=0)
+    ergebnis = korrelieren([e(EreignisTyp.PING_VERLUST_WAN, 0), reconnect])
+    assert ergebnis.einzelverdikte[0].bezeichnung == "Provider-Netz (Verdacht)"
+
+
+def test_reconnect_ohne_uptime_bestaetigt_ping_verlust_nicht() -> None:
+    # Akzeptanzkriterium (d)/Fallback: Reconnect nur per IP-Wechsel erkannt
+    # (kein uptime_nachher_s-Detail, wie ereignisse.py es bei einem reinen
+    # ip_wechsel liefert) -> keine Rueckrechnung moeglich, Verdacht-Text.
+    reconnect_ohne_uptime = e(EreignisTyp.RECONNECT, 1)
+    ergebnis = korrelieren(
+        [e(EreignisTyp.PING_VERLUST_LAN, 0), reconnect_ohne_uptime]
+    )
+    assert ergebnis.einzelverdikte[0].bezeichnung == "Heimnetz (Verdacht)"
+
+
+def test_resync_ohne_reconnect_bestaetigt_ping_verlust_nicht() -> None:
+    # Fallback: ein RESYNC allein liefert nie eine Uptime (nur RECONNECT
+    # transportiert uptime_nachher_s) -> auch bei RESYNC im selben Cluster
+    # bleibt ein Ping-Verlust unbestaetigt.
+    ergebnis = korrelieren(
+        [e(EreignisTyp.PING_VERLUST_LAN, 0), e(EreignisTyp.RESYNC, 1)]
+    )
+    assert ergebnis.einzelverdikte[0].bezeichnung == "Heimnetz (Verdacht)"
+
+
+def test_bestaetigung_genau_an_der_toleranzgrenze_zaehlt() -> None:
+    reconnect = reconnect_mit_uptime(
+        poll_versatz_s=RECONNECT_BESTAETIGUNG_TOLERANZ_S, uptime_nachher_s=0
+    )
+    ergebnis = korrelieren([e(EreignisTyp.PING_VERLUST_LAN, 0), reconnect])
+    assert ergebnis.einzelverdikte[0].bezeichnung == "Leitung/Provider"
+
+
+def test_bestaetigung_knapp_ausserhalb_der_toleranz_bleibt_verdacht() -> None:
+    reconnect = reconnect_mit_uptime(
+        poll_versatz_s=RECONNECT_BESTAETIGUNG_TOLERANZ_S + 0.1,
+        uptime_nachher_s=0,
+    )
+    ergebnis = korrelieren([e(EreignisTyp.PING_VERLUST_LAN, 0), reconnect])
+    assert ergebnis.einzelverdikte[0].bezeichnung == "Heimnetz (Verdacht)"
 
 
 def test_vorfaelle_werden_zeitlich_gebuendelt_nicht_gesplittet() -> None:
