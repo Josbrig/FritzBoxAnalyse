@@ -1,7 +1,7 @@
 # FritzBox-Leitungsdiagnose – Konzept
 
 **Arbeitstitel:** LeitungsWächter (endgültiger Name offen)
-**Stand:** 2026-07-22
+**Stand:** 2026-07-25 (v2.10 — §5.4/§5.5: Störungs-Marker sind rein visuelle Annotation, Leitungsbewertung läuft durchgehend und markerunabhängig; siehe Docs/Bericht_2026-07-25_Ticket94-Architekturklaerung.md)
 **Zweck dieses Dokuments:** Vollständige Vorgabe für die Implementierung durch einen Agenten. Alle Entscheidungen, die der Implementierer nicht selbst treffen soll, stehen hier. Offene Punkte sind am Ende gesammelt.
 
 ---
@@ -46,8 +46,8 @@ Der Nutzer ist ein **technischer Laie** ohne Interesse an Netzwerktechnik. Darau
 - Hintergrund-Monitor (Tray-Icon), pollt die FritzBox und führt einen Ping-Monitor (Details §5).
 - Erkennung und Protokollierung von: WAN-Reconnects, DSL-Neusynchronisationen, Änderung der öffentlichen IP, CRC/FEC-Fehler-Bursts, Ping-Ausfällen/Latenzspitzen.
 - **Optionaler Anwendungs-Marker:** Erkennung, ob eine frei konfigurierbare Anwendung (Prozessname) läuft, zur Hervorhebung des zugehörigen Nutzungszeitraums im Bericht. Rein optional – die Leitungsüberwachung läuft unabhängig davon durchgehend.
-- Störungs-Marker zur manuellen Zeitstempelung eines beobachteten Problems.
-- Korrelation Vorfall-Marker ↔ Leitungs-Ereignis (±2-Minuten-Fenster) mit klarem Verdikt.
+- Störungs-Marker zur manuellen Zeitstempelung eines beobachteten Problems – **rein visueller Hinweis im Bericht, ohne Einfluss auf die Bewertung** (§5.4).
+- **Durchgehende, markerunabhängige Bewertung** aller Leitungs-Ereignisse mit klarem Verdikt (§5.5).
 - HTML-Bericht (Zeitstrahl + Verdikt + Rohdaten-Anhang), erzeugbar per Knopfdruck.
 - Autostart mit Windows (opt-in im Assistenten, Standard: an).
 
@@ -111,24 +111,33 @@ Abgeleitete Ereignisse: **Paketverlust-Fenster** (≥3 verlorene Pings in Folge 
 
 Optional prüft das Tool die Prozessliste auf einen **frei konfigurierbaren Prozessnamen** (INI). Läuft dieser Prozess, werden Start/Ende als „markierter Zeitraum" gespeichert; der Bericht kann solche Zeiträume hervorheben. Dies ist ein reines Kontext-Hilfsmittel – die Leitungsüberwachung läuft **durchgehend und unabhängig** davon. Ist kein Prozessname konfiguriert, entfällt dieser Zweig ersatzlos, ohne die Überwachung einzuschränken.
 
-### 5.4 Störungs-Marker und automatischer Verdacht
+### 5.4 Störungs-Marker: rein visueller Hinweis, keine Analysefunktion (überarbeitet v2.10)
 
-- **Manuell:** Klick auf Tray-Icon → großes Fenster mit einem Knopf „Störung jetzt markieren". Speichert den Zeitstempel eines vom Nutzer beobachteten Problems (Ereignistyp `stoerung_manuell`).
-- **Automatisch (Zusatznutzen, kein Ersatz):** Fällt ein Ping-Ausfall oder Reconnect an, wird das Ereignis auch ohne Knopfdruck als vermuteter Vorfall (`stoerung_vermutet`) markiert. So liefert das Tool selbst dann Ergebnisse, wenn der Nutzer das Markieren vergisst. Ist ein Anwendungs-Marker (§5.3) konfiguriert, kann der automatische Verdacht auf dessen Nutzungszeiträume eingegrenzt werden, um Fehlalarme außerhalb der relevanten Zeit zu vermeiden.
+**Grundsatz (Vorgabe Jörg, 2026-07-25):** Das Tool ist ein **autonomes** Leitungsüberwachungstool. Der Nutzer soll gerade *nicht* dauerhaft davor sitzen müssen, um Probleme zu erkennen — würde er das tun wollen, bräuchte er das Tool nicht. Die Erkennung und Bewertung der Leitungsqualität (§5.5) läuft deshalb **vollständig unabhängig von jedem Marker**, durchgehend über den gesamten Aufzeichnungszeitraum.
 
-### 5.5 Korrelation und Verdikt
+- **Manuell:** Klick auf Tray-Icon → großes Fenster mit einem Knopf „Störung jetzt markieren". Speichert den Zeitstempel, zu dem der Nutzer ein Problem *bemerkt* hat (Ereignistyp `stoerung_manuell`). **Wichtig:** Der Nutzer sitzt in aller Regel nicht ununterbrochen am PC, sondern wird durch das Problem bei einer anderen Tätigkeit gestört. Er reagiert typischerweise verzögert und mit unbestimmtem Abstand: Er versucht das Problem zunächst selbst zu lokalisieren, bevor er den Marker setzt. Der Zeitstempel des Markers ist deshalb **kein verlässlicher Anker** für den tatsächlichen Störungszeitpunkt, sondern lediglich ein Hinweis „hier vermutet ein Mensch rückblickend, dass etwas nicht stimmte".
+- **Automatisch:** Fällt ein Ping-Ausfall oder Reconnect an, wird das Ereignis auch ohne Knopfdruck als vermuteter Vorfall (`stoerung_vermutet`) markiert.
+- **Verwendung beider Marker-Typen:** Ausschließlich als **visuelle Annotation** auf der Zeitachse des Berichts (§6.3) — ein Hinweis-Symbol an der Marker-Zeit, das den durchgehend berechneten Verdikt-Verlauf (§5.5) an dieser Stelle für den Leser hervorhebt. Marker fließen **nicht** in die Ampel-/Klartext-Berechnung ein, verändern kein Zeitfenster und haben keine Priorität gegenüber unmarkierten Zeiträumen. Sie können dem Leser helfen, gezielt den Bereich um eine vom Nutzer subjektiv wahrgenommene Störung genauer zu betrachten — mehr nicht.
 
-Für jeden Vorfall-Marker (manuell oder vermutet) wird ein Fenster von **±120 s** gegen die Leitungs-Ereignisse geprüft:
+### 5.5 Durchgehende Leitungsbewertung und Verdikt (überarbeitet v2.10)
 
-| Befund im Fenster | Verdikt (Ampel) | Klartext im Bericht |
+Die Bewertung läuft **ereignisgetrieben über den gesamten Auswertungszeitraum**, nicht markergetrieben: Jedes Leitungs-Ereignis (Resync, Reconnect, Fehler-Burst, Ping-Verlust-Fenster) erzeugt für sich einen bewerteten Vorfall-Abschnitt, unabhängig davon, ob zu diesem Zeitpunkt ein Störungs-Marker (§5.4) existiert.
+
+| Befund | Verdikt (Ampel) | Klartext im Bericht |
 |---|---|---|
 | Resync oder Reconnect | 🔴 **Leitung/Provider** | „Die Internetverbindung ist genau in diesem Moment abgerissen. Das ist ein Fall für den Internetanbieter." |
 | Fehler-Burst ohne Resync | 🟡 **Leitung grenzwertig** | „Die Leitung hatte Übertragungsfehler, brach aber nicht ganz ab." |
-| Ping-Verlust nur zu Internet-Zielen, FritzBox erreichbar | 🟡 **Provider-Netz** | „Die FritzBox war erreichbar, das Internet dahinter kurz nicht." |
-| Ping-Verlust auch zur FritzBox | 🟡 **Heimnetz** | „Der PC hat kurz die FritzBox nicht erreicht – WLAN/Kabel im Haus prüfen." |
-| Nichts von alledem | 🟢 **Leitung war stabil** | „Die Verbindung war zu diesem Zeitpunkt nachweislich in Ordnung. Die Ursache liegt außerhalb der eigenen Leitung (NAT oder Gegenstelle) – dieser Bericht belegt das gegenüber Dritten." |
+| Ping-Verlust nur zu Internet-Zielen, FritzBox erreichbar, **kein** zeitlich unmittelbar zugehöriger Resync/Reconnect | 🟡 **Provider-Netz (Verdacht)** | „Die FritzBox war erreichbar, das Internet dahinter kurz nicht. Eine Bestätigung durch die FritzBox selbst (Reconnect) liegt zu diesem Zeitpunkt nicht vor." |
+| Ping-Verlust auch zur FritzBox, **kein** zeitlich unmittelbar zugehöriger Resync/Reconnect | 🟡 **Heimnetz (Verdacht)** | „Der PC hat kurz die FritzBox nicht erreicht – WLAN/Kabel im Haus prüfen. Eine Bestätigung durch die FritzBox selbst liegt zu diesem Zeitpunkt nicht vor." |
+| *(kein Einzel-Verdikt)* Gar kein Leitungs-Ereignis im gesamten Auswertungszeitraum | 🟢 **Leitung war stabil** — nur als **Gesamtaussage**, siehe unten | „Die Verbindung war im Auswertungszeitraum nachweislich in Ordnung. Die Ursache liegt außerhalb der eigenen Leitung (NAT oder Gegenstelle) – dieser Bericht belegt das gegenüber Dritten." |
 
-Das **Gesamt-Verdikt** des Berichts aggregiert alle Vorfall-Marker des Auswertungszeitraums (Mehrheitsbild + Auflistung der Einzelfälle). Ab drei gleichlautenden Einzel-Verdikten formuliert der Bericht eine konkrete Handlungsempfehlung (Textbausteine für die Störungsmeldung beim Provider inklusive Ereignisliste; bzw. NAT-/Gegenstellen-Checkliste).
+**Kausalitätsprüfung Ping-Verlust ↔ Resync/Reconnect:** Der harte „Leitung/Provider"-Text ist ausschließlich Ereignissen vorbehalten, die durch die FritzBox selbst (TR-064) bestätigt wurden. Ein Ping-Verlust erhält den harten Text nur, wenn ein Resync/Reconnect **zeitlich unmittelbar** (technische Kausalität: ein Reconnect erfolgt unmittelbar nach/während dem Verbindungsabriss, nicht Minuten später) demselben Ping-Verlust-Ereignis zuzuordnen ist — nicht schon deshalb, weil irgendwo im weiteren Auswertungszeitraum zusätzlich ein Resync/Reconnect auftrat. Liegt kein zeitlich unmittelbarer Zusammenhang vor, wird ein eigenständiger Vorfall mit dem entsprechend vorsichtigeren „(Verdacht)"-Text erzeugt, auch wenn im weiteren Verlauf zusätzlich (unabhängig) ein Resync/Reconnect protokolliert wurde.
+
+> **Offene Umsetzungsentscheidung (bewusst hier nicht vorweggenommen):** Der konkrete Schwellwert für „zeitlich unmittelbar" ist im Umsetzungsticket **am realen System zu verifizieren** (Regel G16) und dort mit Begründung festzuschreiben — er lässt sich nicht seriös am Schreibtisch festlegen, da er vom tatsächlichen zeitlichen Versatz zwischen Paketverlust auf dem Mess-PC und der TR-064-seitigen Meldung des Reconnects abhängt. Bis dahin gilt: im Zweifel den **vorsichtigeren** Text wählen (oberstes Gebot „Fakten": Befund nicht stärker darstellen als belegt).
+
+**Keine Bewertung ereignisfreier Zeit (Vorgabe Jörg, 2026-07-25):** Es werden **ausschließlich Leitungs-Ereignisse** zu Einzel-Verdikten. Ereignisfreie Zeiträume erzeugen **keine** grünen Einzel-Verdikte und keine künstliche Abschnittsbildung (weder feste Intervalle noch Lücken-Abschnitte). Der stabile Zustand wird stattdessen **als Gesamtaussage** im Bericht dargestellt („im Auswertungszeitraum keine Auffälligkeit festgestellt", zusammen mit den Überwachungslücken nach §5.1/§6.3). *Begründung:* Eine intervallbasierte Abschnittsbildung würde an einem ruhigen Tag beliebig viele grüne Verdikte erzeugen, die jedes rote Einzel-Verdikt im Mehrheitsbild überstimmen — die Handlungsempfehlung würde faktisch nie mehr auslösen. Die 🟢-Zeile der Tabelle oben ist damit **keine** Einzel-Verdikt-Kategorie, sondern beschreibt die Gesamtaussage bei vollständig ereignisfreiem Zeitraum.
+
+Das **Gesamt-Verdikt** des Berichts aggregiert alle Vorfall-Abschnitte des Auswertungszeitraums (Mehrheitsbild + Auflistung der Einzelfälle, mit Marker-Annotation an den jeweiligen Zeitpunkten, sofern vorhanden). Ab drei gleichlautenden Einzel-Verdikten formuliert der Bericht eine konkrete Handlungsempfehlung (Textbausteine für die Störungsmeldung beim Provider inklusive Ereignisliste; bzw. NAT-/Gegenstellen-Checkliste).
 
 ---
 
@@ -143,15 +152,15 @@ Das **Gesamt-Verdikt** des Berichts aggregiert alle Vorfall-Marker des Auswertun
 ### 6.2 Laufender Betrieb
 
 - Tray-Icon mit Zustandsfarbe (grün: alles gut; gelb: gerade Auffälligkeit; grau: FritzBox nicht erreichbar).
-- Linksklick: Statusfenster mit Störungs-Marker, Ampel-Status in einem Satz, Knopf „Bericht erstellen".
+- Linksklick: Statusfenster mit Störungs-Marker-Knopf (setzt einen rein visuellen Hinweis, §5.4 – die Überwachung läuft davon unabhängig weiter), Ampel-Status in einem Satz, Knopf „Bericht erstellen".
 - Keine Popups, keine Benachrichtigungen im Normalbetrieb. Einzige Ausnahme: FritzBox dauerhaft (>10 min) nicht erreichbar → dezenter Hinweis, denn dann ist die Messung blind.
 
 ### 6.3 Bericht
 
 - Knopf „Bericht erstellen" → HTML-Datei auf dem Desktop (`Leitungsbericht_JJJJ-MM-TT.html`), öffnet sich direkt im Browser.
-- Aufbau: ① Gesamt-Verdikt in zwei Sätzen Alltagssprache, ② Zeitstrahl (SVG: markierte Nutzungszeiträume als Balken, Vorfall-Marker als Marker, Leitungs-Ereignisse als Marker darüber), ③ Tabelle der Einzel-Verdikte, ④ einklappbarer Rohdaten-Anhang für den versierten Leser (Sync-Raten, Fehlerzähler-Verläufe, Ping-Statistik).
+- Aufbau: ① Gesamt-Verdikt in zwei Sätzen Alltagssprache, ② Zeitstrahl (SVG: markierte Nutzungszeiträume als Balken, bewertete Leitungs-Ereignisse als Marker, Störungs-Marker als eigene, optisch klar unterscheidbare Annotations-Reihe darüber – §5.4), ③ Tabelle der Einzel-Verdikte, ④ einklappbarer Rohdaten-Anhang für den versierten Leser (Sync-Raten, Fehlerzähler-Verläufe, Ping-Statistik).
 - **Problembericht-Prinzip (Ticket #64, ab v2.7):** Der Bericht ist auf Problemdiagnose ausgerichtet, nicht auf ein lückenloses Protokoll. In der Tabelle der Einzel-Verdikte (③) bleiben rote/gelbe Verdikte (tatsächliche Auffälligkeiten) immer einzeln mit vollen Details sichtbar; grüne Verdikte („Leitung war stabil") werden ab zwei gleichlautenden Einträgen zu einer Sammelzeile zusammengefasst (Anzahl + alle Zeitpunkte, aber keine eigene Zeile pro Ereignis). Überwachungslücken (§5.1, §6.2) bleiben davon strikt unberührt und immer als eigener, unabhängiger Abschnitt sichtbar — „keine Störung erkannt" und „nicht überwacht" sind zwei verschiedene Aussagen und dürfen im Bericht niemals verschmelzen oder verwechselbar werden.
-- **Zeitstrahl-Aussagekraft (Ticket #63, ab v2.7, konsequente Anwendung des Problembericht-Prinzips auf den Zeitstrahl ②):** Statt aller Marker gleichrangig darzustellen, wird optisch hervorgehoben, wo tatsächlich ein Problem vorlag. (a) Um jeden roten/gelben Vorfall-Marker wird das ±Korrelationsfenster (§5.5, `KORRELATIONSFENSTER_S`) als dezenter Hintergrundbereich gezeichnet — macht die Kernfrage des Projekts („fiel die Leitung GENAU IN DIESEM MOMENT aus?", §1) auf einen Blick sichtbar; grüne Verdikte erhalten keinen Bereich. (b) Grüne Vorfall-Marker werden kleiner und blasser dargestellt als rote/gelbe, konsistent mit der Verdichtung in der Verdikt-Tabelle (③, Ticket #64). (c) Die Verbindungsqualitäts-Linie (§6.3 unten, Ticket #52/#56) erhält einen medianbasierten farbcodierten Hintergrundstreifen (grün/gelb/rot je nach Verhältnis zum Median der RTT-Werte im dargestellten Zeitraum) — durchgehend schlechte Phasen sind so erfassbar, ohne der dünnen Linie im Detail folgen zu müssen. (d) Über dem Zeitstrahl steht eine kurze Kennzahlen-Zeile (Anzahl Reconnects/Resyncs, Anzahl Problem-Verdikte, Anzahl und längste Überwachungslücke im dargestellten Zeitraum) als Einstieg vor dem Detailbild.
+- **Zeitstrahl-Aussagekraft (Ticket #63, ab v2.7, konsequente Anwendung des Problembericht-Prinzips auf den Zeitstrahl ②):** Statt aller Marker gleichrangig darzustellen, wird optisch hervorgehoben, wo tatsächlich ein Problem vorlag. (a) Um jedes rote/gelbe Einzel-Verdikt wird ein dezenter Hintergrundbereich gezeichnet, der den zugehörigen Vorfall-Zeitraum sichtbar macht — beantwortet die Kernfrage des Projekts („fiel die Leitung GENAU IN DIESEM MOMENT aus?", §1) auf einen Blick; grüne Verdikte erhalten keinen Bereich. (b) Grüne Einzel-Verdikte werden kleiner und blasser dargestellt als rote/gelbe, konsistent mit der Verdichtung in der Verdikt-Tabelle (③, Ticket #64). (c) Die Verbindungsqualitäts-Linie (§6.3 unten, Ticket #52/#56) erhält einen medianbasierten farbcodierten Hintergrundstreifen (grün/gelb/rot je nach Verhältnis zum Median der RTT-Werte im dargestellten Zeitraum) — durchgehend schlechte Phasen sind so erfassbar, ohne der dünnen Linie im Detail folgen zu müssen. (d) Über dem Zeitstrahl steht eine kurze Kennzahlen-Zeile (Anzahl Reconnects/Resyncs, Anzahl Problem-Verdikte, Anzahl und längste Überwachungslücke im dargestellten Zeitraum) als Einstieg vor dem Detailbild.
 
 ---
 
