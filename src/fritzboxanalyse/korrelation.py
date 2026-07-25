@@ -1,14 +1,32 @@
 """Korrelation und Verdikt (Docs/KONZEPT.md §5.5).
 
-Reine Logik ohne IO: nimmt Vorfall-Marker und Leitungs-Ereignisse
-entgegen (Typen aus :mod:`fritzboxanalyse.speicher`), liefert je
-Vorfall-Marker ein :class:`EinzelVerdikt` und aggregiert alle zu einem
+Reine Logik ohne IO: nimmt Leitungs-Ereignisse und Vorfall-Marker entgegen
+(Typen aus :mod:`fritzboxanalyse.speicher`) und liefert ein
 :class:`GesamtVerdikt`.
 
+**Ereignisgetrieben statt markergetrieben (Ticket #98, KONZEPT.md v2.11
+§5.4/§5.5):** Die Bewertung geht von den Leitungs-Ereignissen selbst aus,
+nicht mehr von Stoerungs-Markern. Jedes Leitungs-Ereignis, das keinem
+bereits gebildeten Vorfall zuzuordnen ist, eroeffnet einen neuen Vorfall;
+alle weiteren Leitungs-Ereignisse innerhalb von ``KORRELATIONSFENSTER_S``
+um den Vorfall-Beginn gehoeren demselben Vorfall an (Buendelung -- ein
+Ausfall soll nicht als mehrere separate Vorfaelle erscheinen, nur weil er
+z. B. gleichzeitig einen Reconnect UND einen Ping-Verlust ausloest;
+Vorgabe Joerg, 2026-07-25). Stoerungs-Marker (manuell wie automatisch)
+fliessen NICHT mehr in Ampel oder Klartext ein -- sie werden separat
+zurueckgegeben und dienen im Bericht (Ticket #100) nur als visuelle
+Annotation.
+
+Ereignisfreie Zeit erzeugt keine Vorfaelle und keine kuenstliche
+Abschnittsbildung (KONZEPT.md §5.5) -- ein vollstaendig ereignisfreier
+Auswertungszeitraum liefert eine leere ``einzelverdikte``-Tupel; die
+Gesamtaussage "keine Auffaelligkeit" ist Sache der Berichtsschicht.
+
 **Implementierungsentscheidung** (im Konzept nicht explizit
-spezifiziert): Treffen im ±120-s-Fenster mehrere Befundarten gleichzeitig
-zu, entscheidet die Reihenfolge der Tabelle in §5.5 — Resync/Reconnect vor
-Fehler-Burst vor Ping-Verlust-WAN vor Ping-Verlust-LAN.
+spezifiziert): Treffen innerhalb eines Vorfalls mehrere Befundarten
+gleichzeitig zu, entscheidet die Reihenfolge der Tabelle in §5.5 —
+Resync/Reconnect vor Fehler-Burst vor Ping-Verlust-WAN vor
+Ping-Verlust-LAN.
 """
 
 from dataclasses import dataclass
@@ -30,7 +48,9 @@ __all__ = [
 ]
 
 KORRELATIONSFENSTER_S: Final[float] = 120.0
-"""Zeitfenster um einen Vorfall-Marker, in dem Leitungs-Ereignisse zaehlen."""
+"""Maximaler Abstand zwischen zwei aufeinanderfolgenden Leitungs-
+Ereignissen, damit sie noch demselben Vorfall zugerechnet werden (Ticket
+#98). Vor v2.11: Zeitfenster um einen Vorfall-Marker."""
 
 HANDLUNGSEMPFEHLUNG_SCHWELLE: Final[int] = 3
 """Ab so vielen gleichlautenden Einzel-Verdikten gibt es eine konkrete
@@ -51,12 +71,13 @@ class Ampel(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class EinzelVerdikt:
-    """Verdikt für einen einzelnen Vorfall-Marker.
+    """Verdikt für einen einzelnen, aus Leitungs-Ereignissen gebildeten
+    Vorfall (Ticket #98 -- vor v2.11 war ``vorfall_ts`` ein Marker-
+    Zeitstempel, jetzt der Zeitpunkt des ersten Ereignisses im Vorfall).
 
     ``ausschlaggebend`` ist das Leitungs-Ereignis, das die Einstufung
-    bestimmt hat (``None`` bei „Leitung war stabil" — dort gibt es
-    keins). Transportiert dessen Rohdetails (z. B. Uptime-Vorher/Nachher
-    bei einem Reconnect) für den versierten Leser des Berichts.
+    bestimmt hat. Transportiert dessen Rohdetails (z. B. Uptime-Vorher/
+    Nachher bei einem Reconnect) für den versierten Leser des Berichts.
     """
 
     vorfall_ts: str
@@ -68,11 +89,18 @@ class EinzelVerdikt:
 
 @dataclass(frozen=True, slots=True)
 class GesamtVerdikt:
-    """Aggregation aller Einzel-Verdikte eines Auswertungszeitraums."""
+    """Aggregation aller Einzel-Verdikte eines Auswertungszeitraums.
+
+    ``marker`` sind die Stoerungs-Marker (manuell/automatisch) des
+    Zeitraums -- rein informativ fuer die Berichtsschicht (Ticket #100,
+    visuelle Annotation), OHNE Einfluss auf ``einzelverdikte``,
+    ``mehrheitsbild`` oder ``handlungsempfehlung``.
+    """
 
     einzelverdikte: tuple[EinzelVerdikt, ...]
     mehrheitsbild: Ampel | None
     handlungsempfehlung: str | None
+    marker: tuple[Ereignis, ...] = ()
 
 
 # Tabellenreihenfolge aus KONZEPT.md §5.5 = Prioritaet bei Mehrfachtreffern.
@@ -107,16 +135,16 @@ _REGEL_NACH_SCHLUESSEL: Final[dict[str, tuple[Ampel, str, str]]] = {
         " Gegenstelle) – dieser Bericht belegt das gegenüber Dritten.",
     ),
 }
+"""Seit Ticket #98 erzeugt ``_einzelverdikt()`` den Schluessel
+``"leitung_stabil"`` nicht mehr (jedes Cluster enthaelt per Aufbau
+mindestens einen Treffer). Der Eintrag bleibt als Textbaustein fuer die
+Gesamtaussage bei vollstaendig ereignisfreiem Zeitraum erhalten
+(KONZEPT.md §5.5, Berichtsschicht -- Ticket #100)."""
 
 
 def _als_datetime(ts: str) -> datetime:
     wert = datetime.fromisoformat(ts)
     return wert if wert.tzinfo is not None else wert.replace(tzinfo=UTC)
-
-
-def _im_fenster(vorfall_ts: datetime, ereignis_ts: str) -> bool:
-    abstand = abs((vorfall_ts - _als_datetime(ereignis_ts)).total_seconds())
-    return abstand <= KORRELATIONSFENSTER_S
 
 
 _TYPEN_JE_SCHLUESSEL: Final[dict[str, frozenset[EreignisTyp]]] = {
@@ -125,6 +153,41 @@ _TYPEN_JE_SCHLUESSEL: Final[dict[str, frozenset[EreignisTyp]]] = {
     "provider_netz": frozenset({EreignisTyp.PING_VERLUST_WAN}),
     "heimnetz": frozenset({EreignisTyp.PING_VERLUST_LAN}),
 }
+
+_ALLE_VORFALL_TYPEN: Final[frozenset[EreignisTyp]] = frozenset(
+    typ for typen in _TYPEN_JE_SCHLUESSEL.values() for typ in typen
+)
+
+
+def _vorfall_cluster_bilden(
+    leitungs_ereignisse: list[Ereignis],
+) -> list[list[Ereignis]]:
+    """Buendelt zeitlich nahe Leitungs-Ereignisse zu Vorfaellen (Ticket #98).
+
+    Nur Ereignistypen aus :data:`_TYPEN_JE_SCHLUESSEL` eroeffnen oder
+    erweitern einen Vorfall (z. B. SNR_EINBRUCH tut das nicht -- dafuer
+    gibt es die separate Handlungsempfehlungs-Logik in
+    :func:`_handlungsempfehlung`). Sortiert nach Zeit; ein Ereignis
+    gehoert zum offenen Cluster, wenn es innerhalb von
+    ``KORRELATIONSFENSTER_S`` nach dessen ZULETZT hinzugefuegtem Ereignis
+    liegt (gleitendes Fenster, kein Fenster nur um den Cluster-Beginn --
+    sonst koennte ein laenger andauernder Ausfall mit mehreren Nachbeben
+    kuenstlich in mehrere Vorfaelle zerfallen).
+    """
+    relevante = sorted(
+        (e for e in leitungs_ereignisse if e.typ in _ALLE_VORFALL_TYPEN),
+        key=lambda e: e.ts,
+    )
+    cluster: list[list[Ereignis]] = []
+    for ereignis in relevante:
+        if cluster:
+            letztes = _als_datetime(cluster[-1][-1].ts)
+            abstand = (_als_datetime(ereignis.ts) - letztes).total_seconds()
+            if abstand <= KORRELATIONSFENSTER_S:
+                cluster[-1].append(ereignis)
+                continue
+        cluster.append([ereignis])
+    return cluster
 
 
 def _zeitabstand_s(vorfall_zeit: datetime, ereignis: Ereignis) -> float:
@@ -149,21 +212,24 @@ _SCHLUESSEL_PRIORITAET: Final[tuple[str, ...]] = (
 )
 
 
-def _einzelverdikt(
-    vorfall_ts: str, vorfall_zeit: datetime, fenster: list[Ereignis]
-) -> EinzelVerdikt:
-    typen = {e.typ for e in fenster}
+def _einzelverdikt(cluster: list[Ereignis]) -> EinzelVerdikt:
+    """Bildet das Verdikt fuer einen bereits gebuendelten Vorfall (Ticket
+    #98). ``cluster`` ist nach Zeit sortiert und enthaelt mindestens ein
+    Ereignis aus :data:`_ALLE_VORFALL_TYPEN`; ``vorfall_ts`` ist der
+    Zeitpunkt des ersten Ereignisses im Cluster."""
+    typen = {e.typ for e in cluster}
     for schluessel in _SCHLUESSEL_PRIORITAET:
         if typen & _TYPEN_JE_SCHLUESSEL[schluessel]:
             break
-    else:
+    else:  # pragma: no cover - cluster enthaelt laut Aufbau immer >=1 Treffer
         schluessel = "leitung_stabil"
     ampel, bezeichnung, klartext = _REGEL_NACH_SCHLUESSEL[schluessel]
     passende_typen = _TYPEN_JE_SCHLUESSEL.get(schluessel, frozenset())
-    kandidaten = [e for e in fenster if e.typ in passende_typen]
+    vorfall_zeit = _als_datetime(cluster[0].ts)
+    kandidaten = [e for e in cluster if e.typ in passende_typen]
     ausschlaggebend = _naechstes(vorfall_zeit, kandidaten)
     return EinzelVerdikt(
-        vorfall_ts=vorfall_ts,
+        vorfall_ts=cluster[0].ts,
         ampel=ampel,
         bezeichnung=bezeichnung,
         klartext=klartext,
@@ -172,22 +238,24 @@ def _einzelverdikt(
 
 
 def korrelieren(ereignisse: list[Ereignis]) -> GesamtVerdikt:
-    """Bildet Einzel- und Gesamt-Verdikt aus einer gemeinsamen Ereignisliste.
+    """Bildet Einzel- und Gesamt-Verdikt aus einer gemeinsamen Ereignisliste
+    (Ticket #98, KONZEPT.md v2.11 §5.5) -- ereignisgetrieben: jeder aus
+    zeitlich nahen Leitungs-Ereignissen gebuendelte Vorfall (siehe
+    :func:`_vorfall_cluster_bilden`) erzeugt genau ein :class:`EinzelVerdikt`.
+    Stoerungs-Marker beeinflussen das NICHT mehr, werden aber separat als
+    ``GesamtVerdikt.marker`` zurueckgegeben (Annotation, Ticket #100).
 
     ``ereignisse`` enthält sowohl Vorfall-Marker als auch Leitungs-Ereignisse
     (typischerweise das Ergebnis von
     ``Speicher.ereignisse_lesen`` für einen Auswertungszeitraum).
     """
-    stoerungs_marker = [e for e in ereignisse if e.typ in _STOERUNGS_TYPEN]
+    marker = tuple(
+        sorted((e for e in ereignisse if e.typ in _STOERUNGS_TYPEN), key=lambda e: e.ts)
+    )
     leitungs_ereignisse = [e for e in ereignisse if e.typ not in _STOERUNGS_TYPEN]
 
-    einzelverdikte: list[EinzelVerdikt] = []
-    for marker in sorted(stoerungs_marker, key=lambda e: e.ts):
-        vorfall_zeit = _als_datetime(marker.ts)
-        fenster = [
-            e for e in leitungs_ereignisse if _im_fenster(vorfall_zeit, e.ts)
-        ]
-        einzelverdikte.append(_einzelverdikt(marker.ts, vorfall_zeit, fenster))
+    cluster = _vorfall_cluster_bilden(leitungs_ereignisse)
+    einzelverdikte = [_einzelverdikt(c) for c in cluster]
 
     mehrheitsbild = _mehrheitsbild(einzelverdikte)
     handlungsempfehlung = _handlungsempfehlung(einzelverdikte, leitungs_ereignisse)
@@ -195,6 +263,7 @@ def korrelieren(ereignisse: list[Ereignis]) -> GesamtVerdikt:
         einzelverdikte=tuple(einzelverdikte),
         mehrheitsbild=mehrheitsbild,
         handlungsempfehlung=handlungsempfehlung,
+        marker=marker,
     )
 
 

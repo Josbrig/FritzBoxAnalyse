@@ -950,11 +950,15 @@ def test_bericht_erstellen_mit_explizitem_zeitraum_ignoriert_30_tage(
     tmp_path: Path,
 ) -> None:
     # Ereignis liegt ausserhalb der Standard-30-Tage, aber innerhalb des
-    # explizit gewaehlten Zeitraums -- muss trotzdem erscheinen.
+    # explizit gewaehlten Zeitraums -- muss trotzdem erscheinen. Ein
+    # Leitungs-Ereignis (statt eines Stoerungs-Markers, Ticket #98:
+    # Marker allein erzeugen seit v2.11 kein Einzelverdikt mehr und
+    # erscheinen nicht in der Verdikt-Tabelle) pruefte hier weiterhin
+    # gezielt die Zeitraum-Filterung selbst.
     db_pfad = tmp_path / "daten.sqlite"
     with Speicher(db_pfad) as sp:
         sp.ereignis_schreiben(
-            EreignisTyp.STOERUNG_MANUELL, ts="2026-01-01T12:00:00+00:00"
+            EreignisTyp.RECONNECT, ts="2026-01-01T12:00:00+00:00"
         )
     zeitraum = (
         datetime(2025, 12, 1, tzinfo=UTC),
