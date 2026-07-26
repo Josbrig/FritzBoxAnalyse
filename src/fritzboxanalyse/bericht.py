@@ -54,18 +54,20 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-ZEITZONEN_HINWEIS = (
-    "Zeitangaben sind Lokalzeit, sofern nicht ausdruecklich als UTC markiert."
-)
+ZEITZONEN_HINWEIS = "Zeitangaben sind Lokalzeit."
 """Einmaliger Hinweistext im Statusfenster (tray.py) UND im Bericht-Kopf
 (Ticket #83) -- hier statt in tray.py definiert, um den bestehenden
-Import ``tray.py -> bericht.py`` nicht zirkulaer zu machen. Die meisten
+Import ``tray.py -> bericht.py`` nicht zirkulaer zu machen. ALLE
 Nutzer-sichtbaren Zeitangaben (Live-Ereignisliste, "seit HH:MM",
-Zeitstrahl-Achse/Beschriftung) zeigen die lokale Systemzeit, nicht die
-intern durchgehend genutzte UTC. Ein einzelner Hinweis hier statt eines
-"(Lokalzeit)"-Zusatzes an jeder einzelnen Zeile -- Ueberladung vermeiden.
-Ausnahmen (bewusst UTC, jeweils explizit mit "(UTC)" gekennzeichnet): der
-Rohdaten-Anhang und der "Erzeugt am"-Zeitstempel im Bericht-Kopf."""
+Zeitstrahl-Achse/Beschriftung, Rohdaten-Anhang, "Erzeugt am") zeigen die
+lokale Systemzeit, nicht die intern durchgehend genutzte UTC (Ticket #119:
+die frueheren UTC-Ausnahmen -- Rohdaten-Anhang und "Erzeugt am" -- wurden
+entfernt, da eine verbliebene UTC-Anzeige im Tool selbst schon einmal zu
+einer Fehleinschaetzung beim Nutzer gefuehrt hatte). Ein einzelner Hinweis
+hier statt eines "(Lokalzeit)"-Zusatzes an jeder einzelnen Zeile --
+Ueberladung vermeiden. Die interne Speicherung (SQLite, ``speicher.py``)
+bleibt bewusst UTC -- das betrifft nur die Anzeige, nicht die
+Datenhaltung."""
 
 _IP_MUSTER = re.compile(r"^(\d{1,3}\.\d{1,3}\.\d{1,3})\.(\d{1,3})$")
 
@@ -697,8 +699,13 @@ Sonderbehandlung des trivialen Falls."""
 
 
 def _verdikt_zeile(v: EinzelVerdikt) -> str:
+    # Ticket #119: vorfall_ts (intern UTC) wird auf Lokalzeit umgerechnet
+    # angezeigt, wie alle anderen nutzersichtbaren Zeitangaben.
+    zeitpunkt = _als_datetime(v.vorfall_ts).astimezone().strftime(
+        "%d.%m.%Y %H:%M:%S"
+    )
     return (
-        f"<tr><td>{html.escape(v.vorfall_ts)}</td>"
+        f"<tr><td>{html.escape(zeitpunkt)}</td>"
         f'<td style="color:{_AMPEL_FARBEN[v.ampel]}">{html.escape(v.bezeichnung)}</td>'
         f"<td>{html.escape(v.klartext)}</td>"
         f"<td>{html.escape(_ereignis_details_text(v.ausschlaggebend))}</td></tr>"
@@ -733,7 +740,13 @@ def _verdikt_tabelle(verdikt: GesamtVerdikt) -> str:
     auffaellige = [v for v in verdikt.einzelverdikte if v.ampel != Ampel.GRUEN]
     zeilen = "".join(_verdikt_zeile(v) for v in auffaellige)
     if len(gruene) >= _VERDIKT_SAMMELN_MINDESTANZAHL:
-        zeitpunkte = ", ".join(html.escape(v.vorfall_ts) for v in gruene)
+        # Ticket #119: Lokalzeit statt roher UTC-Zeitstempel.
+        zeitpunkte = ", ".join(
+            html.escape(
+                _als_datetime(v.vorfall_ts).astimezone().strftime("%d.%m.%Y %H:%M:%S")
+            )
+            for v in gruene
+        )
         zeilen += (
             f'<tr><td colspan="4" style="color:{_AMPEL_FARBEN[Ampel.GRUEN]}">'
             f"{len(gruene)}× Leitung war stabil (unauffällig) — Zeitpunkte:"
@@ -767,27 +780,30 @@ def _messung_statistik(metrik: str, werte: list[Messung]) -> str:
         else (zahlen[mitte - 1] + zahlen[mitte]) / 2
     )
     mittelwert = sum(zahlen) / n
+    # Ticket #119: Rohdaten-Anhang zeigt seit hier durchgehend Lokalzeit,
+    # keine UTC-Ausnahme mehr (frueher Ticket #83) -- Speicherung in der
+    # Datenbank bleibt UTC, nur die Anzeige wird umgerechnet.
+    von = _als_datetime(werte[0].ts).astimezone().strftime("%d.%m.%Y %H:%M:%S")
+    bis = _als_datetime(werte[-1].ts).astimezone().strftime("%d.%m.%Y %H:%M:%S")
     return (
         f"<h3>{html.escape(metrik)}</h3>"
-        # Ticket #83: siehe Kommentar in _messung_tabelle -- Rohdaten
-        # bewusst UTC, explizit gekennzeichnet.
-        f"<p>{n} Messwerte von {html.escape(werte[0].ts)} bis"
-        f" {html.escape(werte[-1].ts)} (UTC). Minimum: {minimum:g}, Maximum:"
+        f"<p>{n} Messwerte von {html.escape(von)} bis"
+        f" {html.escape(bis)}. Minimum: {minimum:g}, Maximum:"
         f" {maximum:g}, Median: {median:g}, Mittelwert: {mittelwert:.1f}.</p>"
     )
 
 
 def _messung_tabelle(metrik: str, werte: list[Messung]) -> str:
+    # Ticket #119: Lokalzeit statt des rohen UTC-ISO-Zeitstempels.
     zeilen = "".join(
-        f"<tr><td>{html.escape(m.ts)}</td><td>{m.wert}</td></tr>" for m in werte
+        f"<tr><td>"
+        f"{html.escape(_als_datetime(m.ts).astimezone().strftime('%d.%m.%Y %H:%M:%S'))}"
+        f"</td><td>{m.wert}</td></tr>"
+        for m in werte
     )
     return (
         f"<h3>{html.escape(metrik)}</h3>"
-        # Ticket #83: der Rohdaten-Anhang zeigt bewusst UTC (technischer
-        # Leser, m.ts ist der rohe ISO-Zeitstempel aus der Datenbank) --
-        # muss dann aber explizit "(UTC)" kennzeichnen, statt sich auf den
-        # (fuer Laien nicht selbsterklaerenden) "+00:00"-Offset zu verlassen.
-        f"<table><thead><tr><th>Zeitpunkt (UTC)</th><th>Wert</th></tr></thead>"
+        f"<table><thead><tr><th>Zeitpunkt</th><th>Wert</th></tr></thead>"
         f"<tbody>{zeilen}</tbody></table>"
     )
 
@@ -1042,6 +1058,12 @@ def erzeuge_bericht(
     qualitaet_messungen = qualitaet_messungen or []
     ueberwachungsluecken = ueberwachungsluecken_finden(poll_erfolg_messungen)
     erzeugt_am = erzeugt_am or datetime.now(UTC).isoformat(timespec="seconds")
+    # Ticket #119: "Erzeugt am" zeigt Lokalzeit -- erzeugt_am ist intern
+    # weiterhin ein UTC-ISO-Zeitstempel (Parametervertrag unveraendert),
+    # nur die Anzeige wird umgerechnet.
+    erzeugt_am_lokal = _als_datetime(erzeugt_am).astimezone().strftime(
+        "%d.%m.%Y %H:%M:%S"
+    )
     ip_zeile = ""
     if oeffentliche_ip:
         maskiert = html.escape(maskiere_ip(oeffentliche_ip))
@@ -1082,7 +1104,7 @@ details {{ margin-top: 2em; }}
 </head>
 <body>
 <h1>Leitungsbericht</h1>
-<p>Erzeugt am {html.escape(erzeugt_am)} (UTC)</p>
+<p>Erzeugt am {html.escape(erzeugt_am_lokal)}</p>
 <p class="kennzahlen">{html.escape(ZEITZONEN_HINWEIS)}</p>
 {ip_zeile}
 {zeitraum_zeile}
