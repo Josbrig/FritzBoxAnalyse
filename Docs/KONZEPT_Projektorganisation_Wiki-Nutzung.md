@@ -1,11 +1,13 @@
 # Teilkonzept: Wiki- und Informationslandschaft dieses Projekts
 
-**Status:** ENTWURF v2 — Teilkonzept zu
+**Status:** ENTWURF v3 — Teilkonzept zu
 [`KONZEPT_Projektorganisation_Redmine_GitLab_KI-Agent.md`](KONZEPT_Projektorganisation_Redmine_GitLab_KI-Agent.md)
 (dort Abschnitt 2 „Arbeitsteilung: Was liegt wo"), erstellt 2026-07-23,
-erweitert 2026-07-23. Erprobungsumgebung wie im Hauptkonzept: Redmine-
-Projekt `fritzboxanalyse` (ID 2), GitLab-Projekt `tools/fritzboxanalyse`
-(ID 123) auf gitserver.
+erweitert 2026-07-23, erweitert 2026-07-27 (Abschnitt 7a: projektspezifische
+Ausnahme — vollständige Redmine-Organisation wird als Autonomie-
+Demonstration mitveröffentlicht, ersetzt Abschnitt 7 für dieses Projekt).
+Erprobungsumgebung wie im Hauptkonzept: Redmine-Projekt `fritzboxanalyse`
+(ID 2), GitLab-Projekt `tools/fritzboxanalyse` (ID 123) auf gitserver.
 
 **Anlass v1:** Redmine und GitLab bieten in diesem Projekt **beide** ein
 eigenes Wiki-Modul. Ohne klare Aufteilung entsteht entweder doppelte
@@ -312,6 +314,21 @@ Umgesetzt in dieser Session (siehe Abschnitt 8, Umsetzung v2).
 
 ## 7. Vorsorge: das eine GitHub-Wiki bei einer möglichen Veröffentlichung
 
+> **⚠️ Für DIESES Projekt durch Abschnitt 7a ÜBERHOLT (Vorgabe Jörg,
+> 2026-07-27):** Der folgende Abschnitt 7 ging von einer *allgemeinen*
+> öffentlichen Projektbeschreibung aus, die den Governance-/Autonomie-
+> Apparat bewusst ausschließt. Jörg hat das für FritzBoxAnalyse
+> **ausdrücklich umgekehrt**: Da dieses Projekt selbst das
+> Demonstrationsobjekt für autonome KI-Agent-Prozessführung mit
+> Redmine+GitLab ist, soll **genau dieser Prozess** (nicht nur das
+> Programm) öffentlich nachvollziehbar gemacht werden — siehe Abschnitt
+> 7a für die aktuell gültige Regelung. Abschnitt 7 bleibt als
+> Diskussionsgrundlage/Alternative stehen (G12/G13: nichts löschen), ist
+> aber für dieses Projekt **nicht** die anzuwendende Regel. **Diese
+> Ausnahme gilt nur für FritzBoxAnalyse** — sie verändert weder das
+> projektübergreifende DokuWiki-Regelwerk noch die generelle
+> Publikationspolitik für andere Projekte.
+
 ### 7.1 Ausgangslage — nichts hiervon ist bereits entschieden
 
 Für dieses Projekt existiert **kein GitHub-Remote**, und ob und wohin
@@ -393,6 +410,89 @@ irgendwann auch gitserver-GitLab ein Redmine-Äquivalent verlieren oder
 gewinnen, bliebe die Logik (Entscheidungslog / technisches Handbuch /
 öffentliche Kurzfassung) unverändert — nur die Zuordnung zu konkreten
 Systemen würde sich anpassen.
+
+---
+
+## 7a. Projektspezifische Ausnahme: FritzBoxAnalyse veröffentlicht seinen
+eigenen Entstehungsprozess (gültig ab 2026-07-27, ersetzt Abschnitt 7 für
+dieses Projekt)
+
+### 7a.1 Warum eine Ausnahme, und warum nur hier
+
+**Vorgabe Jörg, 2026-07-27, wörtlich:** „dies gilt NUR für dieses Projekt!
+keine regel darf verändert oder angepasst werden. im dokuwiki oder
+anderen regeln darf nicht verändert oder angepasst werden. dieses ist
+eine projektbezogene ausnahme, weil dieses projekt das ziel hat genau die
+autonome redmine/gitlab entwicklung durch einen KI-Agenten zu entwickeln
+und zu erproben. es soll also auch dargestellt werden wie es sich
+entwickelt hat. die darstellung betrifft nicht die programmentwicklung
+sondern die entwicklung des prozesses dorthin."
+
+Der Grund, warum Abschnitt 7 hier NICHT gilt: FritzBoxAnalyse ist kein
+gewöhnliches Software-Projekt, dessen Governance-Apparat nur Mittel zum
+Zweck ist. Es ist explizit ein **Testprojekt dafür, ob und wie ein
+KI-Agent ein Projekt mit Redmine (bzw. Jira) und GitLab/GitHub
+vollautonom selbstorganisiert und selbstkritisch prüfend bis zum Ende
+durchzieht** (siehe Hauptkonzept sowie die wiederholten
+Autonomie-Retrospektiven). Bei einer Veröffentlichung ist deshalb nicht
+nur „was tut das Programm" von Interesse, sondern **wie der Prozess
+dahin entstanden ist** — das ist hier das eigentliche Ergebnis, nicht nur
+ein Nebenprodukt.
+
+**Ausdrücklich klargestellt:** Diese Ausnahme ändert **keine**
+projektübergreifende Regel. Das DokuWiki-Regelwerk
+(`claude:memory:git_github_ruleset`,
+`claude:memory:github_publication_policy` u. a.) bleibt für alle anderen
+Projekte und für die Publikationsentscheidung selbst (Freigabe-Formel,
+Secret-Scan, Lizenzprüfung) unverändert gültig — diese Ausnahme betrifft
+ausschließlich, **welche Inhalte** innerhalb der ohnehin nötigen
+Veröffentlichungsprüfung als „zu veröffentlichen" gelten.
+
+### 7a.2 Was demnach — abweichend von Abschnitt 7.3 — mitveröffentlicht wird
+
+- **Alle Redmine-Tickets** dieses Projekts (Titel, Beschreibung,
+  Akzeptanzkriterien, Journal-Verlauf/Notizen, Status, Beziehungen) —
+  als Wiki-Seiten oder strukturierte Nachbildung im GitLab-Wiki.
+- **Alle Merge Requests** mit Beschreibung und Verweis auf den
+  zugehörigen Branch.
+- **Das Gantt-/Abhängigkeitsdiagramm** (bzw. eine gleichwertige
+  Darstellung der `precedes`/`blocks`-Beziehungen zwischen Tickets).
+- **Alle Git-Branches**, einschließlich bereits gemergter Feature-
+  Branches — abweichend vom sonst geltenden Grundsatz „nur Standard-
+  Branches/Tags veröffentlichen, Arbeits-Branches bleiben intern": hier
+  ist die **lückenlose Nachvollziehbarkeit selbst der Nachweis**, den das
+  Projekt erbringen soll (G12 „Branch-Traceability" wird dadurch nicht
+  verändert, sondern konsequent auch nach außen sichtbar gemacht statt
+  nur intern gepflegt).
+- Der Governance-Apparat selbst (G1–G18-Regelwerk,
+  `KONZEPT_Projektorganisation_Redmine_GitLab_KI-Agent.md` und dessen
+  Retrospektiven) — bei Abschnitt 7 noch explizit ausgeschlossen, hier
+  jetzt bewusst **eingeschlossen**, da er der eigentliche Untersuchungs-
+  gegenstand ist.
+
+### 7a.3 Eine erklärende Einordnung im veröffentlichten Wiki
+
+Das veröffentlichte Wiki bekommt eine gut sichtbare Einstiegsseite, die
+erklärt, **wozu** diese ungewöhnlich vollständige Offenlegung dient:
+FritzBoxAnalyse ist in erster Linie ein Experiment/eine Demonstration zur
+autonomen KI-Agent-Projektführung; das Netzwerk-Diagnose-Tool selbst ist
+der (funktionsfähige) Träger dieses Experiments. Ohne diese Einordnung
+könnte ein Betrachter die Menge an internen Prozessdetails missverstehen.
+
+### 7a.4 Umsetzung in zwei Phasen
+
+1. **Phase 1 — GitLab (gitserver-intern zunächst, dann ggf. auf einem
+   für Jörg erreichbaren GitLab veröffentlicht):** Konzept erarbeiten,
+   Redmine-Struktur ins GitLab-Wiki übertragen, Links (Ticket→Branch,
+   Branch→MR, MR→Ticket) funktionsfähig machen.
+2. **Phase 2 — GitHub:** nach Bewährung in Phase 1 Übertragung nach
+   GitHub, inkl. der dafür nötigen Link-/Kompatibilitätsanpassungen
+   (andere URL-Schemata, ggf. kein natives Gantt-Äquivalent, GitHub
+   Issues statt Redmine-Tickets oder reine Wiki-Nachbildung).
+
+Details, Unterteilung in Arbeitspakete und juristische Prüfung: siehe
+EPIC-Ticket „Veröffentlichung als Redmine/GitLab-Autonomie-Demonstration"
+(Redmine, Meilenstein M11) und dessen Kind-Tickets.
 
 ---
 
