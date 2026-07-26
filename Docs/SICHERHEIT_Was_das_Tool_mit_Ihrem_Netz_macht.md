@@ -163,12 +163,54 @@ Programm über Windows-Bordmittel einige lokale Kennzahlen:
 - WLAN-Signalstärke, falls Sie über WLAN verbunden sind
   (`netsh wlan show interfaces`, nur lesen),
 - TCP-Statistikzähler (`netsh interface ipv4 show tcpstats`, nur lesen),
-- ob ein von Ihnen optional benannter Programm-Prozess gerade läuft
-  (`tasklist`) — dazu unten mehr in Abschnitt 4.
+- ob ein von Ihnen konfigurierter Programm-Prozess gerade läuft
+  (`tasklist`) — dazu unten mehr in Abschnitt 2.2.1 (Anwendungs-Marker).
 
 Alle diese Aufrufe verwenden **feste, unveränderliche Befehle** ohne
 Administratorrechte und ohne dass Eingaben von außen in die Befehle
 gelangen. Es wird nichts an Ihrem System verändert.
+
+#### 2.2.1 Der optionale Anwendungs-Marker im Detail
+
+Der Anwendungs-Marker (Abschnitt 3.1 im Konzept, hier nur die sicherheits-
+relevanten Details) ist eine **rein optionale** Zusatzfunktion, die einen
+Nutzungszeitraum im Bericht hervorhebt — er hat **keinen Einfluss** auf die
+Leitungsüberwachung oder deren Bewertung. Sie können ihn jederzeit
+vollständig abschalten (Statusanzeige im Hauptfenster). Er kennt drei
+Betriebsarten:
+
+- **Aus** (Standard): keine dieser Funktionen ist aktiv.
+- **Manuell**: Sie legen selbst fest, welches Programm überwacht wird —
+  entweder über einen Windows-eigenen Datei-Auswahl-Dialog, per Ziehen
+  einer `.exe`-Datei in das Programmfenster oder durch Einfügen eines im
+  Explorer kopierten Dateipfads aus der **Windows-Zwischenablage**. Die
+  Zwischenablage wird dabei **ausschließlich beim aktiven Klick auf den
+  „Einfügen"-Knopf** einmalig gelesen, nicht dauerhaft im Hintergrund
+  überwacht. Danach prüft das Programm per `tasklist`, ob der von Ihnen
+  gewählte Prozessname gerade läuft — dieselbe Abfrage wie zuvor bereits
+  für den älteren, rein textbasierten Anwendungs-Marker.
+- **Automatisch**: das Programm ermittelt selbst, welche Anwendung Sie
+  gerade nutzen — dafür liest es zwei zusätzliche lokale Werte:
+  - **welches Fenster gerade im Vordergrund steht** (Windows-Funktionen
+    `GetForegroundWindow`/`GetWindowThreadProcessId`/
+    `QueryFullProcessImageNameW` — dieselbe Information, die auch der
+    Task-Manager anzeigt),
+  - **ob dieses Programm gerade eine bestehende Internetverbindung hat**
+    (`Get-NetTCPConnection`, PowerShell-Bordmittel — zeigt nur „hat eine
+    offene Verbindung: ja/nein", **keine** Inhalte, keine Ziel-Adressen
+    werden gespeichert oder ausgewertet).
+
+  Beide Werte werden **nur zur automatischen Erkennung genutzt und nicht
+  dauerhaft gespeichert** — in der Datenbank landet ausschließlich der
+  erkannte Programmname samt Start-/Endzeitpunkt, exakt wie beim
+  manuellen Modus. Das eigene Programmfenster wird von dieser
+  Automatik-Erkennung bewusst ausgeschlossen (es überwacht sich nicht
+  selbst als „genutzte Anwendung").
+
+Alle hier genannten Aufrufe sind **rein lokal** (keine der drei
+Betriebsarten sendet Daten an einen Server) und **rein lesend** — es wird
+nichts an Ihrem System verändert, keine Datei geöffnet außer der von
+Ihnen selbst im Auswahl-Dialog gewählten.
 
 ### 2.3 Wohin Daten gespeichert werden — und nur dorthin
 
@@ -258,7 +300,13 @@ Sie müssen mir nichts glauben. Sie können jeden Punkt oben überprüfen:
     `requests`, `urllib`, `http`;
   - die einzigen externen Ziele stehen offen in `konfig.py`
     (`1.1.1.1`, `9.9.9.9`) und `monitor.py` (dort auch der STUN-Server
-    `stun.l.google.com:19302`, als `_STUN_SERVER_HOST`/`_STUN_SERVER_PORT`).
+    `stun.l.google.com:19302`, als `_STUN_SERVER_HOST`/`_STUN_SERVER_PORT`);
+  - die Anwendungs-Marker-Automatik-Funktionen (rein lokal, siehe 2.2.1)
+    finden sich in `monitor.py` als `vordergrund_prozess_pid_und_name()`
+    und `prozess_hat_aktive_netzwerkverbindung()`, die Zwischenablage- und
+    Dateidialog-Funktionen in `tray.py` als
+    `_zwischenablage_dateipfad_lesen()` und
+    `_anwendungs_marker_pfad_dialog()`.
 - **Mitschnitt auf Netzwerkebene:** Mit einem Werkzeug wie Wireshark können
   Sie den tatsächlichen Datenverkehr des Programms beobachten und
   bestätigen, dass keine Verbindungen zu unerwarteten Zielen aufgebaut
