@@ -939,10 +939,25 @@ def test_anwendungs_marker_statustext_modus_aus(tmp_path: Path) -> None:
     assert "Spiel.exe" not in text
 
 
-def test_anwendungs_marker_statustext_modus_automatisch(tmp_path: Path) -> None:
+def test_anwendungs_marker_statustext_modus_automatisch_nichts_erkannt(
+    tmp_path: Path,
+) -> None:
     k = _konfig_mit_modus(tmp_path, AnwendungsMarkerModus.AUTOMATISCH)
     text = anwendungs_marker_statustext(k, laeuft=None)
     assert "automatisch" in text
+    assert "kein Programm erkannt" in text
+
+
+def test_anwendungs_marker_statustext_modus_automatisch_erkannt(
+    tmp_path: Path,
+) -> None:
+    # Ticket #116: der automatisch erkannte Prozessname erscheint im Text.
+    k = _konfig_mit_modus(tmp_path, AnwendungsMarkerModus.AUTOMATISCH)
+    text = anwendungs_marker_statustext(
+        k, laeuft=None, automatisch_erkannt="Spiel.exe"
+    )
+    assert "Spiel.exe" in text
+    assert "automatisch erkannt" in text
 
 
 def test_anwendungs_marker_statustext_manuell_ohne_live_status(

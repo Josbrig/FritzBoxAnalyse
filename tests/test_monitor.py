@@ -19,6 +19,7 @@ nur fehl, wenn dieses Ergebnis innerhalb eines grosszuegigen Timeouts
 wirklich ausbleibt -- deterministisch unabhaengig von Systemlast.
 """
 
+import contextlib
 import socket
 import threading
 import time
@@ -35,8 +36,11 @@ from fritzboxanalyse.fritzbox import (
     WanZustand,
 )
 from fritzboxanalyse.konfig import AnwendungsMarkerModus, Konfiguration
+from fritzboxanalyse.korrelation import korrelieren
 from fritzboxanalyse.monitor import (
+    ANWENDUNG_AUTOMATISCH_HYSTERESE_POLLS,
     Monitor,
+    _automatisch_erkanntes_programm,
     _dns_aufloesungszeit_ms,
     _neue_logzeilen,
     _nic_discards_lesen,
@@ -52,6 +56,7 @@ from fritzboxanalyse.monitor import (
     parse_ping_ausgabe_v6,
     prozess_hat_aktive_netzwerkverbindung,
     vordergrund_prozess_ermitteln,
+    vordergrund_prozess_pid_und_name,
 )
 from fritzboxanalyse.speicher import EreignisTyp, Speicher
 
@@ -545,12 +550,14 @@ def test_anwendungs_marker_status_widerspiegelt_sitzungszustand(
     assert monitor.anwendungs_marker_status() is True
 
 
-def test_anwendungs_marker_thread_startet_im_modus_automatisch_als_platzhalter(
+def test_anwendungs_marker_thread_startet_im_modus_automatisch(
     tmp_path: Path,
 ) -> None:
-    # Ticket #109: der Modus AUTOMATISCH ist bereits waehlbar, die
-    # eigentliche Erkennungslogik folgt erst in #114-#116 -- der Thread
-    # startet, laeuft aber wartend leer (keine Sitzung, kein Absturz).
+    # Ticket #109/#116: der Modus AUTOMATISCH startet den echten
+    # Erkennungs-Thread. In dieser Testumgebung liegt kein Vordergrund-
+    # fenster mit passender Netzwerkverbindung vor (kein interaktiver
+    # Desktop), daher bleibt die Sitzung erwartungsgemaess inaktiv --
+    # dieser Test prueft nur den Thread-Start selbst, kein Absturz.
     automatisch = Konfiguration(
         fritzbox_adresse="fritz.box",
         fritzbox_fallback_adresse="192.168.178.1",
@@ -660,6 +667,270 @@ def test_vordergrund_prozess_ermitteln_openprocess_fehlschlag(
     )
     ergebnis = vordergrund_prozess_ermitteln(eigene_pid=1)
     assert ergebnis is None
+
+
+def test_vordergrund_prozess_pid_und_name_liefert_beides(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul.ctypes.windll, "user32", _FakeUser32(hwnd=42, pid=1234)
+    )
+    monkeypatch.setattr(
+        monitor_modul.ctypes.windll, "kernel32", _FakeKernel32(handle=99)
+    )
+    ergebnis = vordergrund_prozess_pid_und_name(eigene_pid=1)
+    assert ergebnis == (1234, "Beispielspiel.exe")
+
+
+# -- Automatische Erkennung: Zusammenfuehrung Fokus+Verbindung (Ticket #116) -
+
+
+def test_automatisch_erkanntes_programm_bei_uebereinstimmung(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul,
+        "vordergrund_prozess_pid_und_name",
+        lambda eigene_pid=None: (1234, "Spiel.exe"),
+    )
+    monkeypatch.setattr(
+        monitor_modul,
+        "prozess_hat_aktive_netzwerkverbindung",
+        lambda pid: True,
+    )
+    assert _automatisch_erkanntes_programm() == "Spiel.exe"
+
+
+def test_automatisch_erkanntes_programm_ohne_netzwerkverbindung(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Vordergrundprogramm ohne aktive Verbindung -- bewusst konservativ,
+    # kein automatischer Marker (Gebot "Fakten").
+    monkeypatch.setattr(
+        monitor_modul,
+        "vordergrund_prozess_pid_und_name",
+        lambda eigene_pid=None: (1234, "Texteditor.exe"),
+    )
+    monkeypatch.setattr(
+        monitor_modul,
+        "prozess_hat_aktive_netzwerkverbindung",
+        lambda pid: False,
+    )
+    assert _automatisch_erkanntes_programm() is None
+
+
+def test_automatisch_erkanntes_programm_kein_vordergrundfenster(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul, "vordergrund_prozess_pid_und_name", lambda eigene_pid=None: None
+    )
+    assert _automatisch_erkanntes_programm() is None
+
+
+def test_automatisch_erkanntes_programm_verbindungspruefung_nicht_feststellbar(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # None (nicht feststellbar) wird wie "keine Verbindung" behandelt --
+    # positive Evidenz noetig, nicht nur Fehlen eines Gegenbeweises.
+    monkeypatch.setattr(
+        monitor_modul,
+        "vordergrund_prozess_pid_und_name",
+        lambda eigene_pid=None: (1234, "Spiel.exe"),
+    )
+    monkeypatch.setattr(
+        monitor_modul, "prozess_hat_aktive_netzwerkverbindung", lambda pid: None
+    )
+    assert _automatisch_erkanntes_programm() is None
+
+
+class _AutomatikErkennungsSequenz:
+    """Liefert bei jedem Aufruf das naechste Element einer vorgegebenen
+    Erkennungsfolge -- fuer die Hysterese-/Sitzungswechsel-Tests der
+    kompletten Automatik-Schleife."""
+
+    def __init__(self, folge: list[str | None]) -> None:
+        self._folge = iter(folge)
+        self._letztes: str | None = None
+
+    def __call__(self, eigene_pid: int | None = None) -> str | None:
+        with contextlib.suppress(StopIteration):
+            self._letztes = next(self._folge)
+        return self._letztes
+
+
+def test_anwendungs_schleife_automatisch_startet_sitzung_nach_hysterese(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(monitor_modul, "ANWENDUNG_POLL_INTERVALL_S", 0.02)
+    folge = _AutomatikErkennungsSequenz(
+        ["Spiel.exe"] * (ANWENDUNG_AUTOMATISCH_HYSTERESE_POLLS + 2)
+    )
+    monkeypatch.setattr(monitor_modul, "_automatisch_erkanntes_programm", folge)
+    konfiguration = Konfiguration(
+        fritzbox_adresse="fritz.box",
+        fritzbox_fallback_adresse="192.168.178.1",
+        fritzbox_benutzer="test",
+        anwendungs_prozessname="",
+        ping_ziele_wan=(),
+        datenverzeichnis=tmp_path,
+        anwendungs_marker_modus=AnwendungsMarkerModus.AUTOMATISCH,
+    )
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+    schleifen_thread = threading.Thread(
+        target=monitor._anwendungs_schleife_automatisch, daemon=True  # noqa: SLF001
+    )
+    schleifen_thread.start()
+    try:
+        ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+        while time.monotonic() < ablauf:
+            if monitor.anwendungs_marker_status():
+                break
+            time.sleep(_WARTE_INTERVALL_S)
+        assert monitor.anwendungs_marker_status() is True
+        assert monitor.anwendungs_marker_automatisch_erkannt() == "Spiel.exe"
+    finally:
+        monitor._stop.set()  # noqa: SLF001
+        schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
+
+
+def test_anwendungs_schleife_automatisch_kurzer_fokuswechsel_ohne_wirkung(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Akzeptanzkriterium (c): ein einzelner abweichender Poll (kuerzer als
+    # die Hysterese-Schwelle) darf die Sitzung nicht beenden.
+    monkeypatch.setattr(monitor_modul, "ANWENDUNG_POLL_INTERVALL_S", 0.02)
+    folge = _AutomatikErkennungsSequenz(
+        ["Spiel.exe"] * (ANWENDUNG_AUTOMATISCH_HYSTERESE_POLLS + 1)
+        + [None]  # ein einzelner Ausreisser
+        + ["Spiel.exe"] * 5
+    )
+    monkeypatch.setattr(monitor_modul, "_automatisch_erkanntes_programm", folge)
+    konfiguration = Konfiguration(
+        fritzbox_adresse="fritz.box",
+        fritzbox_fallback_adresse="192.168.178.1",
+        fritzbox_benutzer="test",
+        anwendungs_prozessname="",
+        ping_ziele_wan=(),
+        datenverzeichnis=tmp_path,
+        anwendungs_marker_modus=AnwendungsMarkerModus.AUTOMATISCH,
+    )
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+    schleifen_thread = threading.Thread(
+        target=monitor._anwendungs_schleife_automatisch, daemon=True  # noqa: SLF001
+    )
+    schleifen_thread.start()
+    try:
+        ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+        while time.monotonic() < ablauf:
+            if monitor.anwendungs_marker_status():
+                break
+            time.sleep(_WARTE_INTERVALL_S)
+        # Sitzung einmal gestartet -- weiter warten, bis der Ausreisser
+        # durchgelaufen sein sollte, dann pruefen, dass sie durchgehend
+        # aktiv blieb (keine Zwischen-Beendigung durch den Einzel-Poll).
+        time.sleep(0.3)
+        assert monitor.anwendungs_marker_status() is True
+    finally:
+        monitor._stop.set()  # noqa: SLF001
+        schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
+
+
+def test_anwendungs_schleife_automatisch_wechselt_sitzung_bei_programmwechsel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Akzeptanzkriterium (b): Fokuswechsel zwischen zwei netzwerkaktiven
+    # Programmen wird als Sitzungswechsel abgebildet.
+    monkeypatch.setattr(monitor_modul, "ANWENDUNG_POLL_INTERVALL_S", 0.02)
+    n = ANWENDUNG_AUTOMATISCH_HYSTERESE_POLLS
+    folge = _AutomatikErkennungsSequenz(
+        ["SpielA.exe"] * (n + 1) + ["SpielB.exe"] * (n + 3)
+    )
+    monkeypatch.setattr(monitor_modul, "_automatisch_erkanntes_programm", folge)
+    konfiguration = Konfiguration(
+        fritzbox_adresse="fritz.box",
+        fritzbox_fallback_adresse="192.168.178.1",
+        fritzbox_benutzer="test",
+        anwendungs_prozessname="",
+        ping_ziele_wan=(),
+        datenverzeichnis=tmp_path,
+        anwendungs_marker_modus=AnwendungsMarkerModus.AUTOMATISCH,
+    )
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+    schleifen_thread = threading.Thread(
+        target=monitor._anwendungs_schleife_automatisch, daemon=True  # noqa: SLF001
+    )
+    schleifen_thread.start()
+    try:
+        ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+        letzter_erkannter = None
+        while time.monotonic() < ablauf:
+            letzter_erkannter = monitor.anwendungs_marker_automatisch_erkannt()
+            if letzter_erkannter == "SpielB.exe":
+                break
+            time.sleep(_WARTE_INTERVALL_S)
+        assert letzter_erkannter == "SpielB.exe"
+        assert monitor.anwendungs_marker_status() is True
+        with Speicher(konfiguration.db_pfad) as sp:
+            sitzungen = sp.sitzungen_lesen()
+        # Zwei abgeschlossene/laufende Sitzungen: eine fuer SpielA (beendet),
+        # eine fuer SpielB (noch laufend).
+        assert len(sitzungen) == 2
+        assert sitzungen[0].ende is not None
+        assert sitzungen[1].ende is None
+    finally:
+        monitor._stop.set()  # noqa: SLF001
+        schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
+
+
+def test_anwendungs_schleife_automatisch_erzeugt_keine_leitungs_ereignisse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Regressionstest Akzeptanzkriterium (d): der automatische
+    # Anwendungs-Marker beeinflusst korrelation.py::korrelieren() nicht --
+    # strukturell bereits dadurch garantiert, dass korrelieren() nur
+    # list[Ereignis] entgegennimmt (keine Sitzungsdaten in der Signatur).
+    # Dieser Test belegt zusaetzlich empirisch: die Automatik-Schleife
+    # schreibt selbst KEIN einziges Ereignis, nur Sitzungen.
+    monkeypatch.setattr(monitor_modul, "ANWENDUNG_POLL_INTERVALL_S", 0.02)
+    folge = _AutomatikErkennungsSequenz(
+        ["Spiel.exe"] * (ANWENDUNG_AUTOMATISCH_HYSTERESE_POLLS + 3)
+    )
+    monkeypatch.setattr(monitor_modul, "_automatisch_erkanntes_programm", folge)
+    konfiguration = Konfiguration(
+        fritzbox_adresse="fritz.box",
+        fritzbox_fallback_adresse="192.168.178.1",
+        fritzbox_benutzer="test",
+        anwendungs_prozessname="",
+        ping_ziele_wan=(),
+        datenverzeichnis=tmp_path,
+        anwendungs_marker_modus=AnwendungsMarkerModus.AUTOMATISCH,
+    )
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+    schleifen_thread = threading.Thread(
+        target=monitor._anwendungs_schleife_automatisch, daemon=True  # noqa: SLF001
+    )
+    schleifen_thread.start()
+    try:
+        ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+        while time.monotonic() < ablauf:
+            if monitor.anwendungs_marker_status():
+                break
+            time.sleep(_WARTE_INTERVALL_S)
+        assert monitor.anwendungs_marker_status() is True
+        with Speicher(konfiguration.db_pfad) as sp:
+            ereignisse = sp.ereignisse_lesen("0", "9999")
+        assert ereignisse == []
+        # korrelieren() auf der (leeren) Ereignisliste liefert ein leeres
+        # Verdikt -- korrelieren() nimmt ohnehin nur list[Ereignis]
+        # entgegen, Sitzungsdaten koennen strukturell keinen Einfluss
+        # nehmen; dieser Test belegt zusaetzlich empirisch, dass gar keine
+        # Ereignisse entstehen.
+        verdikt = korrelieren(ereignisse)
+        assert verdikt.einzelverdikte == ()
+    finally:
+        monitor._stop.set()  # noqa: SLF001
+        schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
 
 
 def test_tote_threads_werden_einmalig_geloggt(

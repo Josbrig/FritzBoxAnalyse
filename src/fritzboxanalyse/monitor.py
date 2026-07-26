@@ -50,12 +50,14 @@ __all__ = [
     "LOG_POLL_INTERVALL_S",
     "PING_INTERVALL_S",
     "ANWENDUNG_POLL_INTERVALL_S",
+    "ANWENDUNG_AUTOMATISCH_HYSTERESE_POLLS",
     "Monitor",
     "parse_ping_ausgabe",
     "parse_ping_ausgabe_v6",
     "prozess_hat_aktive_netzwerkverbindung",
     "prozess_laeuft_in_tasklist",
     "vordergrund_prozess_ermitteln",
+    "vordergrund_prozess_pid_und_name",
 ]
 
 logger = logging.getLogger(__name__)
@@ -63,6 +65,15 @@ logger = logging.getLogger(__name__)
 FRITZBOX_POLL_INTERVALL_S = 10.0
 PING_INTERVALL_S = 2.0
 ANWENDUNG_POLL_INTERVALL_S = 30.0
+ANWENDUNG_AUTOMATISCH_HYSTERESE_POLLS: Final[int] = 2
+"""Anzahl aufeinanderfolgender AUTOMATISCH-Polls (Ticket #116), die ein
+NEU erkanntes Programm (oder "kein Programm erkannt") bestaetigen muss,
+bevor die Sitzung tatsaechlich wechselt/endet -- ein einzelner kurzer
+Fokuswechsel (z. B. kurz auf die Taskleiste klicken) darf keine Sitzung
+beenden/eroeffnen. Als Anzahl Polls statt Sekunden gefuehrt: bei
+ANWENDUNG_POLL_INTERVALL_S=30s ergibt das eine Toleranz von bis zu 60s,
+ohne eine zweite Zeitkonstante parallel pflegen zu muessen -- die
+Toleranzdauer ergibt sich automatisch aus beiden Werten zusammen."""
 LOG_POLL_INTERVALL_S = 60.0
 """Das FritzBox-Ereignisprotokoll aendert sich selten -- 60s reichen
 (Ticket #71)."""
@@ -262,6 +273,21 @@ def vordergrund_prozess_ermitteln(eigene_pid: int | None = None) -> str | None:
     der Entwicklungsumgebung vs. FritzboxAnalyse.exe im Nuitka-Build)
     unterschiedlich ist, die eigene PID aber immer eindeutig feststeht.
     """
+    ergebnis = vordergrund_prozess_pid_und_name(eigene_pid)
+    return None if ergebnis is None else ergebnis[1]
+
+
+def vordergrund_prozess_pid_und_name(
+    eigene_pid: int | None = None,
+) -> tuple[int, str] | None:
+    """Wie :func:`vordergrund_prozess_ermitteln`, liefert zusaetzlich die
+    Prozess-ID (Ticket #116: fuer die Zusammenfuehrung mit
+    :func:`prozess_hat_aktive_netzwerkverbindung` noetig, das eine PID
+    erwartet, nicht nur einen Namen). Eigene Funktion statt die Signatur
+    von :func:`vordergrund_prozess_ermitteln` zu aendern -- deren API ist
+    bereits Ticket #115 gemergt und von der Statusanzeige (#113)
+    unabhaengig genutzt, eine Signaturaenderung dort waere ein
+    unnoetig breiterer Eingriff."""
     eigene_pid = eigene_pid if eigene_pid is not None else os.getpid()
     user32 = ctypes.windll.user32
     kernel32 = ctypes.windll.kernel32
@@ -286,7 +312,7 @@ def vordergrund_prozess_ermitteln(eigene_pid: int | None = None) -> str | None:
         )
         if not erfolg:
             return None
-        return Path(puffer.value).name
+        return (pid.value, Path(puffer.value).name)
     finally:
         kernel32.CloseHandle(handle)
 
@@ -423,6 +449,29 @@ def prozess_hat_aktive_netzwerkverbindung(pid: int) -> bool | None:
         return int(ausgabe) > 0
     except ValueError:
         return None
+
+
+def _automatisch_erkanntes_programm(eigene_pid: int | None = None) -> str | None:
+    """Kombiniert Vordergrundfenster (Ticket #115) und Netzwerkverbindungs-
+    Vorhandensein (Ticket #114) zu EINEM Erkennungsergebnis (Ticket #116).
+
+    Liefert den Prozessnamen, wenn das Vordergrundfenster-Programm
+    UEBERHAUPT eine aktive TCP-Verbindung haelt, sonst ``None`` -- bewusst
+    konservativ (kein automatischer Marker bei Unklarheit/Nichttreffer,
+    Gebot "Fakten"). ``None`` auch wenn kein Vordergrundfenster ermittelbar
+    ist oder die Netzwerkverbindungspruefung fehlschlaegt (``None`` von
+    :func:`prozess_hat_aktive_netzwerkverbindung` -- "nicht feststellbar"
+    wird hier wie "keine Verbindung" behandelt, da fuer einen AUTOMATISCH
+    gesetzten Marker positive Evidenz noetig ist, nicht nur das Fehlen
+    eines Gegenbeweises).
+    """
+    vordergrund = vordergrund_prozess_pid_und_name(eigene_pid)
+    if vordergrund is None:
+        return None
+    pid, name = vordergrund
+    if not prozess_hat_aktive_netzwerkverbindung(pid):
+        return None
+    return name
 
 
 _WLAN_SIGNAL_MUSTER = re.compile(r"signal.*?:\s*(\d+)\s*%", re.IGNORECASE)
@@ -936,6 +985,11 @@ class _SitzungsZustand:
 
     lock: threading.Lock
     sitzung_id: int | None = None
+    erkannter_prozessname: str | None = None
+    """Im Modus AUTOMATISCH (Ticket #116) der aktuell erkannte Programmname
+    (Anzeigename aus dem Vordergrundfenster), waehrend eine Sitzung aktiv
+    ist -- ``None`` im Modus MANUELL/AUS oder wenn AUTOMATISCH gerade
+    nichts erkennt. Grundlage fuer die Statusanzeige (Ticket #113)."""
 
     @property
     def aktiv(self) -> bool:
@@ -1031,16 +1085,25 @@ class Monitor:
         logger.info("Monitor gestoppt")
 
     def anwendungs_marker_status(self) -> bool:
-        """Ob gerade ein Anwendungs-Marker-Zeitraum aktiv ist (Ticket #113).
+        """Ob gerade ein Anwendungs-Marker-Zeitraum aktiv ist (Ticket
+        #113/#116).
 
         Threadsicher, liest nur den bereits vom Anwendungs-Marker-Thread
         gepflegten Zustand (:class:`_SitzungsZustand`) -- kein zusaetzlicher
         ``tasklist``-Aufruf aus der GUI heraus noetig (der laeuft ohnehin
         schon alle :data:`ANWENDUNG_POLL_INTERVALL_S` im Hintergrund-
-        Thread). Modus AUS/AUTOMATISCH(Platzhalter) liefern hier immer
-        ``False``, da in diesen Faellen keine Sitzung gefuehrt wird.
+        Thread). Gilt fuer MANUELL und AUTOMATISCH gleichermassen; Modus
+        AUS liefert immer ``False``, da dort keine Sitzung gefuehrt wird.
         """
         return self._sitzung.aktiv
+
+    def anwendungs_marker_automatisch_erkannt(self) -> str | None:
+        """Im Modus AUTOMATISCH (Ticket #116) der aktuell erkannte
+        Prozessname, sonst ``None``. Threadsicher, liest nur den bereits
+        gepflegten Zustand -- kein zusaetzlicher Erkennungs-Aufruf aus der
+        GUI heraus."""
+        with self._sitzung.lock:
+            return self._sitzung.erkannter_prozessname
 
     def laufen_bis_abbruch(self) -> None:
         """Blockiert bis Ctrl+C, stoppt dann sauber.
@@ -1459,14 +1522,7 @@ class Monitor:
     def _anwendungs_schleife(self) -> None:
         modus = self._konfiguration.anwendungs_marker_modus
         if modus == AnwendungsMarkerModus.AUTOMATISCH:
-            # Platzhalter (Ticket #109): die automatische Erkennung
-            # (Netzwerklast + Vordergrundfenster) folgt in den Tickets
-            # #114-#116. Der Thread laeuft bewusst leer/wartend, statt gar
-            # nicht gestartet zu werden -- so ist der Modus bereits jetzt
-            # ohne Programmneustart durchgaengig waehlbar, ohne dass hier
-            # eine Schein-Ueberwachung vorgetaeuscht wird.
-            while self._warten(ANWENDUNG_POLL_INTERVALL_S):
-                pass
+            self._anwendungs_schleife_automatisch()
             return
         prozessname = self._konfiguration.anwendungs_prozessname
         with Speicher(self._konfiguration.db_pfad) as speicher:
@@ -1483,6 +1539,65 @@ class Monitor:
                         speicher.sitzung_beenden(self._sitzung.sitzung_id)
                         self._sitzung.sitzung_id = None
                         logger.info("Anwendungs-Nutzungszeitraum beendet")
+
+    def _anwendungs_schleife_automatisch(
+        self, eigene_pid: int | None = None
+    ) -> None:
+        """Automatische Anwendungs-Marker-Erkennung (Ticket #116, EPIC
+        #108): kombiniert Vordergrundfenster (Ticket #115) und
+        Netzwerkverbindungs-Vorhandensein (Ticket #114).
+
+        Kriterium (nach Ruecksprache Joerg 2026-07-26, siehe Ticket-Notiz
+        #114): Ticket #116 ging urspruenglich von "Prozess mit hoechster
+        Netzwerklast IDENTISCH mit Vordergrund" aus -- eine Rangfolge
+        unter mehreren Prozessen gibt es aber nicht mehr (#114-Befund:
+        keine echte Bytes/s-Last pro Prozess zuverlaessig ermittelbar).
+        Stattdessen EIN Kriterium: das Programm im Vordergrund hat
+        UEBERHAUPT eine aktive Netzwerkverbindung. Kein Treffer (z. B.
+        Hintergrund-Download waehrend im Vordergrund ein netzwerkloser
+        Texteditor steht) -> kein automatischer Marker, bewusst
+        konservativ (Gebot "Fakten").
+
+        Hysterese (:data:`ANWENDUNG_AUTOMATISCH_HYSTERESE_POLLS`): ein neu
+        erkanntes (oder wegfallendes) Programm muss so viele Polls in
+        Folge bestaetigt werden, bevor die Sitzung tatsaechlich wechselt --
+        ein kurzer Fokuswechsel (z. B. Taskleiste antippen) darf keine
+        Sitzung beenden/eroeffnen.
+        """
+        with Speicher(self._konfiguration.db_pfad) as speicher:
+            bestaetigt: str | None = None
+            kandidat: str | None = None
+            kandidat_zaehler = 0
+            while self._warten(ANWENDUNG_POLL_INTERVALL_S):
+                erkannt = _automatisch_erkanntes_programm(eigene_pid)
+                if erkannt == kandidat:
+                    kandidat_zaehler += 1
+                else:
+                    kandidat = erkannt
+                    kandidat_zaehler = 1
+                if (
+                    kandidat_zaehler < ANWENDUNG_AUTOMATISCH_HYSTERESE_POLLS
+                    or kandidat == bestaetigt
+                ):
+                    continue
+                # Hysterese erfuellt UND tatsaechlich ein Wechsel gegenueber
+                # dem zuletzt bestaetigten Zustand.
+                with self._sitzung.lock:
+                    if self._sitzung.sitzung_id is not None:
+                        speicher.sitzung_beenden(self._sitzung.sitzung_id)
+                        self._sitzung.sitzung_id = None
+                        logger.info(
+                            "Anwendungs-Nutzungszeitraum (automatisch) beendet (%s)",
+                            bestaetigt,
+                        )
+                    if kandidat is not None:
+                        self._sitzung.sitzung_id = speicher.sitzung_starten()
+                        logger.info(
+                            "Anwendungs-Nutzungszeitraum (automatisch) gestartet (%s)",
+                            kandidat,
+                        )
+                    self._sitzung.erkannter_prozessname = kandidat
+                bestaetigt = kandidat
 
     def _log_schleife(self) -> None:
         """Liest periodisch das FritzBox-Ereignisprotokoll und speichert

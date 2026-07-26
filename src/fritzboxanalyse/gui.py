@@ -333,6 +333,10 @@ def _hauptfenster_mit_monitor_zeigen(
         # wie bei _watchdog_tick oben.
         return _laufender_monitor[0].anwendungs_marker_status()
 
+    def _anwendungs_marker_automatisch_erkannt() -> str | None:
+        # Ticket #116: gleiche Begruendung wie _anwendungs_marker_laeuft.
+        return _laufender_monitor[0].anwendungs_marker_automatisch_erkannt()
+
     try:
         tray.versuchen_zu_starten()
         hauptfenster = HauptFenster(
@@ -345,6 +349,7 @@ def _hauptfenster_mit_monitor_zeigen(
             programmstart=programmstart,
             bei_periodischem_tick=_watchdog_tick,
             anwendungs_marker_laeuft=_anwendungs_marker_laeuft,
+            anwendungs_marker_automatisch_erkannt=_anwendungs_marker_automatisch_erkannt,
         )
         hauptfenster.ausfuehren()
     finally:
