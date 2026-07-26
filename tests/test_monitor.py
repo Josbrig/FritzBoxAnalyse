@@ -530,6 +530,19 @@ def test_anwendungs_marker_thread_startet_im_modus_manuell(
         monitor.stoppen()
 
 
+def test_anwendungs_marker_status_widerspiegelt_sitzungszustand(
+    tmp_path: Path,
+) -> None:
+    # Ticket #113: die GUI-Statusanzeige fragt anwendungs_marker_status()
+    # ab -- muss den threadsicheren Sitzungszustand korrekt widerspiegeln,
+    # ohne einen zusaetzlichen tasklist-Aufruf auszuloesen.
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffImmerErfolgreich())
+    assert monitor.anwendungs_marker_status() is False
+    monitor._sitzung.sitzung_id = 1  # noqa: SLF001
+    assert monitor.anwendungs_marker_status() is True
+
+
 def test_anwendungs_marker_thread_startet_im_modus_automatisch_als_platzhalter(
     tmp_path: Path,
 ) -> None:

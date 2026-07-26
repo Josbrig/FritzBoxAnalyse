@@ -912,6 +912,18 @@ class Monitor:
             thread.join(timeout=10)
         logger.info("Monitor gestoppt")
 
+    def anwendungs_marker_status(self) -> bool:
+        """Ob gerade ein Anwendungs-Marker-Zeitraum aktiv ist (Ticket #113).
+
+        Threadsicher, liest nur den bereits vom Anwendungs-Marker-Thread
+        gepflegten Zustand (:class:`_SitzungsZustand`) -- kein zusaetzlicher
+        ``tasklist``-Aufruf aus der GUI heraus noetig (der laeuft ohnehin
+        schon alle :data:`ANWENDUNG_POLL_INTERVALL_S` im Hintergrund-
+        Thread). Modus AUS/AUTOMATISCH(Platzhalter) liefern hier immer
+        ``False``, da in diesen Faellen keine Sitzung gefuehrt wird.
+        """
+        return self._sitzung.aktiv
+
     def laufen_bis_abbruch(self) -> None:
         """Blockiert bis Ctrl+C, stoppt dann sauber.
 
