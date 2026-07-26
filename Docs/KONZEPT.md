@@ -1,7 +1,7 @@
 # FritzBox-Leitungsdiagnose – Konzept
 
 **Arbeitstitel:** LeitungsWächter (endgültiger Name offen)
-**Stand:** 2026-07-26 (v2.12 — §5.6 neu: ereignisunabhängiger Status- und Qualitätsbericht als zweiter, eigenständiger Berichtstyp neben dem Störungsbericht — praeventive Einschätzung der Grundqualität (SNR-Marge, Sync-Rate-Reserve, Fehlerzähler-Trend, Latenzpfad) mit Alltagssprache-Empfehlungen, bewusst OHNE Anleitung zu einer FritzBox-Konfigurationsänderung; siehe EPIC #120)
+**Stand:** 2026-07-26 (v2.13 — §5.3 neu gefasst: Anwendungs-Marker jetzt komfortabel bedienbar (Pfad-Dialog, Drag&Drop-Ersatz über Zwischenablage, Ein/Aus-Statusanzeige) und optional automatisch erkennbar (Vordergrundfenster + Netzwerkverbindungs-Vorhandensein); v2.12: §5.6 neu, ereignisunabhängiger Status- und Qualitätsbericht als zweiter, eigenständiger Berichtstyp neben dem Störungsbericht — praeventive Einschätzung der Grundqualität (SNR-Marge, Sync-Rate-Reserve, Fehlerzähler-Trend, Latenzpfad) mit Alltagssprache-Empfehlungen, bewusst OHNE Anleitung zu einer FritzBox-Konfigurationsänderung; siehe EPIC #120/#108)
 **Zweck dieses Dokuments:** Vollständige Vorgabe für die Implementierung durch einen Agenten. Alle Entscheidungen, die der Implementierer nicht selbst treffen soll, stehen hier. Offene Punkte sind am Ende gesammelt.
 
 ---
@@ -45,7 +45,7 @@ Der Nutzer ist ein **technischer Laie** ohne Interesse an Netzwerktechnik. Darau
 
 - Hintergrund-Monitor (Tray-Icon), pollt die FritzBox und führt einen Ping-Monitor (Details §5).
 - Erkennung und Protokollierung von: WAN-Reconnects, DSL-Neusynchronisationen, Änderung der öffentlichen IP, CRC/FEC-Fehler-Bursts, Ping-Ausfällen/Latenzspitzen.
-- **Optionaler Anwendungs-Marker:** Erkennung, ob eine frei konfigurierbare Anwendung (Prozessname) läuft, zur Hervorhebung des zugehörigen Nutzungszeitraums im Bericht. Rein optional – die Leitungsüberwachung läuft unabhängig davon durchgehend.
+- **Optionaler Anwendungs-Marker** (§5.3, komfortabel bedienbar seit v2.13): drei Betriebsarten — aus, manuell (Programmauswahl per Pfad-Dialog oder Zwischenablage, mit Statusanzeige und Ein/Aus-Schalter) oder automatisch (Erkennung über Vordergrundfenster + Netzwerkverbindungs-Vorhandensein) — zur Hervorhebung des zugehörigen Nutzungszeitraums im Bericht. Rein optional – die Leitungsüberwachung läuft unabhängig davon durchgehend.
 - Störungs-Marker zur manuellen Zeitstempelung eines beobachteten Problems – **rein visueller Hinweis im Bericht, ohne Einfluss auf die Bewertung** (§5.4).
 - **Durchgehende, markerunabhängige Bewertung** aller Leitungs-Ereignisse mit klarem Verdikt (§5.5).
 - HTML-Bericht (Zeitstrahl + Verdikt + Rohdaten-Anhang), erzeugbar per Knopfdruck.
@@ -108,9 +108,17 @@ ICMP-Ping (via `ping.exe`-Aufruf, um Adminrechte für Raw Sockets zu vermeiden) 
 
 Abgeleitete Ereignisse: **Paketverlust-Fenster** (≥3 verlorene Pings in Folge je Ziel) und **Latenzspitzen** (RTT > 4× gleitender Median über 5 min). Entscheidend ist die Kombination als Ortsbestimmung: FritzBox erreichbar + Internet-Ziele tot ⇒ Leitung/Provider; alles tot ⇒ Heimnetz/WLAN/PC; alles erreichbar, aber trotzdem Problem ⇒ höhere Ebene (NAT/Gegenstelle).
 
-### 5.3 Optionaler Anwendungs-Marker (alle 30 s)
+### 5.3 Optionaler Anwendungs-Marker (alle 30 s, komfortabel bedienbar seit v2.13)
 
-Optional prüft das Tool die Prozessliste auf einen **frei konfigurierbaren Prozessnamen** (INI). Läuft dieser Prozess, werden Start/Ende als „markierter Zeitraum" gespeichert; der Bericht kann solche Zeiträume hervorheben. Dies ist ein reines Kontext-Hilfsmittel – die Leitungsüberwachung läuft **durchgehend und unabhängig** davon. Ist kein Prozessname konfiguriert, entfällt dieser Zweig ersatzlos, ohne die Überwachung einzuschränken.
+Optional prüft das Tool die Prozessliste auf ein zu überwachendes Programm. Läuft dieser Prozess, werden Start/Ende als „markierter Zeitraum" gespeichert; der Bericht kann solche Zeiträume hervorheben. Dies ist ein reines Kontext-Hilfsmittel – die Leitungsüberwachung läuft **durchgehend und unabhängig** davon, in allen drei Betriebsarten.
+
+**Drei Betriebsarten** (EPIC #108, `AnwendungsMarkerModus` in `konfig.py`):
+
+- **Aus** (Standard): kein Marker, ersatzlos, ohne die Überwachung einzuschränken.
+- **Manuell:** der Nutzer legt das zu überwachende Programm selbst fest — per Windows-Datei-Auswahl-Dialog (`filedialog`, gefiltert auf `.exe`) oder durch Einfügen eines im Explorer kopierten Dateipfads aus der Zwischenablage (liest sowohl das `CF_HDROP`-Format als auch reinen Text, jeweils nur bei aktivem Nutzerklick, nicht dauerhaft im Hintergrund). Ein Ein/Aus-Schalter im Hauptfenster zeigt den konfigurierten Prozessnamen und den Live-Status („läuft gerade"/„läuft gerade nicht") und lässt den Marker jederzeit abschalten, ohne die eingestellte Programmauswahl zu verlieren. (Drag&Drop wurde technisch geprüft und als nicht sinnvoll umsetzbar befunden — reines `tkinter` unterstützt kein natives Datei-Drop, die Alternativen hätten entweder eine neue Abhängigkeit oder einen fragilen Eigenbau erfordert; die Zwischenablage-Variante deckt denselben Bedienzweck ab.)
+- **Automatisch:** das Tool ermittelt selbst, welches Programm gerade „genutzt" wird, aus der Kombination zweier lokal gelesener Werte: (a) welches Fenster gerade im Vordergrund steht (`GetForegroundWindow`/`GetWindowThreadProcessId`/`QueryFullProcessImageNameW`, das eigene Programmfenster wird dabei bewusst ausgeschlossen) und (b) ob dieses Programm gerade eine bestehende TCP-Verbindung hält (`Get-NetTCPConnection`, reines Vorhandensein-Kriterium). Eine ursprünglich angedachte Rangfolge nach „höchster Netzwerklast" erwies sich als über Windows-Bordmittel nicht zuverlässig umsetzbar (siehe Ticket #114 — weder `Get-Counter` noch die WMI-Perf-Klasse `Win32_PerfFormattedData_PerfProc_Process` liefern eine echte, netzwerkspezifische Bytes/s-Rate pro Prozess; letztere vermischt Datei-, Netzwerk- und Pipe-I/O). Eine Hysterese (mehrere aufeinanderfolgende Polls müssen ein neues Ergebnis bestätigen) verhindert, dass kurze Fokuswechsel ständig Sitzungen öffnen/schließen.
+
+Alle Bedienwege sind **rein lokal und rein lesend** — keine der drei Betriebsarten sendet Daten an einen Server (Details siehe `Docs/SICHERHEIT_Was_das_Tool_mit_Ihrem_Netz_macht.md` Abschnitt 2.2.1).
 
 ### 5.4 Störungs-Marker: rein visueller Hinweis, keine Analysefunktion (überarbeitet v2.10)
 
