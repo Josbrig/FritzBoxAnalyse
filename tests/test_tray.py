@@ -44,6 +44,8 @@ from fritzboxanalyse.tray import (  # noqa: PLC2701 (Testzugriff auf Modul-Inter
     _zeilen_mit_datumstrennzeilen,
     _zwischenablage_dateipfad_lesen,
     anwendungs_marker_pfad_uebernehmen,
+    anwendungs_marker_statustext,
+    anwendungs_marker_umschalten,
     bericht_erstellen,
     statusbericht_erstellen,
     stoerung_markieren,
@@ -909,6 +911,120 @@ def test_zwischenablage_dateipfad_lesen_openclipboard_fehlschlag_liefert_leer(
 
     monkeypatch.setattr(ctypes.windll.user32, "OpenClipboard", lambda _hwnd: 0)
     assert _zwischenablage_dateipfad_lesen() == ""
+
+
+# -- Anwendungs-Marker: Statusanzeige und Ein/Aus-Schalter (Ticket #113) -----
+
+
+def _konfig_mit_modus(
+    tmp_path: Path,
+    modus: AnwendungsMarkerModus,
+    prozessname: str = "",
+) -> Konfiguration:
+    return Konfiguration(
+        fritzbox_adresse="fritz.box",
+        fritzbox_fallback_adresse="192.168.178.1",
+        fritzbox_benutzer="",
+        anwendungs_prozessname=prozessname,
+        ping_ziele_wan=(),
+        datenverzeichnis=tmp_path,
+        anwendungs_marker_modus=modus,
+    )
+
+
+def test_anwendungs_marker_statustext_modus_aus(tmp_path: Path) -> None:
+    k = _konfig_mit_modus(tmp_path, AnwendungsMarkerModus.AUS, "Spiel.exe")
+    text = anwendungs_marker_statustext(k, laeuft=None)
+    assert text == "Anwendungs-Marker: aus"
+    assert "Spiel.exe" not in text
+
+
+def test_anwendungs_marker_statustext_modus_automatisch(tmp_path: Path) -> None:
+    k = _konfig_mit_modus(tmp_path, AnwendungsMarkerModus.AUTOMATISCH)
+    text = anwendungs_marker_statustext(k, laeuft=None)
+    assert "automatisch" in text
+
+
+def test_anwendungs_marker_statustext_manuell_ohne_live_status(
+    tmp_path: Path,
+) -> None:
+    k = _konfig_mit_modus(tmp_path, AnwendungsMarkerModus.MANUELL, "Spiel.exe")
+    text = anwendungs_marker_statustext(k, laeuft=None)
+    assert "Spiel.exe" in text
+    assert "laeuft" not in text
+
+
+def test_anwendungs_marker_statustext_manuell_laeuft(tmp_path: Path) -> None:
+    k = _konfig_mit_modus(tmp_path, AnwendungsMarkerModus.MANUELL, "Spiel.exe")
+    text = anwendungs_marker_statustext(k, laeuft=True)
+    assert "Spiel.exe" in text
+    assert "laeuft gerade)" in text
+    assert "nicht" not in text
+
+
+def test_anwendungs_marker_statustext_manuell_laeuft_nicht(tmp_path: Path) -> None:
+    k = _konfig_mit_modus(tmp_path, AnwendungsMarkerModus.MANUELL, "Spiel.exe")
+    text = anwendungs_marker_statustext(k, laeuft=False)
+    assert "laeuft gerade nicht" in text
+
+
+def test_anwendungs_marker_statustext_manuell_kein_programm_gewaehlt(
+    tmp_path: Path,
+) -> None:
+    k = _konfig_mit_modus(tmp_path, AnwendungsMarkerModus.MANUELL, "")
+    text = anwendungs_marker_statustext(k, laeuft=None)
+    assert "kein Programm gewaehlt" in text
+
+
+def test_anwendungs_marker_umschalten_ausschalten_behaelt_prozessnamen(
+    tmp_path: Path,
+) -> None:
+    anwendungs_marker_speichern(
+        tmp_path, AnwendungsMarkerModus.MANUELL, "Spiel.exe"
+    )
+    ergebnis = anwendungs_marker_umschalten(tmp_path, einschalten=False)
+    assert not ergebnis.kein_ziel_dialog_oeffnen
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    assert k.anwendungs_marker_modus == AnwendungsMarkerModus.AUS
+    assert k.anwendungs_prozessname == "Spiel.exe"
+
+
+def test_anwendungs_marker_umschalten_einschalten_mit_vorhandenem_ziel(
+    tmp_path: Path,
+) -> None:
+    anwendungs_marker_speichern(
+        tmp_path, AnwendungsMarkerModus.AUS, "Spiel.exe"
+    )
+    ergebnis = anwendungs_marker_umschalten(tmp_path, einschalten=True)
+    assert not ergebnis.kein_ziel_dialog_oeffnen
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    assert k.anwendungs_marker_modus == AnwendungsMarkerModus.MANUELL
+    assert k.anwendungs_prozessname == "Spiel.exe"
+
+
+def test_anwendungs_marker_umschalten_einschalten_ohne_ziel_signalisiert_dialog(
+    tmp_path: Path,
+) -> None:
+    # Regressionstest: dieser Fall fuehrte vor der Korrektur zu einem
+    # blockierenden Dateidialog-Aufruf direkt aus der Umschaltlogik.
+    ergebnis = anwendungs_marker_umschalten(tmp_path, einschalten=True)
+    assert ergebnis.kein_ziel_dialog_oeffnen
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    assert k.anwendungs_marker_modus == AnwendungsMarkerModus.AUS
+
+
+def test_anwendungs_marker_umschalten_aus_und_wieder_ein_rundtrip(
+    tmp_path: Path,
+) -> None:
+    anwendungs_marker_speichern(
+        tmp_path, AnwendungsMarkerModus.MANUELL, "Spiel.exe"
+    )
+    anwendungs_marker_umschalten(tmp_path, einschalten=False)
+    ergebnis = anwendungs_marker_umschalten(tmp_path, einschalten=True)
+    assert not ergebnis.kein_ziel_dialog_oeffnen
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    assert k.anwendungs_marker_modus == AnwendungsMarkerModus.MANUELL
+    assert k.anwendungs_prozessname == "Spiel.exe"
 
 
 # -- TrayIcon.versuchen_zu_starten()/stoppen() (Ticket #47) -----------------

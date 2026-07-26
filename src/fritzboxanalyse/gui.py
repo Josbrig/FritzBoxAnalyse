@@ -327,6 +327,12 @@ def _hauptfenster_mit_monitor_zeigen(
             # _aktueller_zustand oben), nicht den urspruenglichen.
             _aktueller_zustand[0].poll_thread_tot_gemeldet()
 
+    def _anwendungs_marker_laeuft() -> bool:
+        # Ticket #113: IMMER den AKTUELLEN Monitor abfragen (kann sich
+        # nach Login-Wechsel/Reset geaendert haben), gleiche Begruendung
+        # wie bei _watchdog_tick oben.
+        return _laufender_monitor[0].anwendungs_marker_status()
+
     try:
         tray.versuchen_zu_starten()
         hauptfenster = HauptFenster(
@@ -338,6 +344,7 @@ def _hauptfenster_mit_monitor_zeigen(
             bei_reset_angefordert=_reset_durchfuehren,
             programmstart=programmstart,
             bei_periodischem_tick=_watchdog_tick,
+            anwendungs_marker_laeuft=_anwendungs_marker_laeuft,
         )
         hauptfenster.ausfuehren()
     finally:

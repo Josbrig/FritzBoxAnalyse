@@ -68,6 +68,7 @@ from fritzboxanalyse.konfig import (
     AnwendungsMarkerModus,
     Konfiguration,
     anwendungs_marker_speichern,
+    konfiguration_laden,
     passwort_lesen,
     pfad_zu_prozessname,
 )
@@ -92,6 +93,8 @@ __all__ = [
     "TrayIcon",
     "TrayZustand",
     "anwendungs_marker_pfad_uebernehmen",
+    "anwendungs_marker_statustext",
+    "anwendungs_marker_umschalten",
     "bericht_erstellen",
     "statusbericht_erstellen",
     "stoerung_markieren",
@@ -743,6 +746,71 @@ def _statusbericht_knopf_gedrueckt(
             )
     except Exception:
         logger.exception("Statusbericht-Erstellung fehlgeschlagen")
+
+
+def anwendungs_marker_statustext(
+    konfiguration: Konfiguration, laeuft: bool | None
+) -> str:
+    """Baut den Statusanzeige-Text (Ticket #113, Akzeptanzkriterium a) --
+    reine Funktion, ohne GUI/Datenbankzugriff, dadurch ohne Mocks testbar.
+
+    Modus AUS: neutraler Text ohne Programmnamen. Sonst: konfiguriertes
+    Programm + "laeuft"/"laeuft nicht"-Status, falls ``laeuft`` bekannt
+    ist (``None`` -- z. B. kein Monitor angebunden -- blendet den
+    Live-Status aus, das konfigurierte Programm wird trotzdem gezeigt).
+    """
+    modus = konfiguration.anwendungs_marker_modus
+    if modus == AnwendungsMarkerModus.AUS:
+        return "Anwendungs-Marker: aus"
+    if modus == AnwendungsMarkerModus.AUTOMATISCH:
+        return "Anwendungs-Marker: automatisch (Erkennung folgt in Kuerze)"
+    prozessname = konfiguration.anwendungs_prozessname or "(kein Programm gewaehlt)"
+    text = f"Anwendungs-Marker: {prozessname}"
+    if laeuft is not None:
+        text += " (laeuft gerade)" if laeuft else " (laeuft gerade nicht)"
+    return text
+
+
+@dataclass(frozen=True, slots=True)
+class _AnwendungsMarkerUmschaltErgebnis:
+    """Ergebnis von :func:`anwendungs_marker_umschalten` (Ticket #113)."""
+
+    kein_ziel_dialog_oeffnen: bool
+
+
+def anwendungs_marker_umschalten(
+    datenverzeichnis: Path, einschalten: bool
+) -> _AnwendungsMarkerUmschaltErgebnis:
+    """Schaltet den Anwendungs-Marker ein/aus (Ticket #113,
+    Akzeptanzkriterium b) -- reine Speicherlogik, ohne GUI-Abhaengigkeit,
+    dadurch ohne echtes Fenster/Mocks testbar.
+
+    Ausschalten: Modus wechselt auf AUS, der Prozessname bleibt in der INI
+    ERHALTEN (nicht geloescht) -- ein spaeteres Wiedereinschalten
+    funktioniert dadurch ohne erneuten Dateidialog.
+
+    Einschalten OHNE zuvor gewaehltes Programm: kein Speichervorgang: die
+    Rueckgabe signalisiert ``kein_ziel_dialog_oeffnen=True``, der Aufrufer
+    (GUI) oeffnet dann den Pfad-Dialog, statt einen wirkungslosen "aktiv,
+    aber ohne Ziel"-Zustand zu speichern.
+    """
+    konfiguration = konfiguration_laden(datenverzeichnis)
+    if not einschalten:
+        # Prozessname bewusst erhalten (nicht Default ""), siehe Docstring.
+        anwendungs_marker_speichern(
+            datenverzeichnis,
+            AnwendungsMarkerModus.AUS,
+            konfiguration.anwendungs_prozessname,
+        )
+        return _AnwendungsMarkerUmschaltErgebnis(kein_ziel_dialog_oeffnen=False)
+    if not konfiguration.anwendungs_prozessname:
+        return _AnwendungsMarkerUmschaltErgebnis(kein_ziel_dialog_oeffnen=True)
+    anwendungs_marker_speichern(
+        datenverzeichnis,
+        AnwendungsMarkerModus.MANUELL,
+        konfiguration.anwendungs_prozessname,
+    )
+    return _AnwendungsMarkerUmschaltErgebnis(kein_ziel_dialog_oeffnen=False)
 
 
 def anwendungs_marker_pfad_uebernehmen(datenverzeichnis: Path, pfad: str) -> str:
@@ -1455,6 +1523,7 @@ class HauptFenster:
         bei_reset_angefordert: Callable[[], TrayZustand] | None = None,
         programmstart: datetime | None = None,
         bei_periodischem_tick: Callable[[], None] | None = None,
+        anwendungs_marker_laeuft: Callable[[], bool] | None = None,
     ) -> None:
         """``konfiguration``/``bei_erfolgreichem_login`` aktivieren den
         Einloggen-Knopf (Ticket #48) -- ohne sie (Standard ``None``) bleibt
@@ -1490,7 +1559,17 @@ class HauptFenster:
         nur den injizierten Callback auf. Ohne diesen Hook liefe der
         Watchdog nur in der Konsolenversion (``laufen_bis_abbruch``), nicht
         aber im GUI-Betrieb, der die tkinter-``mainloop`` blockierend nutzt
-        und ``laufen_bis_abbruch`` daher nie erreicht."""
+        und ``laufen_bis_abbruch`` daher nie erreicht.
+
+        ``anwendungs_marker_laeuft`` (Ticket #113): liefert, ob GERADE ein
+        Anwendungs-Marker-Zeitraum aktiv ist (``Monitor.
+        anwendungs_marker_status()``, gleiche Architekturbegruendung wie
+        ``bei_periodischem_tick`` -- ``HauptFenster`` fragt nur den
+        injizierten Callback ab, kennt ``Monitor`` nicht direkt). Ohne
+        diesen Hook (Standard ``None``, z. B. in Tests ohne Monitor-
+        Anbindung) zeigt die Statusanzeige den konfigurierten Modus/
+        Prozessnamen weiterhin an, aber ohne live "laeuft/laeuft nicht"-
+        Information."""
         self._zustand = zustand
         self._db_pfad = db_pfad
         self._konfiguration = konfiguration
@@ -1499,6 +1578,7 @@ class HauptFenster:
         self._bei_reset_angefordert = bei_reset_angefordert
         self._programmstart = programmstart
         self._bei_periodischem_tick = bei_periodischem_tick
+        self._anwendungs_marker_laeuft = anwendungs_marker_laeuft
         self._fenster = tk.Tk()
         self._fenster.title("LeitungsWaechter")
         self._fenster.protocol("WM_DELETE_WINDOW", self._beenden)
@@ -1557,6 +1637,22 @@ class HauptFenster:
             padx=12,
             pady=8,
         ).pack(pady=(0, 12))
+        self._anwendungs_marker_aktiv_var = tk.BooleanVar(
+            value=self._anwendungs_marker_modus() != AnwendungsMarkerModus.AUS
+        )
+        tk.Checkbutton(
+            rahmen,
+            text="Anwendungs-Marker aktiv (nur Zeitraum-Hervorhebung im"
+            " Bericht -- die Leitungsueberwachung laeuft immer weiter)",
+            variable=self._anwendungs_marker_aktiv_var,
+            command=self._anwendungs_marker_umgeschaltet,
+            wraplength=320,
+            justify="left",
+        ).pack(pady=(4, 0), anchor="w")
+        self._anwendungs_marker_status_label = tk.Label(
+            rahmen, text=self._anwendungs_marker_status_text(), fg="#555"
+        )
+        self._anwendungs_marker_status_label.pack(pady=(0, 8))
         tk.Button(
             rahmen,
             text="Anwendungs-Marker: Programm auswaehlen...",
@@ -1846,6 +1942,7 @@ class HauptFenster:
                 "Anwendungs-Marker",
                 f"Wird ab jetzt ueberwacht: {prozessname}",
             )
+        self._anwendungs_marker_anzeige_aktualisieren()
 
     def _anwendungs_marker_aus_zwischenablage(self) -> None:
         """Uebernimmt einen Dateipfad aus der Zwischenablage als manuellen
@@ -1866,6 +1963,58 @@ class HauptFenster:
                 "In der Zwischenablage wurde kein gueltiger Dateipfad"
                 " gefunden.",
             )
+        self._anwendungs_marker_anzeige_aktualisieren()
+
+    def _anwendungs_marker_modus(self) -> AnwendungsMarkerModus:
+        """Liest den aktuellen Anwendungs-Marker-Modus frisch aus der INI
+        (Ticket #113) -- NICHT aus ``self._konfiguration`` (kann ``None``
+        sein bzw. wird durch die Pfad-Dialog-/Zwischenablage-Buttons
+        veraendert, ohne dass ``self._konfiguration`` selbst mit-
+        aktualisiert wird -- diese Felder betreffen nur FritzBox-
+        Zugangsdaten, siehe Login-Wechsel-Handling)."""
+        return konfiguration_laden(self._db_pfad.parent).anwendungs_marker_modus
+
+    def _anwendungs_marker_status_text(self) -> str:
+        """Baut den Statusanzeige-Text (Ticket #113, Akzeptanzkriterium a)."""
+        konfiguration = konfiguration_laden(self._db_pfad.parent)
+        laeuft = (
+            self._anwendungs_marker_laeuft()
+            if self._anwendungs_marker_laeuft is not None
+            else None
+        )
+        return anwendungs_marker_statustext(konfiguration, laeuft)
+
+    def _anwendungs_marker_anzeige_aktualisieren(self) -> None:
+        """Zeichnet Statuslabel und Ein/Aus-Schalter aus dem aktuellen
+        INI-Stand neu (Ticket #113) -- aufgerufen nach jeder Aenderung
+        (Pfad-Dialog, Zwischenablage, Checkbutton) sowie periodisch."""
+        self._anwendungs_marker_status_label.config(
+            text=self._anwendungs_marker_status_text()
+        )
+        self._anwendungs_marker_aktiv_var.set(
+            self._anwendungs_marker_modus() != AnwendungsMarkerModus.AUS
+        )
+
+    def _anwendungs_marker_umgeschaltet(self) -> None:
+        """Checkbutton-Callback (Ticket #113, Akzeptanzkriterium b):
+        schaltet den Anwendungs-Marker komplett aus bzw. auf den zuletzt
+        manuell gewaehlten Prozessnamen zurueck. Aenderung wird sofort in
+        der INI persistiert, analog zu den bestehenden Konfigurations-
+        aenderungen (Pfad-Dialog/Zwischenablage) in dieser Klasse.
+
+        Kein Ziel gewaehlt und Nutzer versucht einzuschalten: Checkbutton
+        wird zurueckgesetzt, stattdessen der Pfad-Dialog geoeffnet
+        (:func:`anwendungs_marker_umschalten` signalisiert das ueber die
+        Rueckgabe ``kein_ziel_dialog_oeffnen``).
+        """
+        ergebnis = anwendungs_marker_umschalten(
+            self._db_pfad.parent, self._anwendungs_marker_aktiv_var.get()
+        )
+        if ergebnis.kein_ziel_dialog_oeffnen:
+            self._anwendungs_marker_aktiv_var.set(False)
+            self._anwendungs_marker_pfad_waehlen()
+            return
+        self._anwendungs_marker_anzeige_aktualisieren()
 
     def _aktualisieren_periodisch(self) -> None:
         """Aktualisiert Ampel-Satz, Benutzer-Label und Ereignisliste, plant
@@ -1892,6 +2041,7 @@ class HauptFenster:
         self._benutzer_label.config(text=self._benutzer_text())
         self._ereignisliste_aktualisieren()
         self._mini_zeitstrahl_zeichnen()
+        self._anwendungs_marker_anzeige_aktualisieren()
         if self._bei_periodischem_tick is not None:
             try:
                 self._bei_periodischem_tick()
