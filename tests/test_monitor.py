@@ -44,6 +44,7 @@ from fritzboxanalyse.monitor import (
     _pathping_analyse,
     _pathping_und_port_analyse,
     _ping_einmal_v6,
+    _stun_bindung_abfragen,
     _tcp_port_erreichbar,
     _tcp_retransmits_lesen,
     _windows_netzwerk_events_lesen,
@@ -1642,6 +1643,11 @@ def test_ping_verlust_wan_loest_pathping_analyse_mit_erstem_ziel_aus(
         return {"hops_gesamt": 3, "verlust_bis_ziel": False}
 
     monkeypatch.setattr(monitor_modul, "_pathping_analyse", _fake_pathping_analyse)
+    # STUN-Abfrage (Ticket #107) mocken -- kein echter Netzwerkzugriff im
+    # Unit-Test.
+    monkeypatch.setattr(
+        monitor_modul, "_stun_bindung_abfragen", lambda: {"fehler": "gemockt"}
+    )
 
     konfiguration = Konfiguration(
         fritzbox_adresse="fritz.box",
@@ -1709,6 +1715,112 @@ def test_tcp_port_erreichbar_none_bei_unaufloesbarem_hostname() -> None:
     assert ergebnis is None
 
 
+# -- STUN-NAT-Typ-Erkennung (Ticket #107) -------------------------------
+
+
+def _stun_erfolgs_antwort(transaktions_id: bytes) -> bytes:
+    """Baut eine gueltige STUN-Binding-Success-Response mit
+    XOR-MAPPED-ADDRESS fuer 203.0.113.9:51000 -- Test-Hilfsfunktion,
+    unabhaengig von der Produktionslogik konstruiert (keine Verwendung
+    von _xor_mapped_address_dekodieren, damit der Test die Kodierung
+    nicht gegen sich selbst prueft)."""
+    cookie = 0x2112A442
+    cookie_bytes = cookie.to_bytes(4, "big")
+    ip_bytes = bytes([203, 0, 113, 9])
+    port = 51000
+    xor_port = (port ^ int.from_bytes(cookie_bytes[0:2], "big")).to_bytes(2, "big")
+    xor_schluessel = cookie_bytes + transaktions_id
+    xor_ip = bytes(b ^ k for b, k in zip(ip_bytes, xor_schluessel[0:4], strict=True))
+    attribut_wert = b"\x00\x01" + xor_port + xor_ip
+    attribut = (
+        (0x0020).to_bytes(2, "big")
+        + len(attribut_wert).to_bytes(2, "big")
+        + attribut_wert
+    )
+    nachricht_ohne_header_laenge = len(attribut)
+    return (
+        b"\x01\x01"
+        + nachricht_ohne_header_laenge.to_bytes(2, "big")
+        + cookie_bytes
+        + transaktions_id
+        + attribut
+    )
+
+
+def test_stun_bindung_abfragen_erfolg_gegen_lokalen_server() -> None:
+    server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    server.bind(("127.0.0.1", 0))
+    host, port = server.getsockname()
+
+    def _server_thread() -> None:
+        anfrage, absender = server.recvfrom(64)
+        transaktions_id = anfrage[8:20]
+        server.sendto(_stun_erfolgs_antwort(transaktions_id), absender)
+
+    thread = threading.Thread(target=_server_thread, daemon=True)
+    thread.start()
+    try:
+        ergebnis = _stun_bindung_abfragen(host, port, timeout_s=3.0)
+    finally:
+        server.close()
+    assert ergebnis == {
+        "nat_oeffentliche_ip": "203.0.113.9",
+        "nat_oeffentlicher_port": 51000,
+    }
+
+
+def test_stun_bindung_abfragen_timeout_liefert_fehlerfeld() -> None:
+    # Kein Server lauscht auf diesem Port -- UDP hat kein "Connection
+    # refused" wie TCP, daher testet dies den Timeout-Pfad direkt.
+    platzhalter = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    platzhalter.bind(("127.0.0.1", 0))
+    host, port = platzhalter.getsockname()
+    platzhalter.close()
+    ergebnis = _stun_bindung_abfragen(host, port, timeout_s=0.5)
+    assert "fehler" in ergebnis
+
+
+def test_stun_bindung_abfragen_unerwartete_antwort_liefert_fehlerfeld() -> None:
+    server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    server.bind(("127.0.0.1", 0))
+    host, port = server.getsockname()
+
+    def _server_thread() -> None:
+        _anfrage, absender = server.recvfrom(64)
+        server.sendto(b"nicht-stun-konform", absender)
+
+    thread = threading.Thread(target=_server_thread, daemon=True)
+    thread.start()
+    try:
+        ergebnis = _stun_bindung_abfragen(host, port, timeout_s=3.0)
+    finally:
+        server.close()
+    assert "fehler" in ergebnis
+    assert "nat_oeffentliche_ip" not in ergebnis
+
+
+def test_stun_bindung_abfragen_falsche_transaktions_id_liefert_fehlerfeld() -> None:
+    server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    server.bind(("127.0.0.1", 0))
+    host, port = server.getsockname()
+
+    def _server_thread() -> None:
+        _anfrage, absender = server.recvfrom(64)
+        # Antwort mit einer FALSCHEN (zufaelligen) Transaktions-ID, statt
+        # die aus der Anfrage zu spiegeln -- muss abgelehnt werden, sonst
+        # koennte eine Antwort auf eine andere/veraltete Anfrage
+        # faelschlich akzeptiert werden.
+        server.sendto(_stun_erfolgs_antwort(b"\x00" * 12), absender)
+
+    thread = threading.Thread(target=_server_thread, daemon=True)
+    thread.start()
+    try:
+        ergebnis = _stun_bindung_abfragen(host, port, timeout_s=3.0)
+    finally:
+        server.close()
+    assert "fehler" in ergebnis
+
+
 def test_pathping_und_port_analyse_ueberspringt_ohne_zielhost(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1717,6 +1829,9 @@ def test_pathping_und_port_analyse_ueberspringt_ohne_zielhost(
         "_pathping_analyse",
         lambda ziel: {"hops_gesamt": 5, "verlust_bis_ziel": False},
     )
+    monkeypatch.setattr(
+        monitor_modul, "_stun_bindung_abfragen", lambda: {"fehler": "gemockt"}
+    )
     aufgerufen = []
     monkeypatch.setattr(
         monitor_modul,
@@ -1724,7 +1839,11 @@ def test_pathping_und_port_analyse_ueberspringt_ohne_zielhost(
         lambda *a, **kw: aufgerufen.append(1) or True,
     )
     ergebnis = _pathping_und_port_analyse("8.8.8.8", "", None)
-    assert ergebnis == {"hops_gesamt": 5, "verlust_bis_ziel": False}
+    assert ergebnis == {
+        "hops_gesamt": 5,
+        "verlust_bis_ziel": False,
+        "stun_fehler": "gemockt",
+    }
     assert aufgerufen == []
 
 
@@ -1735,6 +1854,9 @@ def test_pathping_und_port_analyse_ergaenzt_port_erreichbar(
         monitor_modul,
         "_pathping_analyse",
         lambda ziel: {"hops_gesamt": 5, "verlust_bis_ziel": False},
+    )
+    monkeypatch.setattr(
+        monitor_modul, "_stun_bindung_abfragen", lambda: {"fehler": "gemockt"}
     )
     monkeypatch.setattr(
         monitor_modul, "_tcp_port_erreichbar", lambda host, port: False
@@ -1751,10 +1873,32 @@ def test_pathping_und_port_analyse_unbekannt_bei_none(
         monitor_modul, "_pathping_analyse", lambda ziel: {"hops_gesamt": 1}
     )
     monkeypatch.setattr(
+        monitor_modul, "_stun_bindung_abfragen", lambda: {"fehler": "gemockt"}
+    )
+    monkeypatch.setattr(
         monitor_modul, "_tcp_port_erreichbar", lambda host, port: None
     )
     ergebnis = _pathping_und_port_analyse("8.8.8.8", "example.com", 443)
     assert ergebnis["port_erreichbar"] == "unbekannt"
+
+
+def test_pathping_und_port_analyse_ergaenzt_stun_ergebnis_mit_praefix(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Akzeptanzkriterium (a): STUN-Erfolgsfall wird korrekt mit stun_-
+    # Praefix in das Gesamtergebnis eingemischt.
+    monkeypatch.setattr(
+        monitor_modul, "_pathping_analyse", lambda ziel: {"hops_gesamt": 2}
+    )
+    monkeypatch.setattr(
+        monitor_modul,
+        "_stun_bindung_abfragen",
+        lambda: {"nat_oeffentliche_ip": "203.0.113.7", "nat_oeffentlicher_port": 4500},
+    )
+    ergebnis = _pathping_und_port_analyse("8.8.8.8", "", None)
+    assert ergebnis["stun_nat_oeffentliche_ip"] == "203.0.113.7"
+    assert ergebnis["stun_nat_oeffentlicher_port"] == 4500
+    assert ergebnis["hops_gesamt"] == 2
 
 
 def test_ping_verlust_wan_ueberspringt_port_pruefung_ohne_konfigurierten_zielhost(
@@ -1766,6 +1910,9 @@ def test_ping_verlust_wan_ueberspringt_port_pruefung_ohne_konfigurierten_zielhos
         monitor_modul,
         "_pathping_analyse",
         lambda ziel: {"hops_gesamt": 3, "verlust_bis_ziel": False},
+    )
+    monkeypatch.setattr(
+        monitor_modul, "_stun_bindung_abfragen", lambda: {"fehler": "gemockt"}
     )
 
     def _fake_tcp_port_erreichbar(host: str, port: int) -> bool | None:
@@ -1817,6 +1964,9 @@ def test_ping_verlust_wan_mit_zielhost_ergaenzt_port_erreichbar(
         monitor_modul,
         "_pathping_analyse",
         lambda ziel: {"hops_gesamt": 3, "verlust_bis_ziel": False},
+    )
+    monkeypatch.setattr(
+        monitor_modul, "_stun_bindung_abfragen", lambda: {"fehler": "gemockt"}
     )
     monkeypatch.setattr(
         monitor_modul, "_tcp_port_erreichbar", lambda host, port: False

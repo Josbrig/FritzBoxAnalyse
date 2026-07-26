@@ -10,7 +10,7 @@ bewusst niemals tut, wie Sie das alles **selbst nachprüfen** können, und wie
 Sie einzelne Verhaltensweisen **abstellen** können, obwohl Sie das Tool
 nutzen möchten.
 
-Stand: 2026-07-23. Dieses Dokument beschreibt den Programmstand im
+Stand: 2026-07-26. Dieses Dokument beschreibt den Programmstand im
 Quellcode-Verzeichnis `src/fritzboxanalyse/`. Jede „tut nicht"-Aussage unten
 lässt sich am Quellcode belegen — siehe Abschnitt „Wie Sie das selbst
 nachprüfen".
@@ -28,8 +28,12 @@ nachprüfen".
   öffentliche Adressen (Cloudflare `1.1.1.1` und Quad9 `9.9.9.9`) — genau
   das, was das Windows-Kommando `ping` auch tut, wenn Sie es selbst
   eintippen — sowie, nur bei DNS-Messungen, eine Abfrage an den DNS-Server
-  Ihres eigenen Providers. Dabei werden **keine Inhalte** übertragen, nur
-  „bist du erreichbar / wie schnell antwortest du?".
+  Ihres eigenen Providers und, nur bei einem konkreten Störungsverdacht,
+  eine einzelne Standard-Anfrage an einen öffentlichen STUN-Server
+  (`stun.l.google.com`), um zu prüfen, wie Ihre FritzBox vom Internet aus
+  sichtbar ist. Dabei werden **keine Inhalte** übertragen, nur
+  „bist du erreichbar / wie schnell antwortest du / wie siehst du von
+  außen aus?".
 - Ihr FritzBox-Passwort wird im **Windows-Tresor** (Credential Manager)
   gespeichert, nie im Klartext in einer Datei, nie in einem Log, nie in
   einem Bericht.
@@ -122,16 +126,32 @@ Funktion niemals ein von außen bestimmter Name angefragt werden. Auch das
 sind reine Diagnose-Bordmittel von Windows, es werden keine Inhalte
 übertragen.
 
+Bei diesem Tiefen-Analyse-Vorgang schickt das Programm außerdem eine
+einzelne **STUN-Anfrage** (RFC 5389, ein offener Internet-Standard zur
+NAT-Erkennung) an den öffentlichen Server `stun.l.google.com:19302`. Das
+ist dieselbe Art von Anfrage, die z. B. auch Video-Telefonie-Software
+nutzt, um herauszufinden, welche öffentliche IP-Adresse und welchen Port
+Ihr Router gerade nutzt — nützlich, um zu erkennen, ob ein
+Mehrfach-NAT (z. B. durch ein zusätzliches Providergerät, sogenanntes
+CG-NAT) Ursache einer Verbindungsstörung ist. Übertragen wird dabei
+**nichts von Ihnen** — es kommt lediglich als Antwort zurück, welche
+öffentliche Adresse/Port das Programm aus Sicht dieses einen
+Google-Servers gerade hat; das ist dieselbe Information, die ohnehin schon
+öffentlich sichtbar ist, sobald Sie irgendeine Internetverbindung nutzen.
+
 **Damit sind die externen Ziele des Programms vollständig:** Ihre FritzBox
 (lokal), die festen Ping-Referenzen 1.1.1.1 / 9.9.9.9 (bzw. deren
-IPv6-Pendant), und — nur bei DNS-Messungen — der von Ihrem Provider
-zugewiesene DNS-Server. Es gibt im Code **keine** Verbindung zu einem
-Server des Autors, zu einer Cloud, zu einem Analyse- oder Telemetriedienst.
+IPv6-Pendant), — nur bei DNS-Messungen — der von Ihrem Provider
+zugewiesene DNS-Server, und — nur bei einem konkreten Störungsverdacht —
+der STUN-Server `stun.l.google.com`. Es gibt im Code **keine** Verbindung
+zu einem Server des Autors, zu einer Cloud, zu einem Analyse- oder
+Telemetriedienst.
 (Technisch belegbar: der Code importiert keine der üblichen Bibliotheken
 zum Hochladen von Daten wie `requests`, `urllib` oder `http.client` für
 ausgehende Web-Aufrufe; die einzigen Netzwerkoperationen sind die genannten
-Pings/DNS-Abfragen, ein reiner TCP-Portcheck via `socket` und die
-TR-064-Abfragen an Ihre FritzBox.)
+Pings/DNS-Abfragen, die einzelne STUN-Anfrage über ein rohes UDP-`socket`,
+ein reiner TCP-Portcheck via `socket` und die TR-064-Abfragen an Ihre
+FritzBox.)
 
 ### 2.2 Es liest ein paar lokale Systemwerte (nur lesend)
 
@@ -215,8 +235,9 @@ Sie müssen mir nichts glauben. Sie können jeden Punkt oben überprüfen:
 
 - **Windows-Ressourcenmonitor / Task-Manager → Reiter „Netzwerk":** Sehen
   Sie sich an, mit welchen Adressen das Programm spricht. Sie werden nur
-  Ihre FritzBox, die genannten Ping-Ziele (1.1.1.1, 9.9.9.9) und — bei
-  DNS-Messungen — den DNS-Server Ihres eigenen Providers sehen; keine
+  Ihre FritzBox, die genannten Ping-Ziele (1.1.1.1, 9.9.9.9), — bei
+  DNS-Messungen — den DNS-Server Ihres eigenen Providers und — nur bei
+  einem Störungsverdacht — kurzzeitig `stun.l.google.com` sehen; keine
   unbekannten oder fremden Server.
 - **Windows-Firewall:** Sie können dem Programm den Internetzugang ganz oder
   teilweise per Firewall-Regel entziehen (siehe 6.2) und beobachten, dass es
@@ -236,7 +257,8 @@ Sie müssen mir nichts glauben. Sie können jeden Punkt oben überprüfen:
   - nach ausgehenden Web-Verbindungen suchen (Ergebnis: keine) — z. B. nach
     `requests`, `urllib`, `http`;
   - die einzigen externen Ziele stehen offen in `konfig.py`
-    (`1.1.1.1`, `9.9.9.9`) und `monitor.py`.
+    (`1.1.1.1`, `9.9.9.9`) und `monitor.py` (dort auch der STUN-Server
+    `stun.l.google.com:19302`, als `_STUN_SERVER_HOST`/`_STUN_SERVER_PORT`).
 - **Mitschnitt auf Netzwerkebene:** Mit einem Werkzeug wie Wireshark können
   Sie den tatsächlichen Datenverkehr des Programms beobachten und
   bestätigen, dass keine Verbindungen zu unerwarteten Zielen aufgebaut
@@ -262,11 +284,13 @@ dieser Benutzer darf — egal was im Programm steht. Anleitung:
 [`ANLEITUNG_FritzBox_Benutzer_Einrichten.md`](ANLEITUNG_FritzBox_Benutzer_Einrichten.md).
 
 ### 6.2 Den Internet-Kontakt einschränken
-Wenn Sie die Ping-Tests an 1.1.1.1 / 9.9.9.9 nicht möchten, können Sie dem
-Programm per **Windows-Firewall** den ausgehenden Zugriff sperren. Die
-Überwachung Ihrer FritzBox (im lokalen Netz) läuft dann weiter; nur die
-Außen-Erreichbarkeitstests entfallen — das schwächt die Aussagekraft der
-Ortsbestimmung, macht das Tool aber nicht unbrauchbar.
+Wenn Sie die Ping-Tests an 1.1.1.1 / 9.9.9.9 oder die STUN-Anfrage bei
+Störungsverdacht nicht möchten, können Sie dem Programm per
+**Windows-Firewall** den ausgehenden Zugriff sperren. Die Überwachung
+Ihrer FritzBox (im lokalen Netz) läuft dann weiter; nur die
+Außen-Erreichbarkeitstests und die NAT-Typ-Erkennung entfallen — das
+schwächt die Aussagekraft der Ortsbestimmung, macht das Tool aber nicht
+unbrauchbar.
 
 ### 6.3 Den Autostart entfernen
 Wenn Sie nicht möchten, dass das Programm automatisch mit Windows startet,
