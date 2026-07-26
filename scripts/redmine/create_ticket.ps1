@@ -27,16 +27,25 @@
 .PARAMETER priorityId
     Prioritaets-ID (optional, Default 2 = Normal).
 
+.PARAMETER parentId
+    Redmine-Issue-ID des uebergeordneten Epics/Sammeltickets (optional,
+    siehe Epic-Muster in projekt_redmine_gitlab_setup.md / Epic #40, #96).
+
 .EXAMPLE
     .\create_ticket.ps1 -subject "[RUECKFRAGE] ..." -description "..." `
         -trackerId 3 -fixedVersionId 9
+
+.EXAMPLE
+    .\create_ticket.ps1 -subject "..." -description "..." `
+        -trackerId 2 -parentId 108
 #>
 param(
     [Parameter(Mandatory = $true)][string]$subject,
     [Parameter(Mandatory = $true)][string]$description,
     [Parameter(Mandatory = $true)][int]$trackerId,
     [int]$fixedVersionId,
-    [int]$priorityId = 2
+    [int]$priorityId = 2,
+    [int]$parentId
 )
 $token = [System.Environment]::GetEnvironmentVariable("REDMINE_TOKEN", "User")
 if (-not $token) {
@@ -54,6 +63,7 @@ $issue = @{
     priority_id = $priorityId
 }
 if ($fixedVersionId) { $issue["fixed_version_id"] = $fixedVersionId }
+if ($parentId) { $issue["parent_issue_id"] = $parentId }
 
 $body = @{ issue = $issue } | ConvertTo-Json -Depth 5
 $resp = Invoke-RestMethod -Uri "$baseUrl/issues.json" -Method Post -Headers $headers -Body $body -SkipCertificateCheck
