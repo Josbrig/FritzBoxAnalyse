@@ -13,6 +13,8 @@ Parsing ist lokalisierungsfest: eine gueltige Echo-Antwort wird am
 die RTT ueber ``=``/``<`` vor ``ms``.
 """
 
+import ctypes
+import ctypes.wintypes
 import functools
 import json
 import logging
@@ -52,6 +54,7 @@ __all__ = [
     "parse_ping_ausgabe",
     "parse_ping_ausgabe_v6",
     "prozess_laeuft_in_tasklist",
+    "vordergrund_prozess_ermitteln",
 ]
 
 logger = logging.getLogger(__name__)
@@ -227,6 +230,64 @@ def _anwendung_laeuft(prozessname: str) -> bool:
     return prozess_laeuft_in_tasklist(
         dekodiere_konsolenausgabe(ergebnis.stdout), prozessname
     )
+
+
+_PROCESS_QUERY_LIMITED_INFORMATION: Final[int] = 0x1000
+
+
+def vordergrund_prozess_ermitteln(eigene_pid: int | None = None) -> str | None:
+    """Ermittelt den Prozessnamen des aktuellen Vordergrundfensters
+    (Ticket #115/EPIC #108) -- Grundlage fuer die automatische
+    Anwendungs-Marker-Erkennung (zusammengefuehrt mit der Netzwerklast in
+    Ticket #116).
+
+    Technik (verifiziert real auf ENTWICKLUNGSRECHNER, Windows 11): ``GetForeground
+    Window`` liefert das Fensterhandle, ``GetWindowThreadProcessId`` die
+    zugehoerige Prozess-ID, ``OpenProcess``/``QueryFullProcessImageNameW``
+    den vollen Pfad -- alles ueber ``ctypes`` (Python-Standardbibliothek,
+    keine neue Abhaengigkeit, gleiches Muster wie die Zwischenablage in
+    Ticket #112).
+
+    Liefert ``None`` bei jedem Fehlerfall (kein Vordergrundfenster, z. B.
+    Desktop im Fokus; Zugriff verweigert; Prozess bereits beendet) --
+    kein Absturz, der Aufrufer behandelt das wie "keine Erkennung
+    moeglich", nicht wie ein hartes Fehlersignal.
+
+    ``eigene_pid`` (Default: ``os.getpid()``) schliesst das EIGENE
+    Programm von der Erkennung aus: FritzboxAnalyse ueberwacht sich nicht
+    selbst als "Nutzungszeitraum", wenn zufaellig sein eigenes Fenster
+    (z. B. das Statusfenster) im Vordergrund steht. PID-Vergleich statt
+    Namensvergleich, da der Prozessname je nach Startform (python.exe in
+    der Entwicklungsumgebung vs. FritzboxAnalyse.exe im Nuitka-Build)
+    unterschiedlich ist, die eigene PID aber immer eindeutig feststeht.
+    """
+    eigene_pid = eigene_pid if eigene_pid is not None else os.getpid()
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        return None
+    pid = ctypes.wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    if pid.value == 0 or pid.value == eigene_pid:
+        return None
+    handle = kernel32.OpenProcess(
+        _PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value
+    )
+    if not handle:
+        return None
+    try:
+        puffer = ctypes.create_unicode_buffer(260)
+        groesse = ctypes.wintypes.DWORD(260)
+        erfolg = kernel32.QueryFullProcessImageNameW(
+            handle, 0, puffer, ctypes.byref(groesse)
+        )
+        if not erfolg:
+            return None
+        return Path(puffer.value).name
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def _neue_logzeilen(
