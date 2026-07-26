@@ -67,6 +67,11 @@ from fritzboxanalyse.fritzbox import (
 from fritzboxanalyse.konfig import Konfiguration, passwort_lesen
 from fritzboxanalyse.korrelation import korrelieren
 from fritzboxanalyse.speicher import EreignisTyp, Messung, Sitzung, Speicher
+from fritzboxanalyse.statusbericht import (
+    StatusberichtDaten,
+    erzeuge_statusbericht,
+    schreibe_statusbericht,
+)
 
 __all__ = [
     "AMPEL_AKTUALISIERUNG_MS",
@@ -81,6 +86,7 @@ __all__ = [
     "TrayIcon",
     "TrayZustand",
     "bericht_erstellen",
+    "statusbericht_erstellen",
     "stoerung_markieren",
 ]
 
@@ -623,6 +629,63 @@ def bericht_erstellen(
     return pfad
 
 
+def statusbericht_erstellen(
+    db_pfad: Path,
+    ziel_verzeichnis: Path,
+    jetzt: datetime | None = None,
+) -> Path:
+    """Erzeugt den ereignisunabhaengigen Status-/Qualitaetsbericht (Ticket
+    #125, EPIC #120) -- eigener Bedienweg NEBEN :func:`bericht_erstellen`,
+    liest denselben Auswertungszeitraum (letzte
+    :data:`BERICHT_ZEITRAUM_TAGE` Tage) aus derselben Datenbank.
+
+    ``data_path`` (Latenzpfad Fast/Interleaved) wird bewusst nicht befuellt
+    -- der Wert wird zwar live per TR-064 gelesen (``fritzbox.py``), aber
+    NICHT in der Datenbank gespeichert (kein ``messung_schreiben``-Aufruf
+    dafuer in ``monitor.py``); dieser Datenbestand-basierte Bericht hat
+    wie ``bericht_erstellen`` keine eigene Live-Verbindung. ``statusbericht.py``
+    zeigt in diesem Fall bereits korrekt "nicht bekannt" an.
+    """
+    von_ts, bis_ts = _auswertungszeitraum(jetzt)
+    with Speicher(db_pfad) as speicher:
+        def _letzter_wert(metrik: str) -> float | None:
+            werte = [
+                w
+                for w in speicher.messungen_lesen(metrik, von_ts, bis_ts)
+                if w.quelle == "fritzbox"
+            ]
+            return werte[-1].wert if werte else None
+
+        crc_werte = [
+            w
+            for w in speicher.messungen_lesen("crc_gesamt", von_ts, bis_ts)
+            if w.quelle == "fritzbox"
+        ]
+        fec_werte = [
+            w
+            for w in speicher.messungen_lesen("fec_gesamt", von_ts, bis_ts)
+            if w.quelle == "fritzbox"
+        ]
+        daten = StatusberichtDaten(
+            snr_marge_down_db=_letzter_wert("snr_marge_down_db"),
+            snr_marge_up_db=_letzter_wert("snr_marge_up_db"),
+            rate_down_kbps=_letzter_wert("rate_down_kbps"),
+            max_rate_down_kbps=_letzter_wert("max_rate_down_kbps"),
+            rate_up_kbps=_letzter_wert("rate_up_kbps"),
+            max_rate_up_kbps=_letzter_wert("max_rate_up_kbps"),
+            data_path=None,
+            crc_werte=crc_werte,
+            fec_werte=fec_werte,
+            von_ts=von_ts,
+            bis_ts=bis_ts,
+        )
+    inhalt = erzeuge_statusbericht(daten)
+    ziel_verzeichnis.mkdir(parents=True, exist_ok=True)
+    pfad = schreibe_statusbericht(inhalt, ziel_verzeichnis, jetzt=jetzt)
+    logger.info("Statusbericht-Knopf: Bericht erstellt (%s)", pfad)
+    return pfad
+
+
 def _bericht_knopf_gedrueckt(
     db_pfad: Path,
     ziel_verzeichnis: Callable[[], Path] = Path.home,
@@ -647,6 +710,32 @@ def _bericht_knopf_gedrueckt(
             logger.warning("Bericht erstellt (%s), aber kein Browser geoeffnet.", pfad)
     except Exception:
         logger.exception("Bericht-Erstellung fehlgeschlagen")
+
+
+def _statusbericht_knopf_gedrueckt(
+    db_pfad: Path,
+    ziel_verzeichnis: Callable[[], Path] = Path.home,
+    oeffnen: Callable[[str], bool] = webbrowser.open,
+) -> None:
+    """GUI-Anbindung des Statusbericht-Knopfs (Ticket #125): erzeugt den
+    ereignisunabhaengigen Status-/Qualitaetsbericht und oeffnet ihn.
+
+    Eigener, vom Stoerungsbericht-Knopf (:func:`_bericht_knopf_gedrueckt`)
+    GETRENNTER Bedienweg -- der Nutzer waehlt bewusst zwischen "akuter
+    Stoerungsbericht" und "praeventiver Statusbericht" (EPIC #120,
+    Kernanforderung: jederzeit abrufbar, unabhaengig von einem
+    Stoerungsverdacht). Fehler werden geloggt, nicht propagiert, analog zu
+    :func:`_bericht_knopf_gedrueckt`.
+    """
+    try:
+        desktop = ziel_verzeichnis() / "Desktop"
+        pfad = statusbericht_erstellen(db_pfad, desktop)
+        if not oeffnen(pfad.as_uri()):
+            logger.warning(
+                "Statusbericht erstellt (%s), aber kein Browser geoeffnet.", pfad
+            )
+    except Exception:
+        logger.exception("Statusbericht-Erstellung fehlgeschlagen")
 
 
 class BerichtZeitraumModus(StrEnum):
@@ -1344,6 +1433,13 @@ class HauptFenster:
             padx=12,
             pady=8,
         ).pack(pady=(0, 12))
+        tk.Button(
+            rahmen,
+            text="Status- und Qualitaetsbericht erstellen",
+            command=self._statusbericht_erstellen,
+            padx=12,
+            pady=8,
+        ).pack(pady=(0, 12))
         if bei_reset_angefordert is not None:
             tk.Button(
                 rahmen,
@@ -1594,6 +1690,14 @@ class HauptFenster:
     ) -> None:
         """Erstellt den Bericht mit dem im Dialog gewaehlten Zeitraum."""
         _bericht_knopf_gedrueckt(self._db_pfad, zeitraum=zeitraum)
+
+    def _statusbericht_erstellen(self) -> None:
+        """Erstellt den ereignisunabhaengigen Status-/Qualitaetsbericht
+        (Ticket #125) -- kein eigener Zeitraum-Dialog (im Unterschied zum
+        Stoerungsbericht), nutzt immer den Standard-Auswertungszeitraum,
+        da eine praeventive Grundqualitaets-Einschaetzung keinen vom
+        Nutzer gewaehlten Zeitfenster-Fokus braucht."""
+        _statusbericht_knopf_gedrueckt(self._db_pfad)
 
     def _aktualisieren_periodisch(self) -> None:
         """Aktualisiert Ampel-Satz, Benutzer-Label und Ereignisliste, plant

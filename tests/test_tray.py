@@ -32,8 +32,10 @@ from fritzboxanalyse.tray import (  # noqa: PLC2701 (Testzugriff auf Modul-Inter
     _mini_zeitstrahl_farbe,
     _mini_zeitstrahl_marker,
     _neue_ereignisse_seit,
+    _statusbericht_knopf_gedrueckt,
     _zeilen_mit_datumstrennzeilen,
     bericht_erstellen,
+    statusbericht_erstellen,
     stoerung_markieren,
 )
 
@@ -644,6 +646,116 @@ def test_bericht_knopf_gedrueckt_fehler_wird_nicht_propagiert(
     oeffner = _FakeOeffner()
     # Darf keine Exception nach aussen durchreichen (GUI-Callback-Vertrag).
     _bericht_knopf_gedrueckt(
+        kaputter_pfad, ziel_verzeichnis=lambda: tmp_path, oeffnen=oeffner
+    )
+    assert oeffner.aufgerufen_mit == []
+
+
+# -- Statusbericht (Ticket #125, EPIC #120) ----------------------------------
+
+
+def _gefuellte_statusbericht_db(db_pfad: Path) -> None:
+    """Legt einen Mini-Datenbestand mit DSL-Kennwerten fuer die
+    Statusbericht-Tests an (SNR-Marge, Sync-Rate, CRC/FEC -- Werte, die
+    _gefuellte_db() nicht enthaelt)."""
+    with Speicher(db_pfad) as sp:
+        sp.messung_schreiben(
+            "fritzbox", "snr_marge_down_db", 21.0, ts="2026-07-20T10:00:00+00:00"
+        )
+        sp.messung_schreiben(
+            "fritzbox", "snr_marge_up_db", 20.0, ts="2026-07-20T10:00:00+00:00"
+        )
+        sp.messung_schreiben(
+            "fritzbox", "rate_down_kbps", 63671.0, ts="2026-07-20T10:00:00+00:00"
+        )
+        sp.messung_schreiben(
+            "fritzbox", "max_rate_down_kbps", 65000.0, ts="2026-07-20T10:00:00+00:00"
+        )
+        sp.messung_schreiben(
+            "fritzbox", "rate_up_kbps", 23360.0, ts="2026-07-20T10:00:00+00:00"
+        )
+        sp.messung_schreiben(
+            "fritzbox", "max_rate_up_kbps", 24000.0, ts="2026-07-20T10:00:00+00:00"
+        )
+        sp.messung_schreiben(
+            "fritzbox", "crc_gesamt", 0.0, ts="2026-07-20T09:00:00+00:00"
+        )
+        sp.messung_schreiben(
+            "fritzbox", "crc_gesamt", 10.0, ts="2026-07-20T10:00:00+00:00"
+        )
+        sp.messung_schreiben(
+            "fritzbox", "fec_gesamt", 0.0, ts="2026-07-20T09:00:00+00:00"
+        )
+        sp.messung_schreiben(
+            "fritzbox", "fec_gesamt", 5.0, ts="2026-07-20T10:00:00+00:00"
+        )
+
+
+def test_statusbericht_erstellen_schreibt_eigene_datei(tmp_path: Path) -> None:
+    db_pfad = tmp_path / "daten.sqlite"
+    _gefuellte_statusbericht_db(db_pfad)
+    ziel = tmp_path / "Desktop"
+    pfad = statusbericht_erstellen(db_pfad, ziel, jetzt=_JETZT)
+    assert pfad.is_file()
+    assert pfad.parent == ziel
+    assert pfad.name == "Statusbericht_2026-07-20.html"
+
+
+def test_statusbericht_erstellen_enthaelt_kennwerte(tmp_path: Path) -> None:
+    db_pfad = tmp_path / "daten.sqlite"
+    _gefuellte_statusbericht_db(db_pfad)
+    pfad = statusbericht_erstellen(db_pfad, tmp_path / "Desktop", jetzt=_JETZT)
+    inhalt = pfad.read_text(encoding="utf-8")
+    assert "21.0 dB" in inhalt
+    assert "Status- und Qualitaetsbericht" in inhalt
+
+
+def test_statusbericht_erstellen_ohne_daten_erzeugt_trotzdem_datei(
+    tmp_path: Path,
+) -> None:
+    db_pfad = tmp_path / "daten.sqlite"
+    pfad = statusbericht_erstellen(db_pfad, tmp_path / "Desktop", jetzt=_JETZT)
+    assert pfad.is_file()
+    inhalt = pfad.read_text(encoding="utf-8")
+    assert "nicht verfuegbar" in inhalt
+
+
+def test_statusbericht_erstellen_getrennter_dateiname_vom_stoerungsbericht(
+    tmp_path: Path,
+) -> None:
+    db_pfad = tmp_path / "daten.sqlite"
+    _gefuellte_db(db_pfad)
+    _gefuellte_statusbericht_db(db_pfad)
+    ziel = tmp_path / "Desktop"
+    stoerungsbericht_pfad = bericht_erstellen(db_pfad, ziel, jetzt=_JETZT)
+    statusbericht_pfad = statusbericht_erstellen(db_pfad, ziel, jetzt=_JETZT)
+    assert stoerungsbericht_pfad != statusbericht_pfad
+    assert stoerungsbericht_pfad.is_file()
+    assert statusbericht_pfad.is_file()
+
+
+def test_statusbericht_knopf_gedrueckt_erzeugt_datei_und_oeffnet_sie(
+    tmp_path: Path,
+) -> None:
+    db_pfad = tmp_path / "daten.sqlite"
+    _gefuellte_statusbericht_db(db_pfad)
+    oeffner = _FakeOeffner()
+    _statusbericht_knopf_gedrueckt(
+        db_pfad, ziel_verzeichnis=lambda: tmp_path, oeffnen=oeffner
+    )
+    desktop = tmp_path / "Desktop"
+    dateien = list(desktop.glob("Statusbericht_*.html"))
+    assert len(dateien) == 1
+    assert len(oeffner.aufgerufen_mit) == 1
+    assert dateien[0].name in oeffner.aufgerufen_mit[0]
+
+
+def test_statusbericht_knopf_gedrueckt_fehler_wird_nicht_propagiert(
+    tmp_path: Path,
+) -> None:
+    kaputter_pfad = tmp_path  # ist ein Verzeichnis, kein gueltiger DB-Pfad
+    oeffner = _FakeOeffner()
+    _statusbericht_knopf_gedrueckt(
         kaputter_pfad, ziel_verzeichnis=lambda: tmp_path, oeffnen=oeffner
     )
     assert oeffner.aufgerufen_mit == []
