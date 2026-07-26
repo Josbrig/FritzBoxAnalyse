@@ -9,6 +9,7 @@ import configparser
 import logging
 import os
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 
 import keyring
@@ -16,6 +17,7 @@ import keyring.errors
 
 __all__ = [
     "KEYRING_DIENST",
+    "AnwendungsMarkerModus",
     "Konfiguration",
     "KonfigFehler",
     "benutzer_speichern",
@@ -33,11 +35,28 @@ KEYRING_DIENST = "fritzboxanalyse"
 _STANDARD_ADRESSE = "fritz.box"
 _FALLBACK_ADRESSE = "192.168.178.1"
 _STANDARD_ANWENDUNGSPROZESS = ""
-"""Leer = kein Anwendungs-Marker (Docs/KONZEPT.md §5.3) aktiv; die
-Leitungsueberwachung laeuft davon unabhaengig durchgehend. Der Nutzer kann
-optional einen Prozessnamen eintragen, um Nutzungszeitraeume im Bericht
-hervorzuheben."""
+"""Leer = kein manuell konfiguriertes Programm (Docs/KONZEPT.md §5.3); die
+Leitungsueberwachung laeuft davon unabhaengig durchgehend. Nur im Modus
+MANUELL relevant -- siehe :class:`AnwendungsMarkerModus`."""
 _STANDARD_PING_ZIELE = ("1.1.1.1", "9.9.9.9")
+
+
+class AnwendungsMarkerModus(StrEnum):
+    """Die drei Betriebsarten des Anwendungs-Markers (Ticket #109/EPIC #108).
+
+    AUS: kein Marker, Standardzustand (bisheriges alleiniges Verhalten).
+    MANUELL: der Nutzer hat ein Programm fest hinterlegt
+    (``Konfiguration.anwendungs_prozessname``), Auswahl per Pfad-Dialog/
+    Drag&Drop/Zwischenablage (Folge-Tickets #110-#112).
+    AUTOMATISCH: das Programm mit der hoechsten Netzwerklast im
+    Vordergrundfenster wird selbsttaetig erkannt (Folge-Tickets #114-#116)
+    -- an dieser Stelle nur als Modus vorbereitet, die eigentliche
+    Erkennungslogik folgt in den genannten Tickets.
+    """
+
+    AUS = "aus"
+    MANUELL = "manuell"
+    AUTOMATISCH = "automatisch"
 
 
 class KonfigFehler(Exception):
@@ -56,6 +75,7 @@ class Konfiguration:
     datenverzeichnis: Path
     diagnose_zielhost: str = ""
     diagnose_zielport: int | None = None
+    anwendungs_marker_modus: AnwendungsMarkerModus = AnwendungsMarkerModus.AUS
 
     @property
     def db_pfad(self) -> Path:
@@ -70,6 +90,35 @@ def _standard_datenverzeichnis() -> Path:
             "Umgebungsvariable LOCALAPPDATA fehlt - kein Windows-Profil?"
         )
     return Path(basis) / "FritzboxAnalyse"
+
+
+def _anwendungs_marker_modus_lesen(
+    anwendung: configparser.SectionProxy, prozessname: str
+) -> AnwendungsMarkerModus:
+    """Liest den Marker-Modus, mit Migrationspfad fuer alte INI-Bestaende.
+
+    Aeltere Installationen (vor Ticket #109) kennen kein ``modus``-Feld,
+    nur ``prozessname``. Migration: leerer Prozessname -> AUS (bisheriges
+    Default-Verhalten), nicht-leerer Prozessname -> MANUELL (der Marker war
+    bereits aktiv, das Verhalten soll sich beim Umstieg nicht stillschweigend
+    aendern). Ein unbekannter/defekter Wert im ``modus``-Feld faellt
+    ebenfalls auf diese Migrationslogik zurueck statt hart zu scheitern.
+    """
+    roh = anwendung.get("modus", "").strip()
+    if roh:
+        try:
+            return AnwendungsMarkerModus(roh)
+        except ValueError:
+            logger.warning(
+                "Unbekannter Anwendungs-Marker-Modus %r in der INI -"
+                " falle auf Migrationslogik zurueck.",
+                roh,
+            )
+    return (
+        AnwendungsMarkerModus.MANUELL
+        if prozessname
+        else AnwendungsMarkerModus.AUS
+    )
 
 
 def konfiguration_laden(datenverzeichnis: Path | None = None) -> Konfiguration:
@@ -97,19 +146,20 @@ def konfiguration_laden(datenverzeichnis: Path | None = None) -> Konfiguration:
     diagnose = parser["diagnose"]
     zielport_roh = diagnose.get("zielport", "")
     zielport = int(zielport_roh) if zielport_roh.strip().isdigit() else None
+    prozessname = anwendung.get("prozessname", _STANDARD_ANWENDUNGSPROZESS)
+    modus = _anwendungs_marker_modus_lesen(anwendung, prozessname)
     konfiguration = Konfiguration(
         fritzbox_adresse=fritz.get("adresse", _STANDARD_ADRESSE),
         fritzbox_fallback_adresse=fritz.get(
             "fallback_adresse", _FALLBACK_ADRESSE
         ),
         fritzbox_benutzer=fritz.get("benutzer", ""),
-        anwendungs_prozessname=anwendung.get(
-            "prozessname", _STANDARD_ANWENDUNGSPROZESS
-        ),
+        anwendungs_prozessname=prozessname,
         ping_ziele_wan=_STANDARD_PING_ZIELE,
         datenverzeichnis=verzeichnis,
         diagnose_zielhost=diagnose.get("zielhost", ""),
         diagnose_zielport=zielport,
+        anwendungs_marker_modus=modus,
     )
     if not ini_pfad.is_file():
         _ini_schreiben(ini_pfad, konfiguration)
@@ -123,7 +173,10 @@ def _ini_schreiben(ini_pfad: Path, konfiguration: Konfiguration) -> None:
         "fallback_adresse": konfiguration.fritzbox_fallback_adresse,
         "benutzer": konfiguration.fritzbox_benutzer,
     }
-    parser["anwendung"] = {"prozessname": konfiguration.anwendungs_prozessname}
+    parser["anwendung"] = {
+        "prozessname": konfiguration.anwendungs_prozessname,
+        "modus": konfiguration.anwendungs_marker_modus.value,
+    }
     parser["diagnose"] = {
         "zielhost": konfiguration.diagnose_zielhost,
         "zielport": (

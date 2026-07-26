@@ -1572,6 +1572,9 @@ class HauptFenster:
             anwendungs_prozessname=self._konfiguration.anwendungs_prozessname,
             ping_ziele_wan=self._konfiguration.ping_ziele_wan,
             datenverzeichnis=self._konfiguration.datenverzeichnis,
+            diagnose_zielhost=self._konfiguration.diagnose_zielhost,
+            diagnose_zielport=self._konfiguration.diagnose_zielport,
+            anwendungs_marker_modus=self._konfiguration.anwendungs_marker_modus,
         )
         self._benutzer_label.config(text=self._benutzer_text())
         self._status_label.config(text=self._zustand.status_satz())
