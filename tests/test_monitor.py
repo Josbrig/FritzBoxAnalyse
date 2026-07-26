@@ -50,6 +50,7 @@ from fritzboxanalyse.monitor import (
     _windows_netzwerk_events_lesen,
     _wlan_signal_lesen,
     parse_ping_ausgabe_v6,
+    prozess_hat_aktive_netzwerkverbindung,
     vordergrund_prozess_ermitteln,
 )
 from fritzboxanalyse.speicher import EreignisTyp, Speicher
@@ -956,6 +957,71 @@ def test_nic_discards_lesen_timeout_liefert_none(
 
     monkeypatch.setattr(monitor_modul.subprocess, "run", wirft_timeout)
     assert _nic_discards_lesen() is None
+
+
+# -- Netzwerkverbindungs-Vorhandensein pro Prozess (Ticket #114) ------------
+
+
+def test_prozess_hat_aktive_netzwerkverbindung_true(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(b"3\r\n"),
+    )
+    assert prozess_hat_aktive_netzwerkverbindung(1234) is True
+
+
+def test_prozess_hat_aktive_netzwerkverbindung_false(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(b"0\r\n"),
+    )
+    assert prozess_hat_aktive_netzwerkverbindung(1234) is False
+
+
+def test_prozess_hat_aktive_netzwerkverbindung_leere_ausgabe_liefert_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(b""),
+    )
+    assert prozess_hat_aktive_netzwerkverbindung(1234) is None
+
+
+def test_prozess_hat_aktive_netzwerkverbindung_unerwartete_ausgabe_liefert_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul.subprocess,
+        "run",
+        lambda *a, **kw: _FakeCompletedProcess(b"Fehler: irgendwas"),
+    )
+    assert prozess_hat_aktive_netzwerkverbindung(1234) is None
+
+
+def test_prozess_hat_aktive_netzwerkverbindung_timeout_liefert_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def wirft_timeout(*a, **kw):
+        raise monitor_modul.subprocess.TimeoutExpired(cmd="x", timeout=15)
+
+    monkeypatch.setattr(monitor_modul.subprocess, "run", wirft_timeout)
+    assert prozess_hat_aktive_netzwerkverbindung(1234) is None
+
+
+def test_prozess_hat_aktive_netzwerkverbindung_real_gegen_diesen_prozess() -> None:
+    # Echter Systemtest (kein Mock): das eigene Test-Interpreter-Programm
+    # hat garantiert keine aufgebaute TCP-Verbindung unter einer erfundenen
+    # PID -- belegt, dass der reale PowerShell-Aufruf funktioniert und
+    # False (nicht None/Fehler) fuer eine PID ohne Verbindungen liefert.
+    assert prozess_hat_aktive_netzwerkverbindung(999999) is False
 
 
 def test_system_schleife_speichert_delta_bei_anstieg(
