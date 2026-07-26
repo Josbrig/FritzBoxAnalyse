@@ -25,6 +25,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Final
 
 from fritzboxanalyse.ereignisse import (
     FritzboxEreignisPruefer,
@@ -471,24 +472,174 @@ def _tcp_port_erreichbar(
         return None
 
 
+_STUN_SERVER_HOST: Final[str] = "stun.l.google.com"
+_STUN_SERVER_PORT: Final[int] = 19302
+"""Oeffentlicher STUN-Server fuer die NAT-Typ-Erkennung (Ticket #107).
+Freigabe Joerg 2026-07-26 (Ticket #92): etablierter, kostenloser
+oeffentlicher Server. EXTERNE DATENUEBERTRAGUNG -- siehe
+:func:`_stun_bindung_abfragen` Docstring fuer den genauen Umfang."""
+
+_STUN_MAGIC_COOKIE: Final[int] = 0x2112A442
+"""RFC 5389 §6: fester Wert, identifiziert eine STUN-Nachricht."""
+
+_STUN_BINDING_REQUEST: Final[bytes] = b"\x00\x01"
+_STUN_BINDING_SUCCESS_RESPONSE: Final[bytes] = b"\x01\x01"
+_STUN_ATTR_XOR_MAPPED_ADDRESS: Final[int] = 0x0020
+_STUN_ATTR_MAPPED_ADDRESS: Final[int] = 0x0001
+
+
+def _stun_bindung_abfragen(
+    server_host: str = _STUN_SERVER_HOST,
+    server_port: int = _STUN_SERVER_PORT,
+    timeout_s: float = 5.0,
+) -> dict[str, str | int | float]:
+    """Fragt einen STUN-Server (RFC 5389 Binding Request/Response) nach der
+    vom Server aus sichtbaren oeffentlichen IP:Port-Kombination des
+    Absenders (Ticket #107) -- Beleg der zweiten Kern-Hypothese des
+    Projekts (KONZEPT.md §1: Abriss auf NAT-Ebene statt Leitung).
+
+    **EXTERNE DATENUEBERTRAGUNG (Freigabe Joerg 2026-07-26, Ticket #92):**
+    Sendet EIN UDP-Paket (das STUN-Binding-Request-Protokollpaket, siehe
+    RFC 5389, ca. 20 Byte) an ``server_host:server_port``. Uebertragen wird
+    AUSSCHLIESSLICH dieses Protokollpaket -- keine Nutzdaten, keine
+    FritzBox-Zugangsdaten, keine Messdaten des Tools. Die Antwort enthaelt
+    nur die vom Server aus sichtbare oeffentliche IP:Port-Kombination des
+    Absenders (identisch zu dem, was bei jeder normalen Internetverbindung
+    ohnehin sichtbar wird). Wird NUR bei einem konkreten Verdachtsfall
+    ausgeloest (ueber den Tiefenanalyse-Mechanismus, Ticket #79), nicht im
+    Dauerbetrieb -- zusaetzlich rate-begrenzt durch
+    :data:`TIEFENANALYSE_RATE_LIMIT_S`.
+
+    Reines UDP, keine externe Bibliothek (RFC-5389-Binding-Request ist ein
+    einzelnes, festes 20-Byte-Paket -- eine STUN-Bibliothek waere fuer
+    diesen minimalen Anwendungsfall unverhaeltnismaessig).
+
+    Gibt ``{"nat_oeffentliche_ip": "...", "nat_oeffentlicher_port": ...}``
+    bei Erfolg, ``{"fehler": "..."}`` bei Timeout/Verbindungsfehler/
+    unerwartetem Antwortformat. Liefert bewusst keinen fertigen
+    "NAT-Typ"-Namen (Full Cone/Symmetric/...) -- das erfordert mehrere
+    Anfragen von unterschiedlichen lokalen Ports/an unterschiedliche
+    Server (RFC 5780) und ist ausdruecklich NICHT Scope dieses Tickets
+    (Ticket-Text: "kann die zweite Kern-Hypothese... belegen", nicht
+    "bestimmt exakt den NAT-Typ"); die ermittelte oeffentliche IP:Port
+    dient dem versierten Leser des Berichts als Rohdatum zum Abgleich mit
+    der vom eigenen Router gemeldeten Adresse.
+    """
+    transaktions_id = os.urandom(12)
+    anfrage = (
+        _STUN_BINDING_REQUEST
+        + b"\x00\x00"  # Message Length: 0 (keine Attribute in der Anfrage)
+        + _STUN_MAGIC_COOKIE.to_bytes(4, "big")
+        + transaktions_id
+    )
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            udp.settimeout(timeout_s)
+            udp.sendto(anfrage, (server_host, server_port))
+            antwort, _ = udp.recvfrom(548)  # RFC 5389 §7.1: max. UDP-Groesse
+    except (OSError, TimeoutError) as fehler:
+        return {"fehler": f"{type(fehler).__name__}: {fehler}"}
+
+    if len(antwort) < 20:
+        return {"fehler": "STUN-Antwort kuerzer als der Nachrichten-Header"}
+    if antwort[0:2] != _STUN_BINDING_SUCCESS_RESPONSE:
+        return {"fehler": "Keine STUN-Binding-Success-Response erhalten"}
+    if antwort[4:8] != _STUN_MAGIC_COOKIE.to_bytes(4, "big"):
+        return {"fehler": "STUN-Antwort ohne gueltiges Magic Cookie"}
+    if antwort[8:20] != transaktions_id:
+        return {"fehler": "STUN-Antwort mit abweichender Transaktions-ID"}
+
+    ergebnis = _stun_attribute_auswerten(antwort, transaktions_id)
+    if ergebnis is None:
+        return {"fehler": "Keine (XOR-)MAPPED-ADDRESS-Attribut in der Antwort"}
+    ip, port = ergebnis
+    return {"nat_oeffentliche_ip": ip, "nat_oeffentlicher_port": port}
+
+
+def _stun_attribute_auswerten(
+    antwort: bytes, transaktions_id: bytes
+) -> tuple[str, int] | None:
+    """Durchsucht die STUN-Attribute einer Binding-Success-Response nach
+    ``XOR-MAPPED-ADDRESS`` (bevorzugt, RFC 5389) bzw. ``MAPPED-ADDRESS``
+    (Fallback fuer aeltere/RFC-3489-Server) und dekodiert IP:Port.
+
+    Nur IPv4 (Family ``0x01``) wird ausgewertet -- IPv6-STUN-Antworten
+    (Family ``0x02``) liefern ``None``, kein Crash; die aktuelle
+    Ping-Monitor-Diagnose (Ticket #84) behandelt IPv4/IPv6 ohnehin
+    getrennt, ein gemischter Rueckgabetyp waere hier inkonsistent.
+    """
+    position = 20  # Header-Laenge
+    xor_treffer: tuple[str, int] | None = None
+    mapped_treffer: tuple[str, int] | None = None
+    while position + 4 <= len(antwort):
+        attr_typ = int.from_bytes(antwort[position : position + 2], "big")
+        attr_laenge = int.from_bytes(antwort[position + 2 : position + 4], "big")
+        wert_start = position + 4
+        wert_ende = wert_start + attr_laenge
+        if wert_ende > len(antwort):
+            break
+        wert = antwort[wert_start:wert_ende]
+        if attr_typ == _STUN_ATTR_XOR_MAPPED_ADDRESS and len(wert) >= 8:
+            xor_treffer = _xor_mapped_address_dekodieren(wert, transaktions_id)
+        elif attr_typ == _STUN_ATTR_MAPPED_ADDRESS and len(wert) >= 8:
+            mapped_treffer = _mapped_address_dekodieren(wert)
+        # Attribute sind auf 4-Byte-Grenzen aufgefuellt (RFC 5389 §15).
+        position = wert_ende + (-attr_laenge % 4)
+    return xor_treffer or mapped_treffer
+
+
+def _mapped_address_dekodieren(wert: bytes) -> tuple[str, int] | None:
+    if wert[1] != 0x01:  # nur IPv4 (Family 0x01)
+        return None
+    port = int.from_bytes(wert[2:4], "big")
+    ip = ".".join(str(b) for b in wert[4:8])
+    return ip, port
+
+
+def _xor_mapped_address_dekodieren(
+    wert: bytes, transaktions_id: bytes
+) -> tuple[str, int] | None:
+    """RFC 5389 §15.2: Port und Adresse sind mit dem Magic Cookie (Port)
+    bzw. Magic Cookie + Transaktions-ID (Adresse) XOR-verknuepft, um
+    Middleboxen zu taeuschen, die faelschlich IP-Adressen im Payload
+    umschreiben."""
+    if wert[1] != 0x01:  # nur IPv4 (Family 0x01)
+        return None
+    cookie = _STUN_MAGIC_COOKIE.to_bytes(4, "big")
+    port = int.from_bytes(wert[2:4], "big") ^ int.from_bytes(cookie[0:2], "big")
+    xor_schluessel = cookie + transaktions_id
+    ip_bytes = bytes(b ^ k for b, k in zip(wert[4:8], xor_schluessel[0:4], strict=True))
+    ip = ".".join(str(b) for b in ip_bytes)
+    return ip, port
+
+
 def _pathping_und_port_analyse(
     pathping_ziel: str, diagnose_zielhost: str, diagnose_zielport: int | None
 ) -> dict[str, str | int | float]:
-    """Kombinierte Tiefenanalyse bei ``PING_VERLUST_WAN`` (Ticket #81):
-    fuehrt IMMER die Pathping-Hop-Lokalisierung (Ticket #80) aus und
-    ERGAENZT sie -- nur falls ``diagnose_zielhost``/``diagnose_zielport``
-    konfiguriert sind -- um die TCP-Port-Erreichbarkeitspruefung des
-    eigentlichen Zielservers. Ohne konfigurierten Zielhost wird dieser
-    Zweig ersatzlos uebersprungen (kein Fehler) -- Host/Port sind
-    optional, viele Installationen haben keinen einzelnen "Zielserver".
+    """Kombinierte Tiefenanalyse bei ``PING_VERLUST_WAN`` (Ticket #81,
+    erweitert um STUN in Ticket #107): fuehrt IMMER die Pathping-Hop-
+    Lokalisierung (Ticket #80) und die STUN-Bindungsabfrage (Ticket #107)
+    aus und ERGAENZT sie -- nur falls ``diagnose_zielhost``/
+    ``diagnose_zielport`` konfiguriert sind -- um die TCP-Port-
+    Erreichbarkeitspruefung des eigentlichen Zielservers. Ohne
+    konfigurierten Zielhost wird dieser Zweig ersatzlos uebersprungen
+    (kein Fehler) -- Host/Port sind optional, viele Installationen haben
+    keinen einzelnen "Zielserver".
 
     Ergebnisfelder der Pathping-Analyse werden unveraendert durchgereicht;
-    bei konfiguriertem Zielhost kommt zusaetzlich
+    STUN-Ergebnisfelder werden mit dem Praefix ``stun_`` versehen, um
+    Schluesselkollisionen mit den Pathping-Feldern auszuschliessen
+    (beide Analysen liefern derzeit disjunkte Schluessel, das Praefix
+    macht die Herkunft im Bericht trotzdem beim Lesen sofort erkennbar).
+    Bei konfiguriertem Zielhost kommt zusaetzlich
     ``port_erreichbar: "true"/"false"/"unbekannt"`` hinzu (als String, da
     das Ergebnis-Dict auch ``None`` als moegliches Analyseergebnis
     abbilden muss, aber nur ``str | int | float`` erlaubt ist).
     """
     ergebnis = _pathping_analyse(pathping_ziel)
+    stun_ergebnis = _stun_bindung_abfragen()
+    for schluessel, wert in stun_ergebnis.items():
+        ergebnis[f"stun_{schluessel}"] = wert
     if not diagnose_zielhost or diagnose_zielport is None:
         return ergebnis
     erreichbar = _tcp_port_erreichbar(diagnose_zielhost, diagnose_zielport)
