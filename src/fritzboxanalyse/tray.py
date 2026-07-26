@@ -788,6 +788,73 @@ def _anwendungs_marker_pfad_dialog(
     return anwendungs_marker_pfad_uebernehmen(datenverzeichnis, pfad)
 
 
+def _zwischenablage_dateipfad_lesen() -> str:
+    """Liest einen Dateipfad aus der Windows-Zwischenablage (Ticket #112).
+
+    Deckt zwei Faelle ab:
+    1. Im Explorer kopierte Datei(en) (Format ``CF_HDROP``) -- liefert nur
+       die ERSTE Datei, falls mehrere kopiert wurden.
+    2. Als Text kopierter Pfad-String (z. B. manuell aus der Adresszeile
+       kopiert) -- liefert den Text unveraendert; ob er ein gueltiger,
+       existierender Pfad ist, prueft der Aufrufer.
+
+    Liefert einen leeren String, wenn die Zwischenablage leer ist oder
+    weder CF_HDROP noch Text enthaelt -- kein Absturz.
+
+    Reiner ``ctypes``-Zugriff (Python-Standardbibliothek), keine neue
+    Abhaengigkeit -- im Unterschied zu Drag&Drop (Ticket #111, dort als
+    nicht sinnvoll umsetzbar befundet: CF_HDROP-Zwischenablage-Zugriff ist
+    ein einzelner, synchroner API-Aufruf, waehrend Drag&Drop einen
+    dauerhaften Hook in die tkinter-Fenster-Nachrichtenschleife
+    (``WM_DROPFILES``) braeuchte -- deutlich fragiler).
+    """
+    import ctypes
+
+    cf_hdrop = 15
+    cf_unicodetext = 13
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    shell32 = ctypes.windll.shell32
+
+    if not user32.OpenClipboard(None):
+        return ""
+    try:
+        handle = user32.GetClipboardData(cf_hdrop)
+        if handle:
+            anzahl = shell32.DragQueryFileW(handle, 0xFFFFFFFF, None, 0)
+            if anzahl > 0:
+                puffer = ctypes.create_unicode_buffer(260)
+                shell32.DragQueryFileW(handle, 0, puffer, 260)
+                return puffer.value
+        handle = user32.GetClipboardData(cf_unicodetext)
+        if handle:
+            kernel32.GlobalLock.restype = ctypes.c_void_p
+            zeiger = kernel32.GlobalLock(handle)
+            if zeiger:
+                try:
+                    return ctypes.wstring_at(zeiger).strip()
+                finally:
+                    kernel32.GlobalUnlock(handle)
+        return ""
+    finally:
+        user32.CloseClipboard()
+
+
+def _anwendungs_marker_zwischenablage_einfuegen(
+    datenverzeichnis: Path,
+    lesen: Callable[[], str] = _zwischenablage_dateipfad_lesen,
+) -> str:
+    """GUI-Anbindung des Zwischenablage-Einfuegens (Ticket #112).
+
+    ``lesen`` ist injizierbar fuer Tests (echter Zwischenablage-Zugriff
+    haengt vom Systemzustand ab, im Unit-Test nicht deterministisch).
+    Liefert den abgeleiteten Prozessnamen zurueck (leer bei leerer/
+    ungueltiger Zwischenablage).
+    """
+    pfad = lesen()
+    return anwendungs_marker_pfad_uebernehmen(datenverzeichnis, pfad)
+
+
 class BerichtZeitraumModus(StrEnum):
     """Die vier waehlbaren Zeitraum-Modi fuer den Bericht (Ticket #59)."""
 
@@ -1497,6 +1564,13 @@ class HauptFenster:
             padx=12,
             pady=4,
         ).pack(pady=(0, 12))
+        tk.Button(
+            rahmen,
+            text="Anwendungs-Marker: Aus Zwischenablage einfuegen",
+            command=self._anwendungs_marker_aus_zwischenablage,
+            padx=12,
+            pady=4,
+        ).pack(pady=(0, 12))
         if bei_reset_angefordert is not None:
             tk.Button(
                 rahmen,
@@ -1771,6 +1845,26 @@ class HauptFenster:
             messagebox.showinfo(
                 "Anwendungs-Marker",
                 f"Wird ab jetzt ueberwacht: {prozessname}",
+            )
+
+    def _anwendungs_marker_aus_zwischenablage(self) -> None:
+        """Uebernimmt einen Dateipfad aus der Zwischenablage als manuellen
+        Anwendungs-Marker (Ticket #112). Leere/ungueltige Zwischenablage
+        wird per Rueckmeldung an den Nutzer klar kommuniziert, statt
+        stillschweigend nichts zu tun."""
+        prozessname = _anwendungs_marker_zwischenablage_einfuegen(
+            self._db_pfad.parent
+        )
+        if prozessname:
+            messagebox.showinfo(
+                "Anwendungs-Marker",
+                f"Wird ab jetzt ueberwacht: {prozessname}",
+            )
+        else:
+            messagebox.showwarning(
+                "Anwendungs-Marker",
+                "In der Zwischenablage wurde kein gueltiger Dateipfad"
+                " gefunden.",
             )
 
     def _aktualisieren_periodisch(self) -> None:

@@ -2,6 +2,7 @@
 des Bericht-Knopfs (Ticket #31), der fehlertoleranten Tray-Icon-Bindung
 (Ticket #47) und der GUI-freien Re-Login-Logik (Ticket #48)."""
 
+import tkinter as tk
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -33,6 +34,7 @@ from fritzboxanalyse.tray import (  # noqa: PLC2701 (Testzugriff auf Modul-Inter
     TrayIcon,
     TrayZustand,
     _anwendungs_marker_pfad_dialog,
+    _anwendungs_marker_zwischenablage_einfuegen,
     _bericht_knopf_gedrueckt,
     _icon_bild,
     _mini_zeitstrahl_farbe,
@@ -40,6 +42,7 @@ from fritzboxanalyse.tray import (  # noqa: PLC2701 (Testzugriff auf Modul-Inter
     _neue_ereignisse_seit,
     _statusbericht_knopf_gedrueckt,
     _zeilen_mit_datumstrennzeilen,
+    _zwischenablage_dateipfad_lesen,
     anwendungs_marker_pfad_uebernehmen,
     bericht_erstellen,
     statusbericht_erstellen,
@@ -816,6 +819,96 @@ def test_anwendungs_marker_pfad_dialog_abbruch_liefert_leeren_string(
 ) -> None:
     prozessname = _anwendungs_marker_pfad_dialog(tmp_path, dialog=lambda **_: "")
     assert prozessname == ""
+
+
+# -- Anwendungs-Marker: Zwischenablage (Ticket #112, EPIC #108) --------------
+
+
+def test_anwendungs_marker_zwischenablage_einfuegen_uebernimmt_gelesenen_pfad(
+    tmp_path: Path,
+) -> None:
+    ergebnis = _anwendungs_marker_zwischenablage_einfuegen(
+        tmp_path, lesen=lambda: r"C:\Spiele\AusZwischenablage.exe"
+    )
+    assert ergebnis == "AusZwischenablage.exe"
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    assert k.anwendungs_prozessname == "AusZwischenablage.exe"
+
+
+def test_anwendungs_marker_zwischenablage_einfuegen_leer_liefert_leeren_string(
+    tmp_path: Path,
+) -> None:
+    ergebnis = _anwendungs_marker_zwischenablage_einfuegen(tmp_path, lesen=lambda: "")
+    assert ergebnis == ""
+
+
+def _system_clipboard_verfuegbar() -> bool:
+    """Prueft, ob OpenClipboard in dieser Umgebung ueberhaupt gelingt.
+
+    In manchen Sandbox-/Automatisierungs-Umgebungen ohne interaktive
+    Desktop-Session mit funktionierendem Clipboard-Broker schlaegt JEDER
+    OpenClipboard-Aufruf fehl (verifiziert: auch ueber .NET
+    System.Windows.Forms.Clipboard, nicht spezifisch fuer diesen Code) --
+    das ist ein Umgebungslimit, kein Befund ueber die Implementierung.
+    Realtests, die auf einen funktionierenden System-Clipboard angewiesen
+    sind, werden in diesem Fall uebersprungen statt faelschlich als
+    Codefehler zu erscheinen.
+    """
+    import ctypes
+
+    ok = bool(ctypes.windll.user32.OpenClipboard(None))
+    if ok:
+        ctypes.windll.user32.CloseClipboard()
+    return ok
+
+
+@pytest.mark.skipif(
+    not _system_clipboard_verfuegbar(),
+    reason="System-Zwischenablage in dieser Umgebung nicht verfuegbar",
+)
+def test_zwischenablage_dateipfad_lesen_text_format(tmp_path: Path) -> None:
+    # Realtest gegen die tatsaechliche System-Zwischenablage (Text-Pfad,
+    # wie er entsteht, wenn ein Nutzer einen Pfad-String manuell kopiert)
+    # -- tkinter schreibt/liest denselben Windows-Clipboard wie ctypes.
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        pfad_text = r"C:\Programme\ManuellKopiert.exe"
+        root.clipboard_clear()
+        root.clipboard_append(pfad_text)
+        root.update()
+        gelesen = _zwischenablage_dateipfad_lesen()
+    finally:
+        root.destroy()
+    assert gelesen == pfad_text
+
+
+@pytest.mark.skipif(
+    not _system_clipboard_verfuegbar(),
+    reason="System-Zwischenablage in dieser Umgebung nicht verfuegbar",
+)
+def test_zwischenablage_dateipfad_lesen_leer_liefert_leeren_string() -> None:
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        root.clipboard_clear()
+        root.update()
+        gelesen = _zwischenablage_dateipfad_lesen()
+    finally:
+        root.destroy()
+    assert gelesen == ""
+
+
+def test_zwischenablage_dateipfad_lesen_openclipboard_fehlschlag_liefert_leer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Deterministischer Test der Fehlerbehandlung, unabhaengig vom
+    # tatsaechlichen Systemzustand der Zwischenablage: OpenClipboard
+    # liefert 0 (Fehlschlag) -> kein Absturz, leerer String.
+    import ctypes
+
+    monkeypatch.setattr(ctypes.windll.user32, "OpenClipboard", lambda _hwnd: 0)
+    assert _zwischenablage_dateipfad_lesen() == ""
 
 
 # -- TrayIcon.versuchen_zu_starten()/stoppen() (Ticket #47) -----------------
