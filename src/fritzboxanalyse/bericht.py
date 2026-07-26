@@ -9,12 +9,14 @@ Tray-Knopf, Schreiben auf den Desktop und Öffnen im Standardbrowser ist
 Ticket #31 vorbehalten (siehe dortige Akzeptanzkriterien).
 
 Aufbau (KONZEPT.md v2.11 §6.3): Gesamt-Verdikt in Alltagssprache,
-Zeitstrahl als SVG (markierter Nutzungszeitraum als Balken; bewertete
-Leitungs-Ereignisse als quadratische Marker — ereignisgetrieben seit
-Ticket #98, eigenständig ohne jeden Marker; Störungs-Marker als eigene
-dreieckige Annotations-Reihe darüber, Ticket #100 — rein visueller
-Hinweis OHNE Einfluss auf Ampel/Klartext), Tabelle der Einzel-Verdikte,
-einklappbarer Rohdaten-Anhang.
+ueberwachter Gesamtzeitraum als Text (Ticket #118: "von ... bis ...",
+ohne einzelne Ueberwachungsluecken zu benennen), Zeitstrahl als SVG
+(markierter Nutzungszeitraum als Balken; bewertete Leitungs-Ereignisse
+als quadratische Marker — ereignisgetrieben seit Ticket #98, eigenständig
+ohne jeden Marker; Störungs-Marker als eigene dreieckige Annotations-Reihe
+darüber, Ticket #100 — rein visueller Hinweis OHNE Einfluss auf
+Ampel/Klartext), Tabelle der Einzel-Verdikte, einklappbarer
+Rohdaten-Anhang.
 Große Messreihen (beobachtet: >58000 Ping-Messwerte an einem Tag) werden
 im Anhang als Statistik (Min/Max/Median/Mittelwert) statt als volle
 Tabelle dargestellt, sonst wäre der Bericht als Datei unbrauchbar groß.
@@ -131,7 +133,6 @@ _ZEITSTRAHL_BALKEN_Y = 30
 _ZEITSTRAHL_LEITUNG_Y = 12
 _ZEITSTRAHL_MARKER_Y = 21
 _ZEITSTRAHL_ACHSE_Y = 70
-_ZEITSTRAHL_LUECKE_Y = 60
 _ZEITSTRAHL_QUALITAET_Y = 100
 _ZEITSTRAHL_QUALITAET_HOEHE = 40
 
@@ -488,24 +489,13 @@ def _zeitstrahl_svg(
                 f'<text x="{xp:.1f}" y="{_ZEITSTRAHL_MARKER_Y + 3}"'
                 f' text-anchor="middle" fill="white" font-size="8">{anzahl}</text>'
             )
-    # Ueberwachungsluecken als graue Balken zwischen Leitungsereignissen und
-    # Zeitachse (Ticket #52/#56): macht sichtbar, dass in diesem Zeitraum
-    # NICHT gemessen wurde -- ohne diese Reihe waere ein gruenes
-    # Gesamt-Verdikt nicht von "gar nicht ueberwacht" unterscheidbar.
-    for beginn, luecken_ende in ueberwachungsluecken:
-        x1 = x_dt(beginn)
-        x2 = x_dt(luecken_ende)
-        dauer_min = round((luecken_ende - beginn).total_seconds() / 60)
-        titel = html.escape(
-            "Ueberwachung unterbrochen:"
-            f" {beginn.astimezone().strftime('%H:%M')} bis"
-            f" {luecken_ende.astimezone().strftime('%H:%M')} (ca. {dauer_min} Min.)"
-        )
-        teile.append(
-            f'<rect x="{x1:.1f}" y="{_ZEITSTRAHL_LUECKE_Y}"'
-            f' width="{max(x2 - x1, 2):.1f}" height="6" fill="#757575">'
-            f"<title>{titel}</title></rect>"
-        )
+    # Ueberwachungsluecken erscheinen seit Ticket #118 NICHT mehr als eigene
+    # Balken-Reihe (einzelne Luecken sollen laut Nutzervorgabe nicht mehr
+    # zeitlich benannt werden) -- ``ueberwachungsluecken`` fliesst weiterhin
+    # nur in die Zeitspannen-Berechnung oben ein, damit der Zeitstrahl den
+    # vollen ueberwachten Zeitraum abdeckt, auch wenn eine Luecke am Rand
+    # liegt. Der ueberwachte Gesamtzeitraum steht stattdessen als Text im
+    # Berichtskopf (``_ueberwachter_zeitraum_text``).
     # Zeitachse: Grundlinie plus adaptiv beschriftete Marken, damit der
     # Zeitstrahl ohne Blick in die Tabelle lesbar ist (Nutzer-Feedback) --
     # Intervall passt sich der Zeitraumlaenge an (Ticket #60), sonst
@@ -633,14 +623,16 @@ def _qualitaetsgraph_svg(
 def _kennzahlen_zeile(
     verdikt: GesamtVerdikt,
     leitungs_ereignisse: list[Ereignis],
-    ueberwachungsluecken: list[tuple[datetime, datetime]],
 ) -> str:
     """Kurze Kennzahlen-Zeile ueber dem Zeitstrahl (Ticket #63, Punkt 4):
     fasst zusammen, was im dargestellten Zeitraum zaehlt, bevor der Leser
     sich durch Zeitstrahl/Tabelle im Detail arbeitet -- Problembericht-
     Prinzip, konsequent auf den ganzen Bericht angewendet (Ticket #64:
     "Positivzustand nicht im Detail, nur in dem Sinne, dass Uebersicht
-    entsteht").
+    entsteht"). Seit Ticket #118 ohne Ueberwachungsluecken-Angabe --
+    einzelne Luecken werden nicht mehr genannt, der ueberwachte
+    Gesamtzeitraum steht stattdessen im Berichtskopf
+    (``_ueberwachter_zeitraum_text``).
     """
     reconnects = sum(
         1 for e in leitungs_ereignisse if e.typ == EreignisTyp.RECONNECT
@@ -649,22 +641,10 @@ def _kennzahlen_zeile(
     problem_verdikte = sum(
         1 for v in verdikt.einzelverdikte if v.ampel != Ampel.GRUEN
     )
-    if ueberwachungsluecken:
-        laengste_s = max(
-            (ende - beginn).total_seconds() for beginn, ende in ueberwachungsluecken
-        )
-        laengste_min = round(laengste_s / 60)
-        luecken_text = (
-            f"{len(ueberwachungsluecken)} Ueberwachungsluecke(n),"
-            f" laengste ca. {laengste_min} Min."
-        )
-    else:
-        luecken_text = "keine Ueberwachungsluecke"
     teile = [
         f"{reconnects} Reconnect(s)",
         f"{resyncs} Resync(s)",
         f"{problem_verdikte} Problem-Verdikt(e)",
-        luecken_text,
     ]
     return f'<p class="kennzahlen">{html.escape(" · ".join(teile))}</p>'
 
@@ -741,11 +721,11 @@ def _verdikt_tabelle(verdikt: GesamtVerdikt) -> str:
     Auswertungszeitraum -- bewusst so, im Sinne des Problembericht-Prinzips
     ("Probleme zuerst sichtbar"), nicht ein Uebersehen der Zeitreihenfolge.
 
-    Diese Zusammenfassung ist strikt von den Ueberwachungsluecken
-    (:func:`_ueberwachungsluecken_text`, Ticket #52/#56) getrennt und darf
-    mit ihnen nicht verwechselt werden: "GRUEN" bedeutet "ueberwacht UND
-    unauffaellig", waehrend eine Ueberwachungsluecke bedeutet "gar nicht
-    gemessen" -- beide bleiben eigene, unabhaengige Abschnitte im Bericht.
+    Diese Zusammenfassung ist strikt vom ueberwachten Gesamtzeitraum
+    (:func:`_ueberwachter_zeitraum_text`, Ticket #52/#56/#118) getrennt und
+    darf damit nicht verwechselt werden: "GRUEN" bedeutet "ueberwacht UND
+    unauffaellig" -- der ueberwachte Zeitraum sagt nur, WANN ueberhaupt
+    gemessen wurde, nicht ob es dabei Auffaelligkeiten gab.
     """
     if not verdikt.einzelverdikte:
         return "<p>Keine Vorfälle im Auswertungszeitraum aufgezeichnet.</p>"
@@ -828,29 +808,31 @@ def _rohdaten_anhang(messungen: dict[str, list[Messung]]) -> str:
     )
 
 
-def _ueberwachungsluecken_text(
-    luecken: list[tuple[datetime, datetime]],
+def _ueberwachter_zeitraum_text(
+    poll_erfolg_messungen: list[Messung],
 ) -> str:
-    """Textabschnitt fuer erkannte Ueberwachungsluecken (Ticket #52/#56).
+    """Textabschnitt mit dem tatsaechlich ueberwachten Gesamtzeitraum.
 
-    Leere Liste liefert einen leeren String (kein Abschnitt), nicht "keine
-    Luecken gefunden" -- ein Bericht ohne jede Luecke soll nicht durch einen
-    zusaetzlichen, im Normalfall immer gleichen Absatz aufgeblaeht werden;
-    das Fehlen des Abschnitts ist selbst schon die Aussage.
+    Ersetzt seit Ticket #118 die fruehere Einzelaufzaehlung von
+    Ueberwachungsluecken (Zeitpunkt + Minutenangabe je Luecke) -- die
+    fuehrte bei kurzen Luecken zu einer verwirrenden "ca. 0 Minuten"-
+    Angabe und war fuer den Nutzer ohnehin nicht die eigentlich relevante
+    Information. Relevant ist stattdessen schlicht: in welchem Zeitraum
+    wurde ueberhaupt gemessen (von...bis...) -- einzelne Luecken bleiben
+    unerwaehnt.
+
+    Leere Messreihe liefert einen leeren String (kein Abschnitt), analog
+    zum bisherigen Verhalten bei "keine Luecken".
     """
-    if not luecken:
+    if not poll_erfolg_messungen:
         return ""
-    zeilen = "".join(
-        f"<li>{html.escape(beginn.astimezone().strftime('%d.%m.%Y %H:%M'))} bis"
-        f" {html.escape(ende.astimezone().strftime('%d.%m.%Y %H:%M'))}"
-        f" (ca. {round((ende - beginn).total_seconds() / 60)} Minuten)</li>"
-        for beginn, ende in luecken
-    )
+    zeitpunkte = [_als_datetime(m.ts) for m in poll_erfolg_messungen]
+    start = min(zeitpunkte)
+    ende = max(zeitpunkte)
     return (
-        "<h2>Überwachungslücken</h2>"
-        "<p>In folgenden Zeiträumen hat das Programm nicht gemessen —"
-        " das Gesamt-Verdikt sagt für diese Zeiträume nichts aus:</p>"
-        f"<ul>{zeilen}</ul>"
+        "<p>Überwacht wurde von"
+        f" {html.escape(start.astimezone().strftime('%d.%m.%Y %H:%M'))} bis"
+        f" {html.escape(ende.astimezone().strftime('%d.%m.%Y %H:%M'))}.</p>"
     )
 
 
@@ -954,7 +936,6 @@ def _zeitstrahl_legende(
     hat_einzelverdikte: bool,
     hat_leitungs_ereignisse: bool,
     hat_marker: bool,
-    hat_ueberwachungsluecken: bool,
     hat_qualitaet: bool,
 ) -> str:
     """Sichtbare, permanente Legende fuer den Zeitstrahl (Ticket #61).
@@ -1011,12 +992,6 @@ def _zeitstrahl_legende(
             "Störungs-Marker (vom Nutzer gesetzt oder automatisch) —"
             " reiner Hinweis, ohne Einfluss auf das Verdikt"
         )
-    if hat_ueberwachungsluecken:
-        eintraege.append(
-            '<span style="display:inline-block;width:14px;height:6px;'
-            'background:#757575;vertical-align:middle;margin-right:4px;">'
-            "</span>Überwachung unterbrochen (keine Messung möglich)"
-        )
     if hat_qualitaet:
         eintraege.append(
             '<span style="display:inline-block;width:14px;height:3px;'
@@ -1052,13 +1027,15 @@ def erzeuge_bericht(
     ``verdikt.einzelverdikte``.
 
     ``poll_erfolg_messungen`` (Ticket #52/#56) sind die Herzschlag-
-    Messwerte aus ``monitor.py`` (Ticket #54) -- daraus werden Ueber-
-    wachungsluecken ermittelt und im Zeitstrahl sowie als Text ausgewiesen,
-    damit ein gruenes Gesamt-Verdikt nicht faelschlich als "durchgehend
-    ueberwacht" verstanden werden kann. ``qualitaet_messungen`` (Ergaenzung
-    Jörg 2026-07-21) sind RTT-Messungen (z. B. ``ping:fritz.box``), die als
-    Verlaufslinie parallel zum Zeitstrahl dargestellt werden. Beide optional
-    (``None``/leer bedeutet: entsprechender Bereich wird ausgelassen).
+    Messwerte aus ``monitor.py`` (Ticket #54) -- daraus wird der
+    tatsaechlich ueberwachte Gesamtzeitraum ermittelt (Ticket #118: "von
+    ... bis ...", ohne einzelne Luecken zu benennen) und in die
+    Zeitstrahl-Zeitspanne einbezogen, damit ein gruenes Gesamt-Verdikt
+    nicht faelschlich als "durchgehend ueberwacht" verstanden werden kann.
+    ``qualitaet_messungen`` (Ergaenzung Jörg 2026-07-21) sind RTT-Messungen
+    (z. B. ``ping:fritz.box``), die als Verlaufslinie parallel zum
+    Zeitstrahl dargestellt werden. Beide optional (``None``/leer bedeutet:
+    entsprechender Bereich wird ausgelassen).
     """
     leitungs_ereignisse = leitungs_ereignisse or []
     poll_erfolg_messungen = poll_erfolg_messungen or []
@@ -1081,13 +1058,12 @@ def erzeuge_bericht(
         looking_glass_hinweis_zeile = (
             f"<p>{html.escape(_LOOKING_GLASS_HINWEIS_TEXT)}</p>"
         )
-    luecken_zeile = _ueberwachungsluecken_text(ueberwachungsluecken)
+    zeitraum_zeile = _ueberwachter_zeitraum_text(poll_erfolg_messungen)
     legende = _zeitstrahl_legende(
         hat_sitzungen=bool(sitzungen),
         hat_einzelverdikte=bool(verdikt.einzelverdikte),
         hat_leitungs_ereignisse=bool(leitungs_ereignisse),
         hat_marker=bool(verdikt.marker),
-        hat_ueberwachungsluecken=bool(ueberwachungsluecken),
         hat_qualitaet=bool(qualitaet_messungen),
     )
     return f"""<!DOCTYPE html>
@@ -1109,17 +1085,17 @@ details {{ margin-top: 2em; }}
 <p>Erzeugt am {html.escape(erzeugt_am)} (UTC)</p>
 <p class="kennzahlen">{html.escape(ZEITZONEN_HINWEIS)}</p>
 {ip_zeile}
+{zeitraum_zeile}
 <h2>Gesamt-Verdikt</h2>
 <p>{html.escape(_gesamt_verdikt_text(verdikt))}</p>
 {kabel_hinweis_zeile}
 {looking_glass_hinweis_zeile}
 <h2>Zeitstrahl</h2>
-{_kennzahlen_zeile(verdikt, leitungs_ereignisse, ueberwachungsluecken)}
+{_kennzahlen_zeile(verdikt, leitungs_ereignisse)}
 {_zeitstrahl_svg(
     sitzungen, verdikt, leitungs_ereignisse, ueberwachungsluecken, qualitaet_messungen
 )}
 {legende}
-{luecken_zeile}
 <h2>Einzel-Verdikte</h2>
 {_verdikt_tabelle(verdikt)}
 {empfehlung_zeile}

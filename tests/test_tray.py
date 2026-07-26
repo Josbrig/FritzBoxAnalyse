@@ -557,13 +557,14 @@ def test_bericht_erstellen_ohne_daten_erzeugt_trotzdem_datei(tmp_path: Path) -> 
     assert pfad.is_file()
 
 
-def test_bericht_erstellen_liest_ueberwachungsluecken_aus_poll_erfolg(
+def test_bericht_erstellen_liest_ueberwachten_zeitraum_aus_poll_erfolg(
     tmp_path: Path,
 ) -> None:
-    # Ticket #56: poll_erfolg (Ticket #54) wird gelesen und Luecken werden
-    # im erzeugten Bericht ausgewiesen -- unabhaengig von den Metriken in
-    # MESSUNG_QUELLEN_METRIKEN (die den Rohdaten-Anhang speisen, nicht die
-    # Luecken-Erkennung).
+    # Ticket #56/#118: poll_erfolg (Ticket #54) wird gelesen und der
+    # ueberwachte Gesamtzeitraum wird im erzeugten Bericht ausgewiesen --
+    # unabhaengig von den Metriken in MESSUNG_QUELLEN_METRIKEN (die den
+    # Rohdaten-Anhang speisen, nicht die Zeitraum-Ermittlung). Seit Ticket
+    # #118 wird KEIN eigener "Ueberwachungsluecken"-Abschnitt mehr erzeugt.
     db_pfad = tmp_path / "daten.sqlite"
     with Speicher(db_pfad) as sp:
         sp.messung_schreiben(
@@ -574,7 +575,8 @@ def test_bericht_erstellen_liest_ueberwachungsluecken_aus_poll_erfolg(
         )
     pfad = bericht_erstellen(db_pfad, tmp_path / "Desktop", jetzt=_JETZT)
     inhalt = pfad.read_text(encoding="utf-8")
-    assert "Überwachungslücken" in inhalt
+    assert "Überwacht wurde von" in inhalt
+    assert "Überwachungslücken" not in inhalt
 
 
 def test_bericht_erstellen_liest_qualitaet_aus_ping_fritz_box(

@@ -219,9 +219,10 @@ def test_verdikt_tabelle_auffaellige_stehen_vor_gruener_sammelzeile() -> None:
     assert position_rot < position_sammelzeile
 
 
-def test_verdikt_tabelle_ueberwachungsluecken_bleiben_unabhaengig() -> None:
-    # Regressionstest: die Verdichtung gruener Verdikte darf den
-    # Ueberwachungsluecken-Abschnitt nicht beruehren/vermischen.
+def test_verdikt_tabelle_ueberwachter_zeitraum_bleibt_unabhaengig() -> None:
+    # Regressionstest (Ticket #118): die Verdichtung gruener Verdikte darf
+    # den ueberwachten-Gesamtzeitraum-Abschnitt nicht beruehren/vermischen,
+    # und einzelne Ueberwachungsluecken werden seit #118 nicht mehr genannt.
     poll_erfolg = [
         Messung(
             ts="2026-07-19T19:00:00+00:00",
@@ -247,12 +248,9 @@ def test_verdikt_tabelle_ueberwachungsluecken_bleiben_unabhaengig() -> None:
     html_text = erzeuge_bericht(
         verdikt, [], {}, poll_erfolg_messungen=poll_erfolg
     )
-    assert "Überwachungslücken" in html_text
+    assert "Überwacht wurde von" in html_text
+    assert "Überwachungslücken" not in html_text
     assert "2× Leitung war stabil" in html_text
-    # Die beiden Abschnitte erscheinen getrennt (Luecken-Ueberschrift kommt
-    # nicht innerhalb der Verdikt-Tabelle vor).
-    tabellen_bereich = html_text.split("<h2>Einzel-Verdikte</h2>")[1]
-    assert "Überwachungslücken" not in tabellen_bereich
 
 
 def test_ausschlaggebendes_ereignis_zeigt_details() -> None:
@@ -737,10 +735,10 @@ def test_ueberwachungsluecken_unterhalb_schwelle_zaehlen_nicht() -> None:
     assert ueberwachungsluecken_finden(werte) == []
 
 
-# -- Ueberwachungsluecken im Bericht (Zeitstrahl + Text) ----------------------
+# -- Ueberwachter Gesamtzeitraum im Bericht (Ticket #118) -------------------
 
 
-def test_bericht_ohne_poll_erfolg_zeigt_keinen_luecken_abschnitt() -> None:
+def test_bericht_ohne_poll_erfolg_zeigt_keinen_zeitraum_abschnitt() -> None:
     sitzungen = [
         Sitzung(
             id=1,
@@ -749,10 +747,14 @@ def test_bericht_ohne_poll_erfolg_zeigt_keinen_luecken_abschnitt() -> None:
         )
     ]
     html_text = erzeuge_bericht(LEERES_VERDIKT, sitzungen, {})
+    assert "Überwacht wurde von" not in html_text
     assert "Überwachungslücken" not in html_text
 
 
-def test_bericht_mit_luecke_zeigt_luecken_abschnitt_und_marker() -> None:
+def test_bericht_mit_luecke_zeigt_ueberwachten_zeitraum_ohne_luecken_text() -> None:
+    # Ticket #118: einzelne Ueberwachungsluecken werden nicht mehr genannt
+    # (auch nicht mit "ca. 0 Minuten"-Rundungsartefakten) -- stattdessen nur
+    # der ueberwachte Gesamtzeitraum (erster bis letzter Messwert).
     sitzungen = [
         Sitzung(
             id=1,
@@ -769,8 +771,10 @@ def test_bericht_mit_luecke_zeigt_luecken_abschnitt_und_marker() -> None:
     html_text = erzeuge_bericht(
         LEERES_VERDIKT, sitzungen, {}, poll_erfolg_messungen=poll_erfolg
     )
-    assert "Überwachungslücken" in html_text
-    # Ticket #83: die Luecken-Zeitangaben im Text zeigen Lokalzeit.
+    assert "Überwachungslücken" not in html_text
+    assert "Überwacht wurde von" in html_text
+    # Der ueberwachte Gesamtzeitraum zeigt den ersten und letzten
+    # poll_erfolg-Messzeitpunkt (Lokalzeit, Ticket #83-Konvention).
     assert _ddmmyyyy_hhmm(luecke_beginn) in html_text
     assert _ddmmyyyy_hhmm(luecke_ende) in html_text
     svg_treffer = re.search(r"<svg.*?</svg>", html_text, re.DOTALL)
@@ -981,7 +985,9 @@ def test_mehrere_marker_werden_geclustert() -> None:
     assert "3 Markierungen" in html_text
 
 
-def test_legende_zeigt_ueberwachungsluecken() -> None:
+def test_legende_zeigt_keine_ueberwachungsluecken_mehr() -> None:
+    # Ticket #118: der graue Luecken-Balken samt Legendeneintrag entfaellt
+    # komplett -- einzelne Luecken werden nicht mehr visuell markiert.
     poll_erfolg = [
         Messung(
             ts="2026-07-19T20:00:00+00:00",
@@ -999,7 +1005,7 @@ def test_legende_zeigt_ueberwachungsluecken() -> None:
     html_text = erzeuge_bericht(
         LEERES_VERDIKT, [], {}, poll_erfolg_messungen=poll_erfolg
     )
-    assert "Überwachung unterbrochen" in html_text
+    assert "Überwachung unterbrochen" not in html_text
 
 
 def test_legende_zeigt_qualitaet() -> None:
@@ -1245,10 +1251,9 @@ def test_kennzahlen_zeile_zaehlt_reconnects_und_resyncs() -> None:
         Ereignis(ts="2026-07-19T20:05:00+00:00", typ=EreignisTyp.RECONNECT, details={}),
         Ereignis(ts="2026-07-19T20:10:00+00:00", typ=EreignisTyp.RESYNC, details={}),
     ]
-    zeile = _kennzahlen_zeile(LEERES_VERDIKT, leitungs_ereignisse, [])
+    zeile = _kennzahlen_zeile(LEERES_VERDIKT, leitungs_ereignisse)
     assert "2 Reconnect" in zeile
     assert "1 Resync" in zeile
-    assert "keine Ueberwachungsluecke" in zeile
 
 
 def test_kennzahlen_zeile_zaehlt_problem_verdikte_nicht_gruene() -> None:
@@ -1261,24 +1266,8 @@ def test_kennzahlen_zeile_zaehlt_problem_verdikte_nicht_gruene() -> None:
         mehrheitsbild=Ampel.ROT,
         handlungsempfehlung=None,
     )
-    zeile = _kennzahlen_zeile(verdikt, [], [])
+    zeile = _kennzahlen_zeile(verdikt, [])
     assert "1 Problem-Verdikt" in zeile
-
-
-def test_kennzahlen_zeile_zeigt_laengste_ueberwachungsluecke() -> None:
-    luecken = [
-        (
-            datetime(2026, 7, 19, 20, 0, tzinfo=UTC),
-            datetime(2026, 7, 19, 20, 10, tzinfo=UTC),
-        ),
-        (
-            datetime(2026, 7, 19, 22, 0, tzinfo=UTC),
-            datetime(2026, 7, 19, 22, 45, tzinfo=UTC),
-        ),
-    ]
-    zeile = _kennzahlen_zeile(LEERES_VERDIKT, [], luecken)
-    assert "2 Ueberwachungsluecke" in zeile
-    assert "45 Min" in zeile
 
 
 def test_kennzahlen_zeile_erscheint_im_bericht() -> None:
@@ -1299,7 +1288,7 @@ def test_kennzahlen_zeile_erscheint_im_bericht() -> None:
 
 
 def test_kennzahlen_zeile_escaped_html() -> None:
-    zeile = _kennzahlen_zeile(LEERES_VERDIKT, [], [])
+    zeile = _kennzahlen_zeile(LEERES_VERDIKT, [])
     # reine Textzeile, aber Escaping-Pfad soll nicht ueberrascht werden
     assert "<p" in zeile
     assert "</p>" in zeile
