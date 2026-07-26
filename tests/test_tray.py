@@ -522,9 +522,9 @@ def test_bericht_erstellen_enthaelt_zeitzonen_hinweis(tmp_path: Path) -> None:
     pfad = bericht_erstellen(db_pfad, tmp_path / "Desktop", jetzt=_JETZT)
     inhalt = pfad.read_text(encoding="utf-8")
     assert inhalt.count(ZEITZONEN_HINWEIS) == 1
-    # Der Rohdaten-Anhang zeigt bewusst UTC -- muss explizit gekennzeichnet
-    # sein, nicht sich auf den Zeitzonen-Hinweis allein verlassen.
-    assert "(UTC)" in inhalt
+    # Ticket #119: keine UTC-Ausnahme mehr im Bericht -- auch der
+    # Rohdaten-Anhang zeigt inzwischen durchgehend Lokalzeit.
+    assert "(UTC)" not in inhalt
 
 
 def test_bericht_erstellen_trennt_ping_ziele_nicht_vermischt(tmp_path: Path) -> None:
@@ -1003,7 +1003,14 @@ def test_bericht_erstellen_mit_explizitem_zeitraum_ignoriert_30_tage(
         zeitraum=zeitraum,
     )
     inhalt = pfad.read_text(encoding="utf-8")
-    assert "2026-01-01T12:00:00+00:00" in inhalt
+    # Ticket #119: Zeitpunkt wird als Lokalzeit angezeigt, nicht als roher
+    # UTC-ISO-String.
+    erwartet = (
+        datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+        .astimezone()
+        .strftime("%d.%m.%Y %H:%M:%S")
+    )
+    assert erwartet in inhalt
 
 
 # -- Mini-Zeitstrahl (Ticket #62) ---------------------------------------------

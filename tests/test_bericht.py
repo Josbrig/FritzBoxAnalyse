@@ -49,6 +49,12 @@ def _ddmmyyyy_hhmm(utc_zeitpunkt: datetime) -> str:
     return utc_zeitpunkt.astimezone().strftime("%d.%m.%Y %H:%M")
 
 
+def _ddmmyyyy_hhmmss(utc_zeitpunkt: datetime) -> str:
+    """Lokale ``TT.MM.JJJJ HH:MM:SS``-Darstellung (Verdikt-/Rohdaten-Zeitpunkte,
+    Ticket #119)."""
+    return utc_zeitpunkt.astimezone().strftime("%d.%m.%Y %H:%M:%S")
+
+
 def test_maskiere_ip_kuerzt_letztes_oktett() -> None:
     assert maskiere_ip("203.0.113.42") == "203.0.113.xxx"
 
@@ -127,7 +133,9 @@ def test_einzelverdikt_erscheint_in_tabelle() -> None:
     html_text = erzeuge_bericht(verdikt, [], {})
     assert "Leitung/Provider" in html_text
     assert "Testklartext" in html_text
-    assert "2026-07-19T20:00:00+00:00" in html_text
+    # Ticket #119: vorfall_ts wird als Lokalzeit angezeigt, nicht als
+    # roher UTC-ISO-String.
+    assert _ddmmyyyy_hhmmss(datetime(2026, 7, 19, 20, 0, tzinfo=UTC)) in html_text
 
 
 # -- Problembericht-Prinzip: gruene Verdikte zusammenfassen (Ticket #64) ----
@@ -159,7 +167,7 @@ def test_verdikt_tabelle_einzelnes_gruenes_verdikt_bleibt_einzeln() -> None:
         handlungsempfehlung=None,
     )
     html_text = erzeuge_bericht(verdikt, [], {})
-    assert "2026-07-19T20:00:00+00:00" in html_text
+    assert _ddmmyyyy_hhmmss(datetime(2026, 7, 19, 20, 0, tzinfo=UTC)) in html_text
     assert "unauffällig" not in html_text
 
 
@@ -175,10 +183,11 @@ def test_verdikt_tabelle_mehrere_gruene_werden_zusammengefasst() -> None:
     )
     html_text = erzeuge_bericht(verdikt, [], {})
     assert "3× Leitung war stabil" in html_text
-    # Alle drei Zeitpunkte bleiben in der Sammelzeile nachvollziehbar.
-    assert "2026-07-19T20:00:00+00:00" in html_text
-    assert "2026-07-19T21:00:00+00:00" in html_text
-    assert "2026-07-19T22:00:00+00:00" in html_text
+    # Alle drei Zeitpunkte bleiben in der Sammelzeile nachvollziehbar
+    # (Ticket #119: als Lokalzeit).
+    assert _ddmmyyyy_hhmmss(datetime(2026, 7, 19, 20, 0, tzinfo=UTC)) in html_text
+    assert _ddmmyyyy_hhmmss(datetime(2026, 7, 19, 21, 0, tzinfo=UTC)) in html_text
+    assert _ddmmyyyy_hhmmss(datetime(2026, 7, 19, 22, 0, tzinfo=UTC)) in html_text
     # Keine drei einzelnen Tabellenzeilen fuer die gruenen Verdikte.
     assert html_text.count('style="color:#2e7d32"') == 1
 
@@ -338,10 +347,11 @@ def test_rohdaten_grosse_messreihe_wird_als_statistik_zusammengefasst() -> None:
     # einem Tag. Eine volle Tabelle waere unbrauchbar gross -- ab einer
     # Schwelle wird stattdessen eine Statistik (Min/Max/Median/Mittelwert)
     # gezeigt.
+    basis = datetime(2026, 7, 19, 20, 0, tzinfo=UTC)
     messungen = {
         "rtt_ms": [
             Messung(
-                ts=f"2026-07-19T20:{i:02d}:00+00:00",
+                ts=(basis + timedelta(minutes=i)).isoformat(),
                 quelle="ping",
                 metrik="rtt_ms",
                 wert=float(i),
