@@ -53,6 +53,7 @@ __all__ = [
     "Monitor",
     "parse_ping_ausgabe",
     "parse_ping_ausgabe_v6",
+    "prozess_hat_aktive_netzwerkverbindung",
     "prozess_laeuft_in_tasklist",
     "vordergrund_prozess_ermitteln",
 ]
@@ -365,6 +366,62 @@ def _nic_discards_lesen() -> tuple[float, float] | None:
     try:
         return (float(empfangen), float(gesendet))
     except (TypeError, ValueError):
+        return None
+
+
+def prozess_hat_aktive_netzwerkverbindung(pid: int) -> bool | None:
+    """Prueft, ob der Prozess ``pid`` gerade eine aufgebaute
+    TCP-Verbindung haelt (Ticket #114/EPIC #108).
+
+    MACHBARKEITSBEFUND (2026-07-26, siehe Ticket-Notiz fuer die
+    vollstaendige Recherche): eine echte, netzwerkspezifische Bytes/s-Last
+    pro Prozess ist ueber Windows-Bordmittel NICHT zuverlaessig
+    ermittelbar --
+    - ``Get-Counter``-Performance-Counter (Process-Objekt) sind nicht auf
+      jedem System verfuegbar (Perflib kann eingeschraenkt/deaktiviert
+      sein).
+    - ``Win32_PerfFormattedData_PerfProc_Process`` (WMI) liefert nur
+      GESAMT-I/O (Datei + Netzwerk + Pipes zusammen), nicht trennbar nach
+      Netzwerkanteil -- ein disklastiger, aber netzwerkinaktiver Prozess
+      wuerde faelschlich als "netzwerklastig" erkannt.
+
+    Entscheidung (Ruecksprache Joerg, 2026-07-26): statt einer verfaelscht
+    hohen Naeherung wird nur die reine VORHANDENSEIN-Frage beantwortet
+    ("hat dieser Prozess ueberhaupt eine aktive Verbindung?") ueber
+    ``Get-NetTCPConnection`` -- garantiert netzwerkspezifisch, aber ohne
+    Rangfolge/Lastmass. Fuer die automatische Erkennung (Ticket #116)
+    ausreichend, wenn kombiniert mit dem Vordergrundfenster-Kriterium
+    (Ticket #115): das im Vordergrund stehende Programm MIT einer aktiven
+    Netzwerkverbindung ist ein hinreichend belastbares Signal, auch ohne
+    Rangfolge unter mehreren netzwerkaktiven Prozessen.
+
+    Liefert ``None`` bei Fehler/Timeout (PowerShell nicht ausfuehrbar,
+    unerwartete Ausgabe) -- der Aufrufer behandelt das wie "nicht
+    feststellbar", nicht wie "keine Verbindung".
+    """
+    try:
+        ergebnis = subprocess.run(  # noqa: S603 - festes Kommando, shell=False
+            [
+                _system32(r"WindowsPowerShell\v1.0\powershell.exe"),
+                "-NoProfile",
+                "-Command",
+                "(Get-NetTCPConnection -State Established"
+                f" -OwningProcess {pid} -ErrorAction SilentlyContinue"
+                " | Measure-Object).Count",
+            ],
+            capture_output=True,
+            timeout=15,
+            check=False,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    ausgabe = dekodiere_konsolenausgabe(ergebnis.stdout).strip()
+    if not ausgabe:
+        return None
+    try:
+        return int(ausgabe) > 0
+    except ValueError:
         return None
 
 
