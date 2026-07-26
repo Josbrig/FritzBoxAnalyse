@@ -749,21 +749,28 @@ def _statusbericht_knopf_gedrueckt(
 
 
 def anwendungs_marker_statustext(
-    konfiguration: Konfiguration, laeuft: bool | None
+    konfiguration: Konfiguration,
+    laeuft: bool | None,
+    automatisch_erkannt: str | None = None,
 ) -> str:
     """Baut den Statusanzeige-Text (Ticket #113, Akzeptanzkriterium a) --
     reine Funktion, ohne GUI/Datenbankzugriff, dadurch ohne Mocks testbar.
 
-    Modus AUS: neutraler Text ohne Programmnamen. Sonst: konfiguriertes
-    Programm + "laeuft"/"laeuft nicht"-Status, falls ``laeuft`` bekannt
-    ist (``None`` -- z. B. kein Monitor angebunden -- blendet den
-    Live-Status aus, das konfigurierte Programm wird trotzdem gezeigt).
+    Modus AUS: neutraler Text ohne Programmnamen. Modus MANUELL:
+    konfiguriertes Programm + "laeuft"/"laeuft nicht"-Status, falls
+    ``laeuft`` bekannt ist (``None`` -- z. B. kein Monitor angebunden --
+    blendet den Live-Status aus). Modus AUTOMATISCH (Ticket #116):
+    ``automatisch_erkannt`` ist der aktuell erkannte Prozessname (``None``
+    = gerade kein Programm erkannt, z. B. Vordergrundprogramm ohne aktive
+    Netzwerkverbindung).
     """
     modus = konfiguration.anwendungs_marker_modus
     if modus == AnwendungsMarkerModus.AUS:
         return "Anwendungs-Marker: aus"
     if modus == AnwendungsMarkerModus.AUTOMATISCH:
-        return "Anwendungs-Marker: automatisch (Erkennung folgt in Kuerze)"
+        if automatisch_erkannt:
+            return f"Anwendungs-Marker: automatisch erkannt ({automatisch_erkannt})"
+        return "Anwendungs-Marker: automatisch (aktuell kein Programm erkannt)"
     prozessname = konfiguration.anwendungs_prozessname or "(kein Programm gewaehlt)"
     text = f"Anwendungs-Marker: {prozessname}"
     if laeuft is not None:
@@ -1524,6 +1531,7 @@ class HauptFenster:
         programmstart: datetime | None = None,
         bei_periodischem_tick: Callable[[], None] | None = None,
         anwendungs_marker_laeuft: Callable[[], bool] | None = None,
+        anwendungs_marker_automatisch_erkannt: Callable[[], str | None] | None = None,
     ) -> None:
         """``konfiguration``/``bei_erfolgreichem_login`` aktivieren den
         Einloggen-Knopf (Ticket #48) -- ohne sie (Standard ``None``) bleibt
@@ -1569,7 +1577,14 @@ class HauptFenster:
         diesen Hook (Standard ``None``, z. B. in Tests ohne Monitor-
         Anbindung) zeigt die Statusanzeige den konfigurierten Modus/
         Prozessnamen weiterhin an, aber ohne live "laeuft/laeuft nicht"-
-        Information."""
+        Information.
+
+        ``anwendungs_marker_automatisch_erkannt`` (Ticket #116): liefert im
+        Modus AUTOMATISCH den aktuell erkannten Prozessnamen (``Monitor.
+        _sitzung.erkannter_prozessname``, gleiche Architekturbegruendung
+        wie ``anwendungs_marker_laeuft``). Ohne diesen Hook zeigt die
+        Statusanzeige im Automatik-Modus nur "kein Programm erkannt".
+        """
         self._zustand = zustand
         self._db_pfad = db_pfad
         self._konfiguration = konfiguration
@@ -1579,6 +1594,9 @@ class HauptFenster:
         self._programmstart = programmstart
         self._bei_periodischem_tick = bei_periodischem_tick
         self._anwendungs_marker_laeuft = anwendungs_marker_laeuft
+        self._anwendungs_marker_automatisch_erkannt = (
+            anwendungs_marker_automatisch_erkannt
+        )
         self._fenster = tk.Tk()
         self._fenster.title("LeitungsWaechter")
         self._fenster.protocol("WM_DELETE_WINDOW", self._beenden)
@@ -1975,14 +1993,19 @@ class HauptFenster:
         return konfiguration_laden(self._db_pfad.parent).anwendungs_marker_modus
 
     def _anwendungs_marker_status_text(self) -> str:
-        """Baut den Statusanzeige-Text (Ticket #113, Akzeptanzkriterium a)."""
+        """Baut den Statusanzeige-Text (Ticket #113/#116, Akzeptanzkriterium a/e)."""
         konfiguration = konfiguration_laden(self._db_pfad.parent)
         laeuft = (
             self._anwendungs_marker_laeuft()
             if self._anwendungs_marker_laeuft is not None
             else None
         )
-        return anwendungs_marker_statustext(konfiguration, laeuft)
+        automatisch_erkannt = (
+            self._anwendungs_marker_automatisch_erkannt()
+            if self._anwendungs_marker_automatisch_erkannt is not None
+            else None
+        )
+        return anwendungs_marker_statustext(konfiguration, laeuft, automatisch_erkannt)
 
     def _anwendungs_marker_anzeige_aktualisieren(self) -> None:
         """Zeichnet Statuslabel und Ein/Aus-Schalter aus dem aktuellen
