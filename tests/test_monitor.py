@@ -34,7 +34,7 @@ from fritzboxanalyse.fritzbox import (
     FritzboxNichtErreichbar,
     WanZustand,
 )
-from fritzboxanalyse.konfig import Konfiguration
+from fritzboxanalyse.konfig import AnwendungsMarkerModus, Konfiguration
 from fritzboxanalyse.monitor import (
     Monitor,
     _dns_aufloesungszeit_ms,
@@ -163,6 +163,7 @@ def _konfiguration(tmp_path: Path) -> Konfiguration:
         anwendungs_prozessname="Nichtvorhanden.exe",
         ping_ziele_wan=(),
         datenverzeichnis=tmp_path,
+        anwendungs_marker_modus=AnwendungsMarkerModus.MANUELL,
     )
 
 
@@ -490,11 +491,11 @@ def test_stoerungsverdacht_entsteht_auch_ohne_aktive_sitzung(
     assert gefunden, "Kein STOERUNG_VERMUTET-Ereignis ohne aktive Sitzung entstanden"
 
 
-def test_anwendungs_marker_thread_startet_nur_mit_konfiguriertem_prozessnamen(
+def test_anwendungs_marker_thread_startet_nicht_im_modus_aus(
     tmp_path: Path,
 ) -> None:
-    # Der Anwendungs-Marker (§5.3) ist optional: ohne konfigurierten
-    # Prozessnamen darf kein dritter Thread entstehen -- die durchgehende
+    # Der Anwendungs-Marker (§5.3, Modus seit Ticket #109) ist optional: im
+    # Modus AUS darf kein dritter Thread entstehen -- die durchgehende
     # Leitungsueberwachung (FritzBox/Ping) laeuft unabhaengig davon.
     ohne_anwendung = Konfiguration(
         fritzbox_adresse="fritz.box",
@@ -503,6 +504,7 @@ def test_anwendungs_marker_thread_startet_nur_mit_konfiguriertem_prozessnamen(
         anwendungs_prozessname="",
         ping_ziele_wan=(),
         datenverzeichnis=tmp_path,
+        anwendungs_marker_modus=AnwendungsMarkerModus.AUS,
     )
     monitor = Monitor(ohne_anwendung, _FakeZugriffImmerErfolgreich())
     try:
@@ -513,7 +515,7 @@ def test_anwendungs_marker_thread_startet_nur_mit_konfiguriertem_prozessnamen(
         monitor.stoppen()
 
 
-def test_anwendungs_marker_thread_startet_mit_konfiguriertem_prozessnamen(
+def test_anwendungs_marker_thread_startet_im_modus_manuell(
     tmp_path: Path,
 ) -> None:
     mit_anwendung = _konfiguration(tmp_path)
@@ -524,6 +526,33 @@ def test_anwendungs_marker_thread_startet_mit_konfiguriertem_prozessnamen(
         assert namen == {
             "fritzbox", "ping", "fritzboxlog", "system", "anwendungsmarker"
         }
+    finally:
+        monitor.stoppen()
+
+
+def test_anwendungs_marker_thread_startet_im_modus_automatisch_als_platzhalter(
+    tmp_path: Path,
+) -> None:
+    # Ticket #109: der Modus AUTOMATISCH ist bereits waehlbar, die
+    # eigentliche Erkennungslogik folgt erst in #114-#116 -- der Thread
+    # startet, laeuft aber wartend leer (keine Sitzung, kein Absturz).
+    automatisch = Konfiguration(
+        fritzbox_adresse="fritz.box",
+        fritzbox_fallback_adresse="192.168.178.1",
+        fritzbox_benutzer="test",
+        anwendungs_prozessname="",
+        ping_ziele_wan=(),
+        datenverzeichnis=tmp_path,
+        anwendungs_marker_modus=AnwendungsMarkerModus.AUTOMATISCH,
+    )
+    monitor = Monitor(automatisch, _FakeZugriffImmerErfolgreich())
+    try:
+        monitor.starten()
+        namen = {t.name for t in monitor._threads}  # noqa: SLF001
+        assert namen == {
+            "fritzbox", "ping", "fritzboxlog", "system", "anwendungsmarker"
+        }
+        assert monitor._sitzung.sitzung_id is None  # noqa: SLF001
     finally:
         monitor.stoppen()
 

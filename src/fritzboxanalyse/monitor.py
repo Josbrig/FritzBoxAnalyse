@@ -2,9 +2,10 @@
 
 Zwei durchgehende Threads (FritzBox-Poll 10 s, Ping-Monitor 2 s, drei Ziele)
 plus ein optionaler dritter Thread fuer den Anwendungs-Marker (30 s, nur
-aktiv, wenn ein Prozessname konfiguriert ist). Jeder Thread haelt seine
-eigene SQLite-Verbindung (WAL-Modus erlaubt parallele Schreiber); beendet
-wird ueber ein gemeinsames Stop-Event.
+aktiv, wenn der Modus ungleich AUS ist -- Ticket #109,
+:class:`~fritzboxanalyse.konfig.AnwendungsMarkerModus`). Jeder Thread
+haelt seine eigene SQLite-Verbindung (WAL-Modus erlaubt parallele
+Schreiber); beendet wird ueber ein gemeinsames Stop-Event.
 
 Ping laeuft ueber ``ping.exe`` (keine Adminrechte noetig, §5.2). Das
 Parsing ist lokalisierungsfest: eine gueltige Echo-Antwort wird am
@@ -38,7 +39,7 @@ from fritzboxanalyse.fritzbox import (
     FritzboxRechteFehlt,
     FritzboxZugriff,
 )
-from fritzboxanalyse.konfig import Konfiguration
+from fritzboxanalyse.konfig import AnwendungsMarkerModus, Konfiguration
 from fritzboxanalyse.speicher import EreignisTyp, Speicher
 
 __all__ = [
@@ -883,10 +884,11 @@ class Monitor:
                 target=self._system_schleife, name="system", daemon=True
             ),
         ]
-        # Anwendungs-Marker (§5.3) ist optional: ohne konfigurierten
-        # Prozessnamen entfaellt der Thread ersatzlos, die durchgehende
+        # Anwendungs-Marker (§5.3, Modus seit Ticket #109) ist optional: im
+        # Modus AUS entfaellt der Thread ersatzlos, die durchgehende
         # Leitungsueberwachung (FritzBox/Ping) ist davon unberuehrt.
-        if self._konfiguration.anwendungs_prozessname:
+        marker_modus = self._konfiguration.anwendungs_marker_modus
+        if marker_modus != AnwendungsMarkerModus.AUS:
             self._threads.append(
                 threading.Thread(
                     target=self._anwendungs_schleife,
@@ -900,7 +902,7 @@ class Monitor:
             "Monitor gestartet (FritzBox %s s, Ping %s s, Anwendungs-Marker: %s)",
             FRITZBOX_POLL_INTERVALL_S,
             PING_INTERVALL_S,
-            self._konfiguration.anwendungs_prozessname or "aus",
+            marker_modus.value,
         )
 
     def stoppen(self) -> None:
@@ -1325,6 +1327,17 @@ class Monitor:
                         )
 
     def _anwendungs_schleife(self) -> None:
+        modus = self._konfiguration.anwendungs_marker_modus
+        if modus == AnwendungsMarkerModus.AUTOMATISCH:
+            # Platzhalter (Ticket #109): die automatische Erkennung
+            # (Netzwerklast + Vordergrundfenster) folgt in den Tickets
+            # #114-#116. Der Thread laeuft bewusst leer/wartend, statt gar
+            # nicht gestartet zu werden -- so ist der Modus bereits jetzt
+            # ohne Programmneustart durchgaengig waehlbar, ohne dass hier
+            # eine Schein-Ueberwachung vorgetaeuscht wird.
+            while self._warten(ANWENDUNG_POLL_INTERVALL_S):
+                pass
+            return
         prozessname = self._konfiguration.anwendungs_prozessname
         with Speicher(self._konfiguration.db_pfad) as speicher:
             while self._warten(ANWENDUNG_POLL_INTERVALL_S):

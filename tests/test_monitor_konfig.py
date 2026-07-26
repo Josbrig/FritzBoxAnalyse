@@ -5,7 +5,11 @@ from pathlib import Path
 import pytest
 
 from fritzboxanalyse import konfig
-from fritzboxanalyse.konfig import KonfigFehler, konfiguration_laden
+from fritzboxanalyse.konfig import (
+    AnwendungsMarkerModus,
+    KonfigFehler,
+    konfiguration_laden,
+)
 from fritzboxanalyse.monitor import (
     parse_ping_ausgabe,
     prozess_laeuft_in_tasklist,
@@ -104,6 +108,85 @@ def test_konfiguration_liest_alte_spiel_sektion_abwaertskompatibel(
     )
     k = konfiguration_laden(datenverzeichnis=tmp_path)
     assert k.anwendungs_prozessname == "Altbestand.exe"
+
+
+# -- Anwendungs-Marker-Modus (Ticket #109) -----------------------------------
+
+
+def test_konfiguration_default_modus_ist_aus(tmp_path: Path) -> None:
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    assert k.anwendungs_marker_modus == AnwendungsMarkerModus.AUS
+
+
+def test_konfiguration_liest_expliziten_modus(tmp_path: Path) -> None:
+    (tmp_path / "konfig.ini").write_text(
+        "[fritzbox]\nadresse = fritz.box\n"
+        "[anwendung]\nprozessname = Spiel.exe\nmodus = manuell\n",
+        encoding="utf-8",
+    )
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    assert k.anwendungs_marker_modus == AnwendungsMarkerModus.MANUELL
+    assert k.anwendungs_prozessname == "Spiel.exe"
+
+
+def test_konfiguration_liest_modus_automatisch(tmp_path: Path) -> None:
+    (tmp_path / "konfig.ini").write_text(
+        "[fritzbox]\nadresse = fritz.box\n"
+        "[anwendung]\nmodus = automatisch\n",
+        encoding="utf-8",
+    )
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    assert k.anwendungs_marker_modus == AnwendungsMarkerModus.AUTOMATISCH
+
+
+def test_konfiguration_migriert_alten_bestand_mit_prozessname_zu_manuell(
+    tmp_path: Path,
+) -> None:
+    # Aeltere INI (vor Ticket #109) kennt kein modus-Feld -- ein bereits
+    # aktiver Prozessname muss weiterhin als aktiver Marker gelten, das
+    # Verhalten darf sich beim Umstieg nicht stillschweigend aendern.
+    (tmp_path / "konfig.ini").write_text(
+        "[fritzbox]\nadresse = fritz.box\n"
+        "[anwendung]\nprozessname = Altbestand.exe\n",
+        encoding="utf-8",
+    )
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    assert k.anwendungs_marker_modus == AnwendungsMarkerModus.MANUELL
+    assert k.anwendungs_prozessname == "Altbestand.exe"
+
+
+def test_konfiguration_migriert_alten_bestand_ohne_prozessname_zu_aus(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "konfig.ini").write_text(
+        "[fritzbox]\nadresse = fritz.box\n[anwendung]\nprozessname = \n",
+        encoding="utf-8",
+    )
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    assert k.anwendungs_marker_modus == AnwendungsMarkerModus.AUS
+
+
+def test_konfiguration_unbekannter_modus_faellt_auf_migrationslogik_zurueck(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "konfig.ini").write_text(
+        "[fritzbox]\nadresse = fritz.box\n"
+        "[anwendung]\nprozessname = X.exe\nmodus = quatsch\n",
+        encoding="utf-8",
+    )
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    # Kein Absturz, kein stiller Datenverlust: faellt auf denselben Pfad
+    # wie ein fehlendes modus-Feld zurueck.
+    assert k.anwendungs_marker_modus == AnwendungsMarkerModus.MANUELL
+
+
+def test_konfiguration_modus_roundtrip_ueber_neu_schreiben(tmp_path: Path) -> None:
+    # Erstanlage (kein modus-Feld vorhanden) schreibt den Default-Modus
+    # explizit in die neu erzeugte INI.
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    assert k.anwendungs_marker_modus == AnwendungsMarkerModus.AUS
+    inhalt = (tmp_path / "konfig.ini").read_text(encoding="utf-8")
+    assert "modus = aus" in inhalt
 
 
 def test_defekte_ini_meldet_konfigfehler(tmp_path: Path) -> None:
