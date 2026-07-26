@@ -492,7 +492,9 @@ könnte ein Betrachter die Menge an internen Prozessdetails missverstehen.
 
 Details, Unterteilung in Arbeitspakete und juristische Prüfung: siehe
 EPIC-Ticket „Veröffentlichung als Redmine/GitLab-Autonomie-Demonstration"
-(Redmine, Meilenstein M11) und dessen Kind-Tickets.
+(Redmine #127, Meilenstein M11) und dessen Kind-Tickets. Technisches
+Umsetzungskonzept (Seitenstruktur, Generatorskript, Mermaid-Eignung):
+[`KONZEPT_Wiki-Autonomie-Demonstration.md`](KONZEPT_Wiki-Autonomie-Demonstration.md).
 
 ---
 
