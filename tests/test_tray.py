@@ -13,7 +13,12 @@ from fritzboxanalyse.fritzbox import (
     FritzboxZugangVerweigert,
     FritzboxZugriff,
 )
-from fritzboxanalyse.konfig import Konfiguration
+from fritzboxanalyse.konfig import (
+    AnwendungsMarkerModus,
+    Konfiguration,
+    anwendungs_marker_speichern,
+    konfiguration_laden,
+)
 from fritzboxanalyse.speicher import EreignisTyp, Speicher
 from fritzboxanalyse.tray import (  # noqa: PLC2701 (Testzugriff auf Modul-Internes)
     AUFFAELLIGKEIT_FENSTER_S,
@@ -27,6 +32,7 @@ from fritzboxanalyse.tray import (  # noqa: PLC2701 (Testzugriff auf Modul-Inter
     LoginZustand,
     TrayIcon,
     TrayZustand,
+    _anwendungs_marker_pfad_dialog,
     _bericht_knopf_gedrueckt,
     _icon_bild,
     _mini_zeitstrahl_farbe,
@@ -34,6 +40,7 @@ from fritzboxanalyse.tray import (  # noqa: PLC2701 (Testzugriff auf Modul-Inter
     _neue_ereignisse_seit,
     _statusbericht_knopf_gedrueckt,
     _zeilen_mit_datumstrennzeilen,
+    anwendungs_marker_pfad_uebernehmen,
     bericht_erstellen,
     statusbericht_erstellen,
     stoerung_markieren,
@@ -759,6 +766,56 @@ def test_statusbericht_knopf_gedrueckt_fehler_wird_nicht_propagiert(
         kaputter_pfad, ziel_verzeichnis=lambda: tmp_path, oeffnen=oeffner
     )
     assert oeffner.aufgerufen_mit == []
+
+
+# -- Anwendungs-Marker: Pfad-Dialog (Ticket #110, EPIC #108) -----------------
+
+
+def test_anwendungs_marker_pfad_uebernehmen_speichert_manuellen_modus(
+    tmp_path: Path,
+) -> None:
+    prozessname = anwendungs_marker_pfad_uebernehmen(
+        tmp_path, r"C:\Spiele\Beispielspiel.exe"
+    )
+    assert prozessname == "Beispielspiel.exe"
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    assert k.anwendungs_marker_modus == AnwendungsMarkerModus.MANUELL
+    assert k.anwendungs_prozessname == "Beispielspiel.exe"
+
+
+def test_anwendungs_marker_pfad_uebernehmen_leerer_pfad_aendert_nichts(
+    tmp_path: Path,
+) -> None:
+    # filedialog.askopenfilename liefert bei Abbruch einen leeren String.
+    anwendungs_marker_speichern(
+        tmp_path, AnwendungsMarkerModus.MANUELL, "Vorher.exe"
+    )
+    ergebnis = anwendungs_marker_pfad_uebernehmen(tmp_path, "")
+    assert ergebnis == ""
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    assert k.anwendungs_prozessname == "Vorher.exe"
+
+
+def test_anwendungs_marker_pfad_dialog_uebernimmt_dialog_auswahl(
+    tmp_path: Path,
+) -> None:
+    def _fake_dialog(**kwargs: object) -> str:
+        assert kwargs["filetypes"] == [
+            ("Programme", "*.exe"), ("Alle Dateien", "*.*")
+        ]
+        return r"C:\Programme\Notiz.exe"
+
+    prozessname = _anwendungs_marker_pfad_dialog(tmp_path, dialog=_fake_dialog)
+    assert prozessname == "Notiz.exe"
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    assert k.anwendungs_prozessname == "Notiz.exe"
+
+
+def test_anwendungs_marker_pfad_dialog_abbruch_liefert_leeren_string(
+    tmp_path: Path,
+) -> None:
+    prozessname = _anwendungs_marker_pfad_dialog(tmp_path, dialog=lambda **_: "")
+    assert prozessname == ""
 
 
 # -- TrayIcon.versuchen_zu_starten()/stoppen() (Ticket #47) -----------------

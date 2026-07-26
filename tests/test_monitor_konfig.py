@@ -8,7 +8,9 @@ from fritzboxanalyse import konfig
 from fritzboxanalyse.konfig import (
     AnwendungsMarkerModus,
     KonfigFehler,
+    anwendungs_marker_speichern,
     konfiguration_laden,
+    pfad_zu_prozessname,
 )
 from fritzboxanalyse.monitor import (
     parse_ping_ausgabe,
@@ -187,6 +189,58 @@ def test_konfiguration_modus_roundtrip_ueber_neu_schreiben(tmp_path: Path) -> No
     assert k.anwendungs_marker_modus == AnwendungsMarkerModus.AUS
     inhalt = (tmp_path / "konfig.ini").read_text(encoding="utf-8")
     assert "modus = aus" in inhalt
+
+
+# -- Pfad-zu-Prozessname und anwendungs_marker_speichern (Ticket #110) -------
+
+
+def test_pfad_zu_prozessname_extrahiert_dateinamen() -> None:
+    assert pfad_zu_prozessname(r"C:\Spiele\Beispielspiel.exe") == "Beispielspiel.exe"
+
+
+def test_pfad_zu_prozessname_mit_bereits_reinem_namen() -> None:
+    assert pfad_zu_prozessname("notepad.exe") == "notepad.exe"
+
+
+def test_pfad_zu_prozessname_mit_leerzeichen_im_pfad() -> None:
+    pfad = r"C:\Program Files\Firma XY\Anwendung Name.exe"
+    assert pfad_zu_prozessname(pfad) == "Anwendung Name.exe"
+
+
+def test_anwendungs_marker_speichern_neue_ini(tmp_path: Path) -> None:
+    anwendungs_marker_speichern(
+        tmp_path, AnwendungsMarkerModus.MANUELL, "Spiel.exe"
+    )
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    assert k.anwendungs_marker_modus == AnwendungsMarkerModus.MANUELL
+    assert k.anwendungs_prozessname == "Spiel.exe"
+
+
+def test_anwendungs_marker_speichern_ueberschreibt_bestehenden_wert(
+    tmp_path: Path,
+) -> None:
+    anwendungs_marker_speichern(
+        tmp_path, AnwendungsMarkerModus.MANUELL, "Erstes.exe"
+    )
+    anwendungs_marker_speichern(
+        tmp_path, AnwendungsMarkerModus.MANUELL, "Zweites.exe"
+    )
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    assert k.anwendungs_prozessname == "Zweites.exe"
+
+
+def test_anwendungs_marker_speichern_laesst_fritzbox_sektion_unberuehrt(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "konfig.ini").write_text(
+        "[fritzbox]\nadresse = 192.168.10.1\nbenutzer = messuser\n",
+        encoding="utf-8",
+    )
+    anwendungs_marker_speichern(tmp_path, AnwendungsMarkerModus.AUS)
+    k = konfiguration_laden(datenverzeichnis=tmp_path)
+    assert k.fritzbox_adresse == "192.168.10.1"
+    assert k.fritzbox_benutzer == "messuser"
+    assert k.anwendungs_marker_modus == AnwendungsMarkerModus.AUS
 
 
 def test_defekte_ini_meldet_konfigfehler(tmp_path: Path) -> None:

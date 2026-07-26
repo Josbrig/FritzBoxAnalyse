@@ -44,7 +44,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
-from tkinter import messagebox
+from tkinter import filedialog, messagebox
 from typing import Final
 
 import pystray
@@ -64,7 +64,13 @@ from fritzboxanalyse.fritzbox import (
     FritzboxZugriff,
     verbinden_mit_fallback,
 )
-from fritzboxanalyse.konfig import Konfiguration, passwort_lesen
+from fritzboxanalyse.konfig import (
+    AnwendungsMarkerModus,
+    Konfiguration,
+    anwendungs_marker_speichern,
+    passwort_lesen,
+    pfad_zu_prozessname,
+)
 from fritzboxanalyse.korrelation import korrelieren
 from fritzboxanalyse.speicher import EreignisTyp, Messung, Sitzung, Speicher
 from fritzboxanalyse.statusbericht import (
@@ -85,6 +91,7 @@ __all__ = [
     "LoginZustand",
     "TrayIcon",
     "TrayZustand",
+    "anwendungs_marker_pfad_uebernehmen",
     "bericht_erstellen",
     "statusbericht_erstellen",
     "stoerung_markieren",
@@ -736,6 +743,49 @@ def _statusbericht_knopf_gedrueckt(
             )
     except Exception:
         logger.exception("Statusbericht-Erstellung fehlgeschlagen")
+
+
+def anwendungs_marker_pfad_uebernehmen(datenverzeichnis: Path, pfad: str) -> str:
+    """Uebernimmt einen vom Nutzer ausgewaehlten Programmpfad als manuellen
+    Anwendungs-Marker (Ticket #110/EPIC #108) -- reine Speicherlogik ohne
+    Dateidialog-Abhaengigkeit, dadurch ohne GUI/Mocks testbar.
+
+    Leitet aus dem vollen Pfad den fuer die tasklist-Erkennung noetigen
+    Prozessnamen ab (:func:`~fritzboxanalyse.konfig.pfad_zu_prozessname`),
+    speichert Modus MANUELL + Prozessname in der INI und liefert den
+    abgeleiteten Prozessnamen zurueck (fuer eine GUI-Rueckmeldung an den
+    Nutzer, z. B. in der Statusanzeige aus Ticket #113).
+
+    ``pfad`` leer oder nur Whitespace: kein Speichervorgang (Nutzer hat den
+    Dialog abgebrochen, dann liefert ``filedialog.askopenfilename`` einen
+    leeren String) -- liefert in diesem Fall einen leeren String zurueck,
+    OHNE die bestehende Konfiguration zu veraendern.
+    """
+    if not pfad.strip():
+        return ""
+    prozessname = pfad_zu_prozessname(pfad)
+    anwendungs_marker_speichern(
+        datenverzeichnis, AnwendungsMarkerModus.MANUELL, prozessname
+    )
+    return prozessname
+
+
+def _anwendungs_marker_pfad_dialog(
+    datenverzeichnis: Path,
+    dialog: Callable[..., str] = filedialog.askopenfilename,
+) -> str:
+    """GUI-Anbindung des Pfad-Dialogs (Ticket #110): oeffnet den
+    Datei-Auswahl-Dialog (gefiltert auf .exe) und uebernimmt die Auswahl.
+
+    ``dialog`` ist injizierbar fuer Tests (echter ``askopenfilename``
+    oeffnet ein modales Windows-Fenster, im Unit-Test nicht sinnvoll).
+    Liefert den abgeleiteten Prozessnamen zurueck (leer bei Abbruch).
+    """
+    pfad = dialog(
+        title="Programm auswaehlen",
+        filetypes=[("Programme", "*.exe"), ("Alle Dateien", "*.*")],
+    )
+    return anwendungs_marker_pfad_uebernehmen(datenverzeichnis, pfad)
 
 
 class BerichtZeitraumModus(StrEnum):
@@ -1440,6 +1490,13 @@ class HauptFenster:
             padx=12,
             pady=8,
         ).pack(pady=(0, 12))
+        tk.Button(
+            rahmen,
+            text="Anwendungs-Marker: Programm auswaehlen...",
+            command=self._anwendungs_marker_pfad_waehlen,
+            padx=12,
+            pady=4,
+        ).pack(pady=(0, 12))
         if bei_reset_angefordert is not None:
             tk.Button(
                 rahmen,
@@ -1698,6 +1755,23 @@ class HauptFenster:
         da eine praeventive Grundqualitaets-Einschaetzung keinen vom
         Nutzer gewaehlten Zeitfenster-Fokus braucht."""
         _statusbericht_knopf_gedrueckt(self._db_pfad)
+
+    def _anwendungs_marker_pfad_waehlen(self) -> None:
+        """Oeffnet den Datei-Auswahl-Dialog fuer den manuellen
+        Anwendungs-Marker (Ticket #110) und speichert die Auswahl.
+
+        Nutzt ``self._db_pfad.parent`` als Datenverzeichnis statt
+        ``self._konfiguration.datenverzeichnis`` -- der Anwendungs-Marker
+        ist unabhaengig vom FritzBox-Login nutzbar, ``self._konfiguration``
+        kann ``None`` sein (kein Login), ``self._db_pfad`` ist dagegen
+        immer gesetzt.
+        """
+        prozessname = _anwendungs_marker_pfad_dialog(self._db_pfad.parent)
+        if prozessname:
+            messagebox.showinfo(
+                "Anwendungs-Marker",
+                f"Wird ab jetzt ueberwacht: {prozessname}",
+            )
 
     def _aktualisieren_periodisch(self) -> None:
         """Aktualisiert Ampel-Satz, Benutzer-Label und Ereignisliste, plant
