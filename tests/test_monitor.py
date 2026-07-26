@@ -50,6 +50,7 @@ from fritzboxanalyse.monitor import (
     _windows_netzwerk_events_lesen,
     _wlan_signal_lesen,
     parse_ping_ausgabe_v6,
+    vordergrund_prozess_ermitteln,
 )
 from fritzboxanalyse.speicher import EreignisTyp, Speicher
 
@@ -568,6 +569,96 @@ def test_anwendungs_marker_thread_startet_im_modus_automatisch_als_platzhalter(
         assert monitor._sitzung.sitzung_id is None  # noqa: SLF001
     finally:
         monitor.stoppen()
+
+
+# -- Vordergrundfenster-Ermittlung (Ticket #115, EPIC #108) -----------------
+
+
+class _FakeUser32:
+    """Gemockte user32-Aufrufe fuer vordergrund_prozess_ermitteln()."""
+
+    def __init__(self, hwnd: int, pid: int) -> None:
+        self._hwnd = hwnd
+        self._pid = pid
+
+    def GetForegroundWindow(self) -> int:  # noqa: N802 - WinAPI-Name
+        return self._hwnd
+
+    def GetWindowThreadProcessId(self, hwnd: int, pid_out: object) -> int:  # noqa: N802
+        pid_out._obj.value = self._pid  # type: ignore[attr-defined]
+        return 1
+
+
+class _FakeKernel32:
+    """Gemockte kernel32-Aufrufe fuer vordergrund_prozess_ermitteln()."""
+
+    def __init__(
+        self, handle: int, bildpfad: str = r"C:\Spiele\Beispielspiel.exe"
+    ) -> None:
+        self._handle = handle
+        self._bildpfad = bildpfad
+        self.geschlossen_mit: list[int] = []
+
+    def OpenProcess(self, zugriff: int, vererben: bool, pid: int) -> int:  # noqa: N802
+        return self._handle
+
+    def QueryFullProcessImageNameW(  # noqa: N802
+        self, handle: int, flags: int, puffer: object, groesse: object
+    ) -> int:
+        if not self._handle:
+            return 0
+        puffer.value = self._bildpfad  # type: ignore[attr-defined]
+        return 1
+
+    def CloseHandle(self, handle: int) -> int:  # noqa: N802
+        self.geschlossen_mit.append(handle)
+        return 1
+
+
+def test_vordergrund_prozess_ermitteln_liefert_dateinamen(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul.ctypes.windll, "user32", _FakeUser32(hwnd=42, pid=1234)
+    )
+    fake_kernel32 = _FakeKernel32(handle=99)
+    monkeypatch.setattr(monitor_modul.ctypes.windll, "kernel32", fake_kernel32)
+    ergebnis = vordergrund_prozess_ermitteln(eigene_pid=1)
+    assert ergebnis == "Beispielspiel.exe"
+    assert fake_kernel32.geschlossen_mit == [99]
+
+
+def test_vordergrund_prozess_ermitteln_schliesst_eigenes_programm_aus(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul.ctypes.windll, "user32", _FakeUser32(hwnd=42, pid=1234)
+    )
+    ergebnis = vordergrund_prozess_ermitteln(eigene_pid=1234)
+    assert ergebnis is None
+
+
+def test_vordergrund_prozess_ermitteln_kein_vordergrundfenster(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul.ctypes.windll, "user32", _FakeUser32(hwnd=0, pid=0)
+    )
+    ergebnis = vordergrund_prozess_ermitteln(eigene_pid=1)
+    assert ergebnis is None
+
+
+def test_vordergrund_prozess_ermitteln_openprocess_fehlschlag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        monitor_modul.ctypes.windll, "user32", _FakeUser32(hwnd=42, pid=1234)
+    )
+    monkeypatch.setattr(
+        monitor_modul.ctypes.windll, "kernel32", _FakeKernel32(handle=0)
+    )
+    ergebnis = vordergrund_prozess_ermitteln(eigene_pid=1)
+    assert ergebnis is None
 
 
 def test_tote_threads_werden_einmalig_geloggt(
