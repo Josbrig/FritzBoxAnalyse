@@ -1,7 +1,7 @@
 # FritzBox-Leitungsdiagnose – Konzept
 
 **Arbeitstitel:** LeitungsWächter (endgültiger Name offen)
-**Stand:** 2026-07-25 (v2.11 — §5.4/§5.5: Störungs-Marker sind rein visuelle Annotation, Leitungsbewertung läuft durchgehend und markerunabhängig; Zuordnung Ping-Verlust↔Reconnect über die zurückgerechnete FritzBox-Uptime statt über einen gerätespezifisch kalibrierten Zeitschwellwert; siehe Docs/Bericht_2026-07-25_Ticket94-Architekturklaerung.md)
+**Stand:** 2026-07-26 (v2.12 — §5.6 neu: ereignisunabhängiger Status- und Qualitätsbericht als zweiter, eigenständiger Berichtstyp neben dem Störungsbericht — praeventive Einschätzung der Grundqualität (SNR-Marge, Sync-Rate-Reserve, Fehlerzähler-Trend, Latenzpfad) mit Alltagssprache-Empfehlungen, bewusst OHNE Anleitung zu einer FritzBox-Konfigurationsänderung; siehe EPIC #120)
 **Zweck dieses Dokuments:** Vollständige Vorgabe für die Implementierung durch einen Agenten. Alle Entscheidungen, die der Implementierer nicht selbst treffen soll, stehen hier. Offene Punkte sind am Ende gesammelt.
 
 ---
@@ -49,6 +49,7 @@ Der Nutzer ist ein **technischer Laie** ohne Interesse an Netzwerktechnik. Darau
 - Störungs-Marker zur manuellen Zeitstempelung eines beobachteten Problems – **rein visueller Hinweis im Bericht, ohne Einfluss auf die Bewertung** (§5.4).
 - **Durchgehende, markerunabhängige Bewertung** aller Leitungs-Ereignisse mit klarem Verdikt (§5.5).
 - HTML-Bericht (Zeitstrahl + Verdikt + Rohdaten-Anhang), erzeugbar per Knopfdruck.
+- **Ereignisunabhängiger Status- und Qualitätsbericht** (§5.6, ab v2.12): eine zweite, eigenständige Berichtsart neben dem Störungsbericht — praeventive Einschätzung der Grundqualität der Leitung, jederzeit per eigenem Knopf abrufbar, unabhängig davon, ob gerade ein Störungsverdacht vorliegt.
 - Autostart mit Windows (opt-in im Assistenten, Standard: an).
 
 ### 3.2 Ausdrücklich NICHT in Version 1
@@ -147,6 +148,22 @@ abriss_zeitpunkt = poll_zeitpunkt − uptime_nachher_s
 
 Das **Gesamt-Verdikt** des Berichts aggregiert alle Vorfall-Abschnitte des Auswertungszeitraums (Mehrheitsbild + Auflistung der Einzelfälle, mit Marker-Annotation an den jeweiligen Zeitpunkten, sofern vorhanden). Ab drei gleichlautenden Einzel-Verdikten formuliert der Bericht eine konkrete Handlungsempfehlung (Textbausteine für die Störungsmeldung beim Provider inklusive Ereignisliste; bzw. NAT-/Gegenstellen-Checkliste).
 
+### 5.6 Ereignisunabhängiger Status- und Qualitätsbericht (neu v2.12)
+
+**Grundsatz (Vorgabe Jörg, 2026-07-26, EPIC #120; Anlass: Rückfrage zu den FritzBox-eigenen Menüpunkten „Übersicht/DSL/Spektrum/Statistik/Störsicherheit"):** Zusätzlich zur ereignisgetriebenen Störungsdiagnose (§1, §5.5 — „fällt die Verbindung zu einem beobachteten Zeitpunkt tatsächlich aus?") soll das Tool auf Wunsch eine **präventive, vom Auftreten eines konkreten Vorfalls unabhängige** Einschätzung der grundsätzlichen Leitungsqualität liefern — samt einer laienverständlichen Empfehlung, was auffällig ist.
+
+**Klare Trennung von der Störungsdiagnose:** Dieser Bericht ist ein **eigener, zweiter Berichtstyp** (eigene Datei `Statusbericht_JJJJ-MM-TT.html`, eigener Knopf im Hauptfenster, eigene Bewertungslogik) — keine Erweiterung des bestehenden Störungsberichts und keine Vermischung mit dessen ereignisgetriebener Verdikt-Logik (§5.5). Beide Berichte beantworten unterschiedliche Fragen: „ist gerade/war kürzlich etwas ausgefallen?" (Störungsbericht) vs. „wie ist die Leitung grundsätzlich einzuschätzen, unabhängig von akuten Vorfällen?" (Statusbericht).
+
+**Bewertete Kennwerte** (alle bereits vom Tool über TR-064 gelesen, keine neuen Systemzugriffe):
+- **Störabstand-Marge (SNR), Downstream und Upstream:** dreistufig bewertet (komfortabel/grenzwertig/kritisch), Schwellwerte an öffentlich dokumentierten DSL-Praxisrichtwerten orientiert.
+- **Sync-Rate-Reserve:** Abstand der aktuellen Sync-Rate zur von der Leitung als maximal möglich gemeldeten Rate — bewusst OHNE Ursachenzuschreibung (kann Leitungsproblem oder bewusste Providerdrosselung sein, beides ist von hier aus nicht unterscheidbar).
+- **CRC-/FEC-Fehlerzähler-Trend:** Fehlerrate pro Stunde über den gesamten Aufzeichnungszeitraum (nicht nur akute Bursts wie in §5.1/§5.2), FEC-Anstieg als separater Frühwarn-Hinweis.
+- **Latenzpfad (Fast/Interleaved):** rein informativ, keine Ampel-Bewertung — eine bewusste Provider-Einstellung, kein Qualitätsmangel.
+
+**Was der Menüpunkt „Spektrum" und „Störsicherheit" betrifft:** Spektrale Rauschabstand-Kurven sind über TR-064 nicht erreichbar (nur über die vom Konzept bewusst gemiedene Weboberfläche) und bleiben daher außerhalb des Funktionsumfangs. „Störsicherheit"/Interleaving ist eine *Einstellung*, kein Lesewert — das Tool bleibt strikt lesend (§4, Docs/SICHERHEIT_Was_das_Tool_mit_Ihrem_Netz_macht.md).
+
+**Verbindliche Abgrenzung — keine Handlungsanleitung:** Die Empfehlungstexte dürfen **niemals** zu einer konkreten FritzBox-Konfigurationsänderung anleiten (kein „stellen Sie X auf Y um"). Eine Konfigurationsänderung ist eine aktive Maßnahme an der Leitung und bewusst außerhalb des Diagnose-Scopes (vgl. die bereits bestehende Abgrenzung bei DSL-Störsicherheit/Interleaving-Anpassung im Methodenkatalog). Erlaubt ist ausschließlich: Einordnung des Befunds in Alltagssprache + ggf. der Hinweis, dass eine Meldung mit den ermittelten Werten beim Internetanbieter helfen kann — analog zur bestehenden Formulierung bei einem Stoerungsverdikt in §5.5.
+
 ---
 
 ## 6. UX im Detail
@@ -166,6 +183,7 @@ Das **Gesamt-Verdikt** des Berichts aggregiert alle Vorfall-Abschnitte des Auswe
 ### 6.3 Bericht
 
 - Knopf „Bericht erstellen" → HTML-Datei auf dem Desktop (`Leitungsbericht_JJJJ-MM-TT.html`), öffnet sich direkt im Browser.
+- **Zweiter, eigenständiger Knopf „Status- und Qualitätsbericht erstellen"** (ab v2.12, §5.6) → eigene HTML-Datei (`Statusbericht_JJJJ-MM-TT.html`), ebenfalls Desktop, ebenfalls direkt im Browser geöffnet. Bewusst getrennt vom Störungsbericht-Knopf, damit der Nutzer klar zwischen akuter Diagnose und präventiver Einschätzung wählt.
 - Aufbau: ① Gesamt-Verdikt in zwei Sätzen Alltagssprache, ② Zeitstrahl (SVG: markierte Nutzungszeiträume als Balken, bewertete Leitungs-Ereignisse als Marker, Störungs-Marker als eigene, optisch klar unterscheidbare Annotations-Reihe darüber – §5.4), ③ Tabelle der Einzel-Verdikte, ④ einklappbarer Rohdaten-Anhang für den versierten Leser (Sync-Raten, Fehlerzähler-Verläufe, Ping-Statistik).
 - **Problembericht-Prinzip (Ticket #64, ab v2.7):** Der Bericht ist auf Problemdiagnose ausgerichtet, nicht auf ein lückenloses Protokoll. In der Tabelle der Einzel-Verdikte (③) bleiben rote/gelbe Verdikte (tatsächliche Auffälligkeiten) immer einzeln mit vollen Details sichtbar; grüne Verdikte („Leitung war stabil") werden ab zwei gleichlautenden Einträgen zu einer Sammelzeile zusammengefasst (Anzahl + alle Zeitpunkte, aber keine eigene Zeile pro Ereignis). Überwachungslücken (§5.1, §6.2) bleiben davon strikt unberührt und immer als eigener, unabhängiger Abschnitt sichtbar — „keine Störung erkannt" und „nicht überwacht" sind zwei verschiedene Aussagen und dürfen im Bericht niemals verschmelzen oder verwechselbar werden.
 - **Zeitstrahl-Aussagekraft (Ticket #63, ab v2.7, konsequente Anwendung des Problembericht-Prinzips auf den Zeitstrahl ②):** Statt aller Marker gleichrangig darzustellen, wird optisch hervorgehoben, wo tatsächlich ein Problem vorlag. (a) Um jedes rote/gelbe Einzel-Verdikt wird ein dezenter Hintergrundbereich gezeichnet, der den zugehörigen Vorfall-Zeitraum sichtbar macht — beantwortet die Kernfrage des Projekts („fiel die Leitung GENAU IN DIESEM MOMENT aus?", §1) auf einen Blick; grüne Verdikte erhalten keinen Bereich. (b) Grüne Einzel-Verdikte werden kleiner und blasser dargestellt als rote/gelbe, konsistent mit der Verdichtung in der Verdikt-Tabelle (③, Ticket #64). (c) Die Verbindungsqualitäts-Linie (§6.3 unten, Ticket #52/#56) erhält einen medianbasierten farbcodierten Hintergrundstreifen (grün/gelb/rot je nach Verhältnis zum Median der RTT-Werte im dargestellten Zeitraum) — durchgehend schlechte Phasen sind so erfassbar, ohne der dünnen Linie im Detail folgen zu müssen. (d) Über dem Zeitstrahl steht eine kurze Kennzahlen-Zeile (Anzahl Reconnects/Resyncs, Anzahl Problem-Verdikte, Anzahl und längste Überwachungslücke im dargestellten Zeitraum) als Einstieg vor dem Detailbild.
@@ -185,8 +203,11 @@ fritzboxanalyse/
 │   ├── fritzbox.py         # TR-064-Zugriff, Kapselung fritzconnection, Kabel-Fallback
 │   ├── ereignisse.py       # Ableitungslogik (§5.1–5.4), Schwellwerte zentral
 │   ├── korrelation.py      # Verdikt-Logik (§5.5)
+│   ├── qualitaetsbewertung.py  # Praeventive Grundqualitaets-Bewertung (§5.6)
+│   ├── qualitaetsempfehlung.py # Empfehlungstexte dazu, keine Konfig-Anleitung
 │   ├── speicher.py         # SQLite-Schicht (Schema s. u.)
-│   ├── bericht.py          # HTML/SVG-Erzeugung
+│   ├── bericht.py          # HTML/SVG-Erzeugung (Störungsbericht)
+│   ├── statusbericht.py    # HTML-Erzeugung (Status-/Qualitaetsbericht, §5.6)
 │   ├── tray.py             # pystray, Statusfenster, Störungs-Marker
 │   └── konfig.py           # INI in %LOCALAPPDATA%, keyring-Anbindung
 ├── tests/                  # pytest; fritzbox.py gegen aufgezeichnete SOAP-Antworten
