@@ -21,19 +21,26 @@ einzufuehren.
 """
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Final
 
+from fritzboxanalyse.speicher import Messung
+
 __all__ = [
+    "CRC_RATE_GRENZWERTIG_PRO_STUNDE",
+    "CRC_RATE_KOMFORTABEL_PRO_STUNDE",
     "SNR_MARGE_GRENZWERTIG_DB",
     "SNR_MARGE_KOMFORTABEL_DB",
     "SYNC_RATE_RESERVE_GRENZWERTIG_ANTEIL",
     "SYNC_RATE_RESERVE_KOMFORTABEL_ANTEIL",
     "DatenpfadBewertung",
+    "FehlerzaehlerTrendBewertung",
     "Qualitaetsstufe",
     "SnrMargeBewertung",
     "SyncRateBewertung",
     "datenpfad_bewerten",
+    "fehlerzaehler_trend_bewerten",
     "snr_marge_bewerten",
     "sync_rate_reserve_bewerten",
 ]
@@ -163,3 +170,106 @@ def datenpfad_bewerten(data_path: str | None) -> DatenpfadBewertung:
     wird -- aktuell bewusst ohne Stufe.
     """
     return DatenpfadBewertung(data_path=data_path)
+
+
+CRC_RATE_KOMFORTABEL_PRO_STUNDE: Final[float] = 600.0
+"""Bis zu dieser CRC-Fehlerrate pro Stunde gilt die Leitung als
+unauffaellig. Quelle (recherchiert 2026-07-26, oeffentlich dokumentierte
+DSL-Praxiserfahrung): eine verbreitete Faustregel nennt bis zu 600
+CRC-Fehler/Stunde (bzw. 10/Minute, 150/Viertelstunde) als unproblematisch
+(siehe ip-phone-forum.de/threads/dsl-fehlerwerte-normal). FEC-Fehler
+werden bewusst NICHT in dieselbe Ampel-Bewertung einbezogen -- sie werden
+vom Modem korrigiert und koennen laut Praxisberichten auch auf stabilen
+Leitungen (v. a. waehrend hoher Auslastung) in vierstelliger Zahl pro
+Minute auftreten, ohne ein Leitungsproblem anzuzeigen; FEC dient hier nur
+als separat ausgewiesener Fruehwarn-Hinweis (Methodenkatalog §5.2: FEC
+steigt oft VOR CRC), nicht als eigene Ampel-Stufe."""
+
+CRC_RATE_GRENZWERTIG_PRO_STUNDE: Final[float] = 3000.0
+"""Oberhalb dieser CRC-Fehlerrate pro Stunde (das Fuenffache des
+komfortablen Richtwerts) gilt der Trend als kritisch."""
+
+
+@dataclass(frozen=True, slots=True)
+class FehlerzaehlerTrendBewertung:
+    """Bewertung des CRC-/FEC-Fehlerzaehler-Verlaufs ueber einen Zeitraum.
+
+    ``crc_rate_pro_stunde``/``fec_rate_pro_stunde`` sind die aus dem
+    ersten und letzten Zaehlerstand abgeleiteten Raten (kumulative
+    Zaehler, siehe :func:`fehlerzaehler_trend_bewerten`). ``stufe`` bewertet
+    ausschliesslich CRC (siehe Konstanten-Docstrings); ``fec_fruehwarnung``
+    ist ``True``, wenn FEC bereits deutlich steigt, CRC aber noch
+    unauffaellig ist -- ein moeglicher Vorbote laut Methodenkatalog §5.2,
+    OHNE dass daraus schon eine KRITISCH-Einstufung folgt.
+    """
+
+    crc_rate_pro_stunde: float
+    fec_rate_pro_stunde: float
+    stufe: Qualitaetsstufe
+    fec_fruehwarnung: bool
+    genug_daten: bool
+
+
+def _als_datetime(ts: str) -> datetime:
+    wert = datetime.fromisoformat(ts)
+    return wert if wert.tzinfo is not None else wert.replace(tzinfo=UTC)
+
+
+def _rate_pro_stunde(werte: list[Messung]) -> float:
+    """Liefert die Zuwachsrate/Stunde aus dem ersten und letzten Messwert.
+
+    ``werte`` muss chronologisch sortiert sein (wie ``Speicher.
+    messungen_lesen`` liefert). Ein negativer Zuwachs (z. B. durch einen
+    Zaehler-Ruecksprung bei einem Resync innerhalb des Zeitraums) wird auf
+    0 begrenzt, statt eine physikalisch unsinnige negative Rate zu liefern
+    -- ein Resync selbst wird bereits ereignisgetrieben erkannt
+    (``ereignisse.py``), diese Trend-Bewertung darf ihn nicht doppelt und
+    verzerrend als "sinkende Fehlerrate" ausweisen.
+    """
+    start = _als_datetime(werte[0].ts)
+    ende = _als_datetime(werte[-1].ts)
+    stunden = (ende - start).total_seconds() / 3600.0
+    if stunden <= 0:
+        return 0.0
+    zuwachs = max(werte[-1].wert - werte[0].wert, 0.0)
+    return zuwachs / stunden
+
+
+def fehlerzaehler_trend_bewerten(
+    crc_werte: list[Messung], fec_werte: list[Messung]
+) -> FehlerzaehlerTrendBewertung:
+    """Bewertet den CRC-/FEC-Fehlerverlauf ueber den Aufzeichnungszeitraum.
+
+    Bei zu duenner Datenlage (weniger als zwei Messwerte je Reihe) liefert
+    das Ergebnis ``genug_daten=False`` statt einer verzerrten Bewertung --
+    ein kurzer Aufzeichnungszeitraum soll nicht faelschlich als
+    "unauffaellig" oder "kritisch" erscheinen (Gebot "Fakten"). Der
+    Aufrufer MUSS ``genug_daten`` pruefen, bevor ``stufe`` angezeigt wird.
+    """
+    if len(crc_werte) < 2 or len(fec_werte) < 2:
+        return FehlerzaehlerTrendBewertung(
+            crc_rate_pro_stunde=0.0,
+            fec_rate_pro_stunde=0.0,
+            stufe=Qualitaetsstufe.GUT,
+            fec_fruehwarnung=False,
+            genug_daten=False,
+        )
+    crc_rate = _rate_pro_stunde(crc_werte)
+    fec_rate = _rate_pro_stunde(fec_werte)
+    if crc_rate >= CRC_RATE_GRENZWERTIG_PRO_STUNDE:
+        stufe = Qualitaetsstufe.KRITISCH
+    elif crc_rate >= CRC_RATE_KOMFORTABEL_PRO_STUNDE:
+        stufe = Qualitaetsstufe.GRENZWERTIG
+    else:
+        stufe = Qualitaetsstufe.GUT
+    fruehwarnung = (
+        stufe == Qualitaetsstufe.GUT
+        and fec_rate >= CRC_RATE_KOMFORTABEL_PRO_STUNDE
+    )
+    return FehlerzaehlerTrendBewertung(
+        crc_rate_pro_stunde=crc_rate,
+        fec_rate_pro_stunde=fec_rate,
+        stufe=stufe,
+        fec_fruehwarnung=fruehwarnung,
+        genug_daten=True,
+    )
