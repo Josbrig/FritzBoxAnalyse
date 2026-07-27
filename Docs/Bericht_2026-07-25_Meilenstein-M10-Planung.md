@@ -44,7 +44,7 @@ müssen — würde er das wollen, bräuchte er das Tool nicht. Daraus folgt:
 ursprünglich geplante, am eigenen Gerät zu kalibrierende Zeitschwellwert wurde
 verworfen. Einwand Jörg: Ein Verzögerungsgrenzwert hängt von FritzBox-Modell,
 Anschlussart, FritzOS-Version und Konfiguration ab — ein an der lokalen
-FRITZ!Box 7590 gemessener Wert wäre am Zielanschluss (Eckernförde, Modell laut
+FRITZ!Box 7590 gemessener Wert wäre am Zielanschluss (Modell laut
 #8 noch unbekannt) ungültig. Stattdessen liefert die FritzBox die Information
 selbst:
 

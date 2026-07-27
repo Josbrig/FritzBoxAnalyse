@@ -52,7 +52,10 @@ if (-not $token) {
     Write-Error "REDMINE_TOKEN (User-Umgebungsvariable) ist nicht gesetzt."
     exit 1
 }
-$baseUrl = "https://gitserver.example.invalid:3443"
+# Platzhalter-Default -- fuer die eigene Redmine-Instanz per User-Umgebungs-
+# variable REDMINE_BASE_URL ueberschreiben (analog zu REDMINE_TOKEN).
+$baseUrl = [System.Environment]::GetEnvironmentVariable("REDMINE_BASE_URL", "User")
+if (-not $baseUrl) { $baseUrl = "https://your-redmine-instance" }
 $headers = @{ "X-Redmine-API-Key" = $token; "Content-Type" = "application/json" }
 
 $issue = @{

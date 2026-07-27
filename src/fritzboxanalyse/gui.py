@@ -1,7 +1,7 @@
 """GUI-Einstiegspunkt: Assistent + Hauptfenster + optionales Tray (Ticket #44,
 seit Ticket #47 mit dauerhaftem Hauptfenster als primaerer Oberflaeche).
 
-Docs/KONZEPT.md §6.1/§6.2 beschreiben die vom Nutzer (Laie in Eckernfoerde)
+Docs/KONZEPT.md §6.1/§6.2 beschreiben die vom Nutzer (technischer Laie)
 tatsaechlich zu bedienende Programmform: beim ersten Start ohne bekannte
 Zugangsdaten der Einrichtungsassistent (:class:`fritzboxanalyse.einrichtung.
 EinrichtungsFenster`), danach bzw. bei bereits bekannten Zugangsdaten das

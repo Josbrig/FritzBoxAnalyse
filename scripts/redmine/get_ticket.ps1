@@ -23,5 +23,9 @@ if (-not $token) {
     exit 1
 }
 $headers = @{ "X-Redmine-API-Key" = $token }
-$resp = Invoke-RestMethod -Uri "https://gitserver.example.invalid:3443/issues/$id.json" -Headers $headers -SkipCertificateCheck
+# Platzhalter-Default -- fuer die eigene Redmine-Instanz per User-Umgebungs-
+# variable REDMINE_BASE_URL ueberschreiben (analog zu REDMINE_TOKEN).
+$baseUrl = [System.Environment]::GetEnvironmentVariable("REDMINE_BASE_URL", "User")
+if (-not $baseUrl) { $baseUrl = "https://your-redmine-instance" }
+$resp = Invoke-RestMethod -Uri "$baseUrl/issues/$id.json" -Headers $headers -SkipCertificateCheck
 $resp.issue | ConvertTo-Json -Depth 5
