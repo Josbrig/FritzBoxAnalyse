@@ -1,3 +1,10 @@
+> **KI-generiert:** Dieses gesamte Projekt — Code, Tests, Dokumentation
+> und die hier abgebildete Projektorganisation (Tickets, Merge Requests,
+> Branches, Governance-Regelwerk) — wurde von einem KI-Agenten (Claude
+> Code, Anthropic) erstellt. Kennzeichnung im Sinne der
+> EU-Transparenzpflicht (Verordnung (EU) 2024/1689, Artikel 50).
+> Inhaltliche Verantwortung: Jörg Simbrig.
+
 # FritzBoxAnalyse — Agenten-Handbuch (GitLab-Wiki)
 
 Diese Seite ist der technische Einstieg für jeden Agenten, der dieses

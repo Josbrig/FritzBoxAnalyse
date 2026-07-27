@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from fritzboxanalyse.bericht import KI_KENNZEICHNUNG_HINWEIS, KI_KENNZEICHNUNG_META_TAGS
 from fritzboxanalyse.qualitaetsbewertung import (
     DatenpfadBewertung,
     FehlerzaehlerTrendBewertung,
@@ -162,14 +163,18 @@ def erzeuge_statusbericht(
 <head>
 <meta charset="utf-8">
 <title>Status- und Qualitaetsbericht</title>
+{KI_KENNZEICHNUNG_META_TAGS}
 <style>
 body {{ font-family: sans-serif; max-width: 800px; margin: 2em auto; color: #222; }}
 h1 {{ font-size: 1.4em; }}
 h2 {{ font-size: 1.1em; margin-top: 1.5em; }}
 .kennzahlen {{ color: #555; font-size: 0.9em; margin: 0.3em 0 0.8em; }}
+.ki-hinweis {{ background: #eef4ff; border: 1px solid #b8d0f0; border-radius: 4px;
+  padding: 0.6em 0.9em; font-size: 0.9em; margin-bottom: 1em; }}
 </style>
 </head>
 <body>
+<div class="ki-hinweis">{html.escape(KI_KENNZEICHNUNG_HINWEIS)}</div>
 <h1>Status- und Qualitaetsbericht</h1>
 <p class="kennzahlen">Praeventive Einschaetzung -- unabhaengig davon, ob
 gerade eine Stoerung vorliegt. Fuer die Diagnose eines konkreten
