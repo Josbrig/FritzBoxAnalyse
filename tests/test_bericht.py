@@ -10,10 +10,13 @@ from xml.etree import ElementTree
 from fritzboxanalyse.bericht import (
     _KABEL_HINWEIS_TEXT,
     _LOOKING_GLASS_HINWEIS_TEXT,
+    _ZEITSTRAHL_KOPFZEILE_HOEHE,
+    _ZEITSTRAHL_LEITUNG_Y,
     _ZEITSTRAHL_MARKEN_ZIEL_ANZAHL,
     KI_KENNZEICHNUNG_HINWEIS,
     _achsenmarken,
     _backbone_verdacht_erkannt,
+    _ereignisse_clustern,
     _kabel_anschluss_erkannt,
     _kennzahlen_zeile,
     _korrelationsfenster_bereiche,
@@ -81,6 +84,64 @@ def test_bericht_ist_wohlgeformtes_html() -> None:
 def test_bericht_ohne_delta_ereignisse_zeigt_hinweis() -> None:
     html_text = erzeuge_bericht(LEERES_VERDIKT, [], {})
     assert "keine Delta-Ereignisse" in html_text or "Es wurden keine" in html_text
+
+
+def test_zeitstrahl_start_end_beschriftung_ueberlappt_nicht_mit_ereignisreihe() -> (
+    None
+):
+    """Regressionstest Ticket #141: die Start-/End-Zeitstempel-Zeile stand
+    frueher bei y=14, mitten in der Leitungs-Ereignis-Reihe (y=7 bis y=17)
+    -- bei dichten Ereignisfolgen ueberlappte die Beschriftung sichtbar mit
+    den Cluster-Zaehler-Ziffern (real an einem Produktivbericht
+    reproduziert und per Screenshot bestaetigt). Die Kopfzeile muss jetzt
+    strikt oberhalb der ersten Ereignis-Reihe enden."""
+    basis = datetime(2026, 7, 27, 8, 0, tzinfo=UTC)
+    leitungs_ereignisse = [
+        Ereignis(
+            ts=(basis + timedelta(minutes=i)).isoformat(),
+            typ=EreignisTyp.LATENZSPITZE,
+            details={},
+        )
+        for i in range(50)
+    ]
+    html_text = erzeuge_bericht(
+        LEERES_VERDIKT, [], {}, leitungs_ereignisse=leitungs_ereignisse
+    )
+    zeitstempel_ys = {
+        int(m)
+        for m in re.findall(r'<text x="10" y="(\d+)" fill="#555">2', html_text)
+    }
+    assert zeitstempel_ys, "Start-Zeitstempel nicht im generierten SVG gefunden"
+    ereignisreihe_oben = _ZEITSTRAHL_LEITUNG_Y - 5  # Rechteck-Oberkante
+    for y in zeitstempel_ys:
+        assert y < ereignisreihe_oben, (
+            f"Zeitstempel-Baseline y={y} liegt nicht mehr oberhalb der "
+            f"Ereignisreihe (Oberkante bei y={ereignisreihe_oben}) -- "
+            "Kollisionsgefahr mit Cluster-Beschriftungen"
+        )
+    assert ereignisreihe_oben + 5 >= _ZEITSTRAHL_KOPFZEILE_HOEHE
+
+
+def test_ereignisse_clustern_bei_dichten_positionen_bleibt_stabil() -> None:
+    """_ereignisse_clustern selbst clustert weiterhin nur nach raeumlicher
+    Naehe (kein Zusammenhang mit dem y-Kollisionsfix aus Ticket #141) --
+    Regressionstest, dass an der Cluster-Logik nichts veraendert wurde."""
+    basis = datetime(2026, 7, 27, 8, 0, tzinfo=UTC)
+    ereignisse = [
+        Ereignis(
+            ts=(basis + timedelta(seconds=i)).isoformat(),
+            typ=EreignisTyp.LATENZSPITZE,
+            details={},
+        )
+        for i in range(5)
+    ]
+
+    def x(ts: str) -> float:
+        return float(ereignisse.index(next(e for e in ereignisse if e.ts == ts)))
+
+    cluster = _ereignisse_clustern(ereignisse, x, lambda e: e.typ.value)
+    assert len(cluster) == 1
+    assert cluster[0][1] == 5
 
 
 def test_bericht_zeigt_ki_kennzeichnung_sichtbar_und_maschinenlesbar() -> None:

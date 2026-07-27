@@ -158,12 +158,25 @@ def ueberwachungsluecken_finden(
     return luecken
 
 
-_ZEITSTRAHL_HOEHE = 170
-_ZEITSTRAHL_BALKEN_Y = 30
-_ZEITSTRAHL_LEITUNG_Y = 12
-_ZEITSTRAHL_MARKER_Y = 21
-_ZEITSTRAHL_ACHSE_Y = 70
-_ZEITSTRAHL_QUALITAET_Y = 100
+_ZEITSTRAHL_KOPFZEILE_HOEHE = 14
+"""Platz (SVG-Einheiten) fuer die Start-/End-Zeitstempel-Beschriftung
+oberhalb der Ereignis-Reihen (Ticket #141) -- vorher stand diese Zeile
+bei y=14, genau im Bereich der Leitungs-Ereignis-Reihe (y=7 bis y=17,
+Zaehler-Text bei y=16) und der Stoerungs-Marker-Reihe darunter. Bei
+dichten Ereignisfolgen (mehrere Cluster-Marker nahe dem linken/rechten
+Rand) ueberlappte die Zeitstempel-Beschriftung dadurch sichtbar mit den
+weissen Cluster-Zaehler-Ziffern -- real an einem Produktivbericht
+reproduziert (Screenshot Joerg, 2026-07-27) und per Headless-Browser-
+Screenshot bestaetigt. Fix: alle Ereignis-Reihen werden um diesen Wert
+nach unten verschoben, die Zeitstempel-Zeile bekommt eine eigene,
+kollisionsfreie Zone ganz oben."""
+
+_ZEITSTRAHL_HOEHE = 170 + _ZEITSTRAHL_KOPFZEILE_HOEHE
+_ZEITSTRAHL_BALKEN_Y = 30 + _ZEITSTRAHL_KOPFZEILE_HOEHE
+_ZEITSTRAHL_LEITUNG_Y = 12 + _ZEITSTRAHL_KOPFZEILE_HOEHE
+_ZEITSTRAHL_MARKER_Y = 21 + _ZEITSTRAHL_KOPFZEILE_HOEHE
+_ZEITSTRAHL_ACHSE_Y = 70 + _ZEITSTRAHL_KOPFZEILE_HOEHE
+_ZEITSTRAHL_QUALITAET_Y = 100 + _ZEITSTRAHL_KOPFZEILE_HOEHE
 _ZEITSTRAHL_QUALITAET_HOEHE = 40
 
 _MARKER_FARBE = "#546e7a"
@@ -430,8 +443,10 @@ def _zeitstrahl_svg(
         verdikt.einzelverdikte, x_dt, breite
     ):
         teile.append(
-            f'<rect x="{x1:.1f}" y="2" width="{x2 - x1:.1f}"'
-            f' height="{_ZEITSTRAHL_ACHSE_Y}" fill="{farbe}" opacity="0.12" />'
+            f'<rect x="{x1:.1f}" y="{_ZEITSTRAHL_KOPFZEILE_HOEHE}"'
+            f' width="{x2 - x1:.1f}"'
+            f' height="{_ZEITSTRAHL_ACHSE_Y - _ZEITSTRAHL_KOPFZEILE_HOEHE}"'
+            f' fill="{farbe}" opacity="0.12" />'
         )
     for sitzung in sitzungen:
         x1 = x(sitzung.start)
@@ -552,11 +567,12 @@ def _zeitstrahl_svg(
             f' text-anchor="middle" fill="#555">{beschriftung}</text>'
         )
     teile.append(
-        f'<text x="10" y="14" fill="#555">'
+        f'<text x="10" y="{_ZEITSTRAHL_KOPFZEILE_HOEHE - 4}" fill="#555">'
         f"{html.escape(start.astimezone().strftime('%d.%m.%Y %H:%M'))}</text>"
     )
     teile.append(
-        f'<text x="{breite - 10}" y="14" text-anchor="end" fill="#555">'
+        f'<text x="{breite - 10}" y="{_ZEITSTRAHL_KOPFZEILE_HOEHE - 4}"'
+        f' text-anchor="end" fill="#555">'
         f"{html.escape(ende.astimezone().strftime('%d.%m.%Y %H:%M'))}</text>"
     )
     if qualitaet_messungen:
