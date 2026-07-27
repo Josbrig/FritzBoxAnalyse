@@ -145,26 +145,29 @@ Lizenzprüfung bleiben unverändert).
 
 ---
 
-## 6. Noch nicht adressiert: EU-AI-Act-Kennzeichnungspflicht (Art. 50)
+## 6. EU-AI-Act-Kennzeichnungspflicht (Art. 50) — erledigt (Ticket #140)
 
 **Generische Regel** (`ki_kennzeichnung_eu_ai_act.md`): KI-generierte
 Artefakte müssen ab dem 2. August 2026 sichtbar und maschinenlesbar als
 KI-generiert gekennzeichnet werden.
 
-**Tatsächlicher Stand in FritzBoxAnalyse:** bisher **nicht** in den
-Akzeptanzkriterien von Ticket #134 (juristische Prüfung), #135
-(GitHub-Bestandsaufnahme) oder #136 (Übertragung) berücksichtigt — diese
-Regel wurde erst im Rahmen von Ticket #139 (2026-07-27) real aus dem
-DokuWiki abgerufen und dem Projekt zugeordnet.
+**Status bei Erstellung dieser Datei (Ticket #139, 2026-07-27):** noch
+nicht in den Akzeptanzkriterien von Ticket #134/#135/#136
+berücksichtigt — eine bisher offene Lücke, keine bewusste Abweichung.
 
-**Das ist keine bewusste, begründete Abweichung, sondern eine bisher
-offene Lücke** — im Unterschied zu den Punkten 1–5 oben. Da die Pflicht
-am 2. August 2026 in Kraft tritt und die GitHub-Veröffentlichung dieses
-Projekts explizit KI-generierten Code UND ein vollständig generiertes
-Wiki umfasst, sollte vor der eigentlichen GitHub-Übertragung (Ticket
-#136) geprüft werden, ob und wie eine Kennzeichnung umzusetzen ist —
-diese Prüfung ist mit dieser Datei noch nicht erledigt, sondern nur als
-zu klärender Punkt markiert.
+**Aktueller Stand (Ticket #140, 2026-07-27, noch am selben Tag
+umgesetzt):** Bei diesem Projekt ist die KI-Generierung nicht nur eine
+Pflichtangabe, sondern der Projektzweck selbst — die Kennzeichnung
+wurde deshalb bewusst prominent an vier Orten umgesetzt (nicht klein im
+Footer versteckt, wie von der Regel gefordert): README.md,
+Wiki-Startseite, beide generierten HTML-Berichte (sichtbar UND
+maschinenlesbar per `<meta name="ai-generated">`), sowie das
+Programm-Hauptfenster selbst. Details siehe Redmine-Ticket #140 und
+Merge Request !134 (Branch `feature/140-ki-kennzeichnung-eu-ai-act`).
+
+Diese Zeile bleibt als Beleg stehen, dass die Lücke real existierte und
+zeitnah geschlossen wurde — passend zur generellen Traceability-Haltung
+dieses Projekts (G12/G13), keine nachträgliche Glättung der Historie.
 
 ---
 
@@ -177,4 +180,4 @@ zu klärender Punkt markiert.
 | 3 | Redmine als primäres Ticketsystem | bewusst, Projektzweck-bedingt |
 | 4 | Keine CI/Pipeline | bewusst, Agentendisziplin als Ersatz |
 | 5 | Governance-Apparat wird mitveröffentlicht | bewusst, projektspezifische Ausnahme (nur dieses Projekt) |
-| 6 | EU-AI-Act-Kennzeichnung (Art. 50) | **noch offen**, nicht bewusst entschieden — Klärung vor Ticket #136 empfohlen |
+| 6 | EU-AI-Act-Kennzeichnung (Art. 50) | **erledigt** (Ticket #140, 2026-07-27, MR !134) — bewusst prominent umgesetzt, nicht versteckt |
