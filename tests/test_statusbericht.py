@@ -1,9 +1,11 @@
 """Tests des Status-/Qualitaetsberichts (Ticket #124), kein Dateisystemzugriff
 ausser fuer schreibe_statusbericht."""
 
+import html
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from fritzboxanalyse.bericht import KI_KENNZEICHNUNG_HINWEIS
 from fritzboxanalyse.speicher import Messung
 from fritzboxanalyse.statusbericht import (
     StatusberichtDaten,
@@ -56,6 +58,17 @@ def test_bericht_erwaehnt_praeventiven_charakter() -> None:
     html_text = erzeuge_statusbericht(_daten())
     assert "unabhaengig davon, ob" in html_text
     assert "Leitungsbericht" in html_text  # Verweis auf den anderen Bericht
+
+
+def test_bericht_zeigt_ki_kennzeichnung_sichtbar_und_maschinenlesbar() -> None:
+    html_text = erzeuge_statusbericht(_daten())
+    assert html.escape(KI_KENNZEICHNUNG_HINWEIS) in html_text
+    assert '<meta name="ai-generated" content="true">' in html_text
+    body_start = html_text.index("<body>")
+    hinweis_position = html_text.index(html.escape(KI_KENNZEICHNUNG_HINWEIS))
+    assert body_start < hinweis_position < html_text.index("<h1>"), (
+        "KI-Hinweis muss sichtbar VOR der Hauptueberschrift stehen"
+    )
 
 
 def test_bericht_zeigt_ausgewerteten_zeitraum() -> None:

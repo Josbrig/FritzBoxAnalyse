@@ -1369,8 +1369,9 @@ def test_wlan_signal_lesen_englisch(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_wlan_signal_lesen_kein_interface_liefert_none(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Real auf dem Windows-Testrechner verifizierte Meldung ohne aktives WLAN-Interface --
-    # der erwartete NORMALFALL bei einer LAN-Verbindung, kein Fehler.
+    # Real auf dem Windows-Testrechner verifizierte Meldung ohne aktives
+    # WLAN-Interface -- der erwartete NORMALFALL bei einer LAN-Verbindung,
+    # kein Fehler.
     ausgabe = "Im System ist keine Drahtlosschnittstelle vorhanden.\r\n".encode(
         "cp850"
     )

@@ -11,6 +11,7 @@ from fritzboxanalyse.bericht import (
     _KABEL_HINWEIS_TEXT,
     _LOOKING_GLASS_HINWEIS_TEXT,
     _ZEITSTRAHL_MARKEN_ZIEL_ANZAHL,
+    KI_KENNZEICHNUNG_HINWEIS,
     _achsenmarken,
     _backbone_verdacht_erkannt,
     _kabel_anschluss_erkannt,
@@ -80,6 +81,22 @@ def test_bericht_ist_wohlgeformtes_html() -> None:
 def test_bericht_ohne_delta_ereignisse_zeigt_hinweis() -> None:
     html_text = erzeuge_bericht(LEERES_VERDIKT, [], {})
     assert "keine Delta-Ereignisse" in html_text or "Es wurden keine" in html_text
+
+
+def test_bericht_zeigt_ki_kennzeichnung_sichtbar_und_maschinenlesbar() -> None:
+    html_text = erzeuge_bericht(LEERES_VERDIKT, [], {})
+    assert html.escape(KI_KENNZEICHNUNG_HINWEIS) in html_text
+    assert '<meta name="ai-generated" content="true">' in html_text
+    kopf_ende = html_text.index("</head>")
+    hinweis_position = html_text.index(html.escape(KI_KENNZEICHNUNG_HINWEIS))
+    body_start = html_text.index("<body>")
+    assert kopf_ende < hinweis_position, (
+        "KI-Hinweis muss im <body> stehen, nicht im <head> versteckt sein"
+    )
+    assert body_start < hinweis_position < html_text.index("<h1>"), (
+        "KI-Hinweis muss sichtbar VOR der Hauptueberschrift stehen, "
+        "nicht als Fussnote am Ende"
+    )
 
 
 def test_ip_erscheint_nur_maskiert() -> None:

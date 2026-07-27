@@ -1,5 +1,16 @@
 # FritzBox-Leitungsdiagnose (Arbeitstitel: LeitungsWächter)
 
+> **KI-generiert:** Dieses gesamte Programm — Code, Tests, Dokumentation
+> und die komplette Projektorganisation (Tickets, Merge Requests,
+> Branches, Governance-Regelwerk) — wurde von einem KI-Agenten (Claude
+> Code, Anthropic) erstellt. Das ist hier kein Nebenaspekt: das Projekt
+> dient bewusst auch dazu zu testen und zu demonstrieren, wie ein
+> KI-Agent ein Softwareprojekt eigenständig mit Redmine/GitLab führen
+> kann — siehe [`Docs/KONZEPT_Projektorganisation_Wiki-Nutzung.md`](Docs/KONZEPT_Projektorganisation_Wiki-Nutzung.md)
+> Abschnitt 7a. Kennzeichnung im Sinne der EU-Transparenzpflicht
+> (Verordnung (EU) 2024/1689, Artikel 50). Inhaltliche Verantwortung:
+> Jörg Simbrig.
+
 ## Worum es geht
 
 Hattest du schon einmal eine Internet-Aussetzer beim Online-Spielen oder

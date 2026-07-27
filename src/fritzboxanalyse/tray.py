@@ -52,6 +52,7 @@ from PIL import Image, ImageDraw
 
 from fritzboxanalyse.bericht import (
     _LEITUNGSEREIGNIS_FARBE,  # noqa: PLC2701
+    KI_KENNZEICHNUNG_HINWEIS,
     ZEITZONEN_HINWEIS,
     erzeuge_bericht,
     schreibe_bericht,
@@ -1602,6 +1603,18 @@ class HauptFenster:
         self._fenster.protocol("WM_DELETE_WINDOW", self._beenden)
         rahmen = tk.Frame(self._fenster, padx=20, pady=16)
         rahmen.pack()
+        # Sichtbar oben im Fenster (nicht als Footer-Fussnote) --
+        # Ticket #140/EPIC #127, siehe KI_KENNZEICHNUNG_HINWEIS-Docstring.
+        tk.Label(
+            rahmen,
+            text=KI_KENNZEICHNUNG_HINWEIS,
+            wraplength=320,
+            justify="left",
+            bg="#eef4ff",
+            padx=8,
+            pady=6,
+            font=("TkDefaultFont", 8),
+        ).pack(fill="x", pady=(0, 10))
         self._status_label = tk.Label(
             rahmen, text=self._zustand.status_satz(), wraplength=320, padx=0, pady=12
         )

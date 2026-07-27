@@ -45,6 +45,8 @@ from fritzboxanalyse.monitor import FRITZBOX_POLL_INTERVALL_S
 from fritzboxanalyse.speicher import Ereignis, EreignisTyp, Messung, Sitzung
 
 __all__ = [
+    "KI_KENNZEICHNUNG_HINWEIS",
+    "KI_KENNZEICHNUNG_META_TAGS",
     "ZEITZONEN_HINWEIS",
     "erzeuge_bericht",
     "maskiere_ip",
@@ -53,6 +55,32 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+KI_KENNZEICHNUNG_HINWEIS = (
+    "KI-generiert: Dieses Programm inklusive dieses Berichts wurde von "
+    "einem KI-Agenten (Claude Code, Anthropic) erstellt. Kennzeichnung im "
+    "Sinne der EU-Transparenzpflicht (Verordnung (EU) 2024/1689, Artikel "
+    "50). Inhaltliche Verantwortung: Joerg Simbrig."
+)
+"""Zentral definierter KI-Kennzeichnungstext (Ticket #140, EPIC #127) --
+analog zu ZEITZONEN_HINWEIS hier statt in tray.py definiert, um den
+bestehenden Import ``tray.py -> bericht.py`` nicht zirkulaer zu machen.
+Bei diesem Projekt ist die KI-Generierung nicht nur eine Pflichtangabe,
+sondern der Kernzweck selbst (autonome KI-Agent-Projektfuehrung als
+Demonstrationsgegenstand, siehe EPIC #127) -- deshalb bewusst sichtbar
+platziert (Berichtskopf, Hauptfenster), nicht im Footer versteckt, wie
+von der zugrunde liegenden Regel gefordert (Docs/Regelwerk/
+uebergreifend-aus-dokuwiki/ki_kennzeichnung_eu_ai_act.md: "ausdruecklich
+nicht klein im Footer versteckt, nicht vage")."""
+
+KI_KENNZEICHNUNG_META_TAGS = (
+    '<meta name="ai-generated" content="true">\n'
+    '<meta name="generator" content="KI / AI - Claude Code (Anthropic) '
+    '(EU 2024/1689 Art. 50)">'
+)
+"""Maschinenlesbare Ergaenzung zu KI_KENNZEICHNUNG_HINWEIS (Art. 50 Abs. 2
+-- synthetische Inhalte muessen zusaetzlich maschinenlesbar sein), fuer
+den ``<head>``-Bereich der generierten HTML-Berichte."""
 
 ZEITZONEN_HINWEIS = "Zeitangaben sind Lokalzeit."
 """Einmaliger Hinweistext im Statusfenster (tray.py) UND im Bericht-Kopf
@@ -1093,6 +1121,7 @@ def erzeuge_bericht(
 <head>
 <meta charset="utf-8">
 <title>Leitungsbericht</title>
+{KI_KENNZEICHNUNG_META_TAGS}
 <style>
 body {{ font-family: sans-serif; max-width: 800px; margin: 2em auto; color: #222; }}
 h1 {{ font-size: 1.4em; }}
@@ -1100,9 +1129,12 @@ table {{ border-collapse: collapse; width: 100%; margin: 1em 0; }}
 td, th {{ border: 1px solid #ccc; padding: 4px 8px; text-align: left; }}
 details {{ margin-top: 2em; }}
 .kennzahlen {{ color: #555; font-size: 0.9em; margin: 0.3em 0 0.8em; }}
+.ki-hinweis {{ background: #eef4ff; border: 1px solid #b8d0f0; border-radius: 4px;
+  padding: 0.6em 0.9em; font-size: 0.9em; margin-bottom: 1em; }}
 </style>
 </head>
 <body>
+<div class="ki-hinweis">{html.escape(KI_KENNZEICHNUNG_HINWEIS)}</div>
 <h1>Leitungsbericht</h1>
 <p>Erzeugt am {html.escape(erzeugt_am_lokal)}</p>
 <p class="kennzahlen">{html.escape(ZEITZONEN_HINWEIS)}</p>
