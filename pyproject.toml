@@ -3,6 +3,8 @@ name = "fritzboxanalyse"
 version = "0.1.0"
 description = "LeitungsWaechter: ueberwacht die FritzBox-Internetverbindung durchgehend, verortet Verbindungsprobleme zeitlich und grenzt Ursache und Ort ein (PC/WLAN/FritzBox/Leitung/Provider/Gegenstelle); siehe Docs/KONZEPT.md"
 requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 dependencies = [
     "fritzconnection==1.15.1",
     "keyring==25.7.0",
