@@ -110,6 +110,31 @@ function ConvertTo-TicketWikiSlug {
     return "Ticket-$id"
 }
 
+function ConvertTo-SicherenWikiText {
+    <#
+    GitLab Flavored Markdown wandelt "#<nr>" im Fliesstext automatisch in
+    einen Issue-Link um -- bei diesem Projekt ist im GitLab-Projekt
+    Redmine als externer Issue-Tracker hinterlegt, wodurch dieser Autolink
+    NICHT auf ein (nicht existierendes) GitLab-Issue zeigt, sondern direkt
+    auf die Redmine-Instanz gitserver.example.invalid:3443 verweist (real beobachtet:
+    Klick auf eine Ticketnummer im rohen Beschreibungstext landete auf
+    Redmine). Das widerspricht dem Zweck dieses Wikis (redmine-freie
+    Spiegelung als GitHub-Vorbereitung) fundamental -- ein spaeter auf
+    GitHub veroeffentlichtes Wiki darf keinen Pfad zurueck ins private
+    gitserver-Redmine haben.
+
+    Fix: "#<nr>" im rohen Redmine-Text wird escaped ("\#<nr>"), damit GFM
+    es als literalen Text statt als Issue-Referenz rendert. Betrifft
+    Ticket-Beschreibungen und Journal-Notizen, die als Freitext aus
+    Redmine kommen -- NICHT die von diesem Skript selbst erzeugten
+    Wiki-Links (die nutzen bereits [[Ticket-<nr>|#<nr>>]] und sind davon
+    nicht betroffen, da sie nach diesem Aufruf eingefuegt werden).
+    #>
+    param([string]$text)
+    if (-not $text) { return $text }
+    return ($text -replace '#(\d+)', '\#$1')
+}
+
 Write-Output "Lese alle Redmine-Tickets..."
 $issuesKurz = Get-AlleRedmineIssues
 Write-Output "Gefunden: $($issuesKurz.Count) Tickets. Lese Details (Journals/Relations)..."
@@ -137,7 +162,7 @@ $uebersichtInhalt = @"
 Automatisch generiert aus dem Redmine-Ticketbestand dieses Projekts
 (``scripts/wiki/generiere_wiki.ps1``, Ticket #129). Diese Seite ist eine
 reine Ableitung -- Aenderungen hier gehen beim naechsten Lauf verloren,
-siehe [[Home]] fuer den Hintergrund.
+siehe [[FritzBoxAnalyse_Home|Startseite]] fuer den Hintergrund.
 
 Gesamt: $($issuesKurz.Count) Tickets.
 
@@ -166,12 +191,14 @@ foreach ($kurz in $issuesKurz) {
     $journalZeilen = @()
     foreach ($j in $detail.journals) {
         if ($j.notes) {
-            $journalZeilen += "### $($j.created_on)`n`n$($j.notes)`n"
+            $notizSicher = ConvertTo-SicherenWikiText -text $j.notes
+            $journalZeilen += "### $($j.created_on)`n`n$notizSicher`n"
         }
     }
 
     $meilenstein = if ($detail.fixed_version) { $detail.fixed_version.name } else { "(keiner)" }
     $branchZeile = if ($branch) { "**Branch:** ``$branch``" } else { "**Branch:** (kein Branch verzeichnet)" }
+    $beschreibungSicher = ConvertTo-SicherenWikiText -text $detail.description
 
     $inhalt = @"
 # Ticket #$($detail.id): $($detail.subject)
@@ -184,7 +211,7 @@ $branchZeile
 
 ## Beschreibung
 
-$($detail.description)
+$beschreibungSicher
 
 ## Beziehungen
 

@@ -165,7 +165,8 @@ foreach ($epic in $epics) {
 
     $epicLabel = Get-MermaidLabel -text $epic.subject
     $epicSlug = "Ticket-$($epic.id)"
-    $epicUeberschrift = "## EPIC [[" + $epicSlug + "|#" + $epic.id + "]]: " + $epicLabel
+    $epicLabelSicher = $epicLabel -replace '#(\d+)', '\#$1'
+    $epicUeberschrift = "## EPIC [[" + $epicSlug + "|#" + $epic.id + "]]: " + $epicLabelSicher
     $abschnitte += "$epicUeberschrift`n`n$mermaid"
 }
 
@@ -175,7 +176,7 @@ $inhalt = @"
 Automatisch generiert aus den precedes/blocks-Beziehungen der
 Redmine-Tickets dieses Projekts (``scripts/wiki/generiere_abhaengigkeitsdiagramm.ps1``,
 Ticket #130). Diese Seite ist eine reine Ableitung -- Aenderungen hier
-gehen beim naechsten Lauf verloren, siehe [[Home]] fuer den Hintergrund.
+gehen beim naechsten Lauf verloren, siehe [[FritzBoxAnalyse_Home|Startseite]] fuer den Hintergrund.
 
 **Diagrammtyp:** Mermaid ``graph`` (gerichteter Graph) statt ``gantt`` --
 die meisten Tickets haben identische Start-/Faellig-Daten (Ein-Tage-Werte),

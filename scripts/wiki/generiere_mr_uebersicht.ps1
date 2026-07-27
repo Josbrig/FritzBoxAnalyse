@@ -89,7 +89,11 @@ foreach ($gruppe in $gruppenSortiert) {
     foreach ($mr in $sortiert) {
         $ticketNr = Get-TicketAusMrTitel -titel $mr.title
         $ticketLink = if ($ticketNr) { "[[Ticket-$ticketNr|#$ticketNr]]" } else { "-" }
-        $titelEscaped = $mr.title -replace '\|', '\|'
+        # "#<nr>" im MR-Titel muss escaped werden -- siehe
+        # generiere_wiki.ps1/ConvertTo-SicherenWikiText fuer den vollen
+        # Befund (GitLab Flavored Markdown wandelt "#<nr>" sonst in einen
+        # Link zum extern hinterlegten Issue-Tracker Redmine um).
+        $titelEscaped = ($mr.title -replace '\|', '\|') -replace '#(\d+)', '\#$1'
         $sha = if ($mr.merge_commit_sha) { $mr.merge_commit_sha.Substring(0, 8) } else { "-" }
         $zeilen += "| [!$($mr.iid)]($($mr.web_url)) | $titelEscaped | $ticketLink | ``$($mr.source_branch)`` | $sha |"
     }
@@ -102,7 +106,7 @@ $einleitungZeilen = @(
     "Automatisch generiert aus den GitLab-Merge-Requests dieses Projekts",
     "(``scripts/wiki/generiere_mr_uebersicht.ps1``, Ticket #131). Diese Seite",
     "ist eine reine Ableitung -- Aenderungen hier gehen beim naechsten Lauf",
-    "verloren, siehe [[Home]] fuer den Hintergrund.",
+    "verloren, siehe [[FritzBoxAnalyse_Home|Startseite]] fuer den Hintergrund.",
     "",
     "Ticket-Zuordnung wird per Regex aus dem MR-Titel abgeleitet (Muster",
     "``#<nr>``) -- MRs ohne Ticketnummer im Titel bleiben ohne Zuordnung.",

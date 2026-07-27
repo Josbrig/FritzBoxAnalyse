@@ -104,7 +104,13 @@ foreach ($gruppe in $gruppen) {
         $ticketNr = Get-TicketAusBranchname -name $b.name
         $ticketLink = if ($ticketNr) { "[[Ticket-$ticketNr|#$ticketNr]]" } else { "-" }
         $status = if ($b.merged) { "gemergt" } else { "offen" }
-        $commitTitel = ($b.commit.title -replace '\|', '\|')
+        # "#<nr>" im Commit-Titel muss escaped werden, sonst wandelt GitLab
+        # Flavored Markdown es automatisch in einen Link zum extern
+        # hinterlegten Issue-Tracker (Redmine) um -- siehe
+        # generiere_wiki.ps1/ConvertTo-SicherenWikiText fuer den vollen
+        # Befund (real beobachtet: Ticketnummer-Klick landete auf Redmine,
+        # widerspricht der redmine-freien GitHub-Vorbereitung).
+        $commitTitel = ($b.commit.title -replace '\|', '\|') -replace '#(\d+)', '\#$1'
         $zeilen += "| [$($b.name)]($($b.web_url)) | $ticketLink | $status | $commitTitel |"
     }
     $abschnitte += "## $($gruppe.Name) ($($gruppe.Count))`n`n$($zeilen -join "`n")"
@@ -116,13 +122,13 @@ $inhalt = @"
 Automatisch generiert aus dem GitLab-Repository dieses Projekts
 (``scripts/wiki/generiere_branch_uebersicht.ps1``, Ticket #132). Diese
 Seite ist eine reine Ableitung -- Aenderungen hier gehen beim naechsten
-Lauf verloren, siehe [[Home]] fuer den Hintergrund.
+Lauf verloren, siehe [[FritzBoxAnalyse_Home|Startseite]] fuer den Hintergrund.
 
 **Hinweis:** Abweichend vom sonst ueblichen Vorgehen, nur Standard-/
 veroeffentlichte Branches zu zeigen, listet diese Seite ALLE Branches
 dieses Projekts, auch bereits gemergte Feature-Branches -- siehe
-[[Home]] fuer die Begruendung (vollstaendige Nachvollziehbarkeit als
-Demonstrationszweck).
+[[FritzBoxAnalyse_Home|Startseite]] fuer die Begruendung (vollstaendige
+Nachvollziehbarkeit als Demonstrationszweck).
 
 Gesamt: $($branches.Count) Branches in $($gruppen.Count) Gruppen.
 
