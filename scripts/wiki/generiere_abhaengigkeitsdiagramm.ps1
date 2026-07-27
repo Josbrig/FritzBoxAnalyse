@@ -51,9 +51,15 @@ if (-not $gitlabToken) {
     exit 1
 }
 
-$redmineBaseUrl = "https://gitserver.example.invalid:3443"
+# Platzhalter-Default -- fuer die eigene Redmine-Instanz per User-Umgebungs-
+# variable REDMINE_BASE_URL ueberschreiben (analog zu REDMINE_TOKEN).
+$redmineBaseUrl = [System.Environment]::GetEnvironmentVariable("REDMINE_BASE_URL", "User")
+if (-not $redmineBaseUrl) { $redmineBaseUrl = "https://your-redmine-instance" }
 $redmineHeaders = @{ "X-Redmine-API-Key" = $redmineToken }
-$gitlabBaseUrl = "https://gitserver.example.invalid/api/v4"
+# Platzhalter-Default -- fuer die eigene GitLab-Instanz per User-Umgebungs-
+# variable GITLAB_BASE_URL ueberschreiben (analog zu GITLAB_TOKEN).
+$gitlabBaseUrl = [System.Environment]::GetEnvironmentVariable("GITLAB_BASE_URL", "User")
+if (-not $gitlabBaseUrl) { $gitlabBaseUrl = "https://your-gitlab-instance/api/v4" }
 $gitlabHeaders = @{ "PRIVATE-TOKEN" = $gitlabToken; "Content-Type" = "application/json" }
 
 $encodedGitlabPath = [uri]::EscapeDataString($gitlabProjectPath)

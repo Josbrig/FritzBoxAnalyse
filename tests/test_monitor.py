@@ -1184,8 +1184,8 @@ class _FakeCompletedProcess:
 
 
 def test_nic_discards_lesen_parst_json(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Format wie real auf ENTWICKLUNGSRECHNER verifiziert (Get-NetAdapterStatistics
-    # | ... | ConvertTo-Json).
+    # Format wie real auf dem Windows-Testrechner verifiziert
+    # (Get-NetAdapterStatistics | ... | ConvertTo-Json).
     ausgabe = (
         b'{\r\n  "ReceivedDiscardedPackets":  3,\r\n'
         b'  "OutboundDiscardedPackets":  7\r\n}\r\n'
@@ -1369,7 +1369,7 @@ def test_wlan_signal_lesen_englisch(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_wlan_signal_lesen_kein_interface_liefert_none(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Real auf ENTWICKLUNGSRECHNER verifizierte Meldung ohne aktives WLAN-Interface --
+    # Real auf dem Windows-Testrechner verifizierte Meldung ohne aktives WLAN-Interface --
     # der erwartete NORMALFALL bei einer LAN-Verbindung, kein Fehler.
     ausgabe = "Im System ist keine Drahtlosschnittstelle vorhanden.\r\n".encode(
         "cp850"
@@ -1452,7 +1452,7 @@ def test_system_schleife_ohne_wlan_speichert_keinen_messwert(
 
 def test_tcp_retransmits_lesen_deutsch(monkeypatch: pytest.MonkeyPatch) -> None:
     # Reale Ausgabe (gekuerzt) von "netsh interface ipv4 show tcpstats" auf
-    # ENTWICKLUNGSRECHNER -- WICHTIG: enthaelt zusaetzlich eine "Erstsynchronisier-
+    # dem Windows-Testrechner -- WICHTIG: enthaelt zusaetzlich eine "Erstsynchronisier-
     # ungen"-Zeile mit demselben Wortstamm "Neuuebertragene", die NICHT
     # getroffen werden darf.
     ausgabe = (
@@ -1603,7 +1603,7 @@ def test_windows_netzwerk_events_lesen_dedupliziert_ueber_record_id(
 def test_windows_netzwerk_events_lesen_ohne_treffer_liefert_leer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Real auf ENTWICKLUNGSRECHNER verifiziert: Get-WinEvent liefert bei keinem
+    # Real auf dem Windows-Testrechner verifiziert: Get-WinEvent liefert bei keinem
     # Treffer im Zeitraum LEERE stdout (der Exit-Code ist zwar non-zero,
     # wird aber bewusst ignoriert -- kein Fehler, das ist der Normalfall).
     monkeypatch.setattr(
@@ -2021,7 +2021,7 @@ _PATHPING_AUSGABE_OHNE_ZIELVERLUST = (
     "                                0/   4 =  0%   |\r\n"
     # Mittlerer Hop mit 100% Verlust -- ICMP-Ratenbegrenzung, DARF NICHT
     # als verlust_bis_ziel gewertet werden (Kerninterpretationsregel des
-    # Tickets, real auf ENTWICKLUNGSRECHNER so beobachtet).
+    # Tickets, real auf dem Windows-Testrechner so beobachtet).
     "  2  ---       4/   4 =100%     4/   4 =100%  62.155.240.213 \r\n"
     "                                0/   4 =  0%   |\r\n"
     "  3  ---       4/   4 =100%     4/   4 =100%  217.5.80.198 \r\n"
@@ -2595,7 +2595,7 @@ def test_wlan_statistik_speichern_zaehler_ruecksprung_kein_delta(
 
 
 def test_parse_ping_ausgabe_v6_erkennt_erfolgreiche_antwort() -> None:
-    # Format wie real auf ENTWICKLUNGSRECHNER verifiziert: IPv6-Antworten enthalten
+    # Format wie real auf dem Windows-Testrechner verifiziert: IPv6-Antworten enthalten
     # KEIN TTL=-Feld (anders als IPv4) -- parse_ping_ausgabe() waere hier
     # blind, parse_ping_ausgabe_v6() ist deshalb eine eigenstaendige
     # Funktion.
@@ -2618,7 +2618,7 @@ def test_parse_ping_ausgabe_v6_erkennt_sehr_kurze_laufzeit() -> None:
 
 
 def test_parse_ping_ausgabe_v6_kein_ipv6_liefert_none() -> None:
-    # Real verifiziert (ENTWICKLUNGSRECHNER ohne globale IPv6-Konnektivitaet):
+    # Real verifiziert (Windows-Testrechner ohne globale IPv6-Konnektivitaet):
     # "PING: Fehler bei der Uebertragung. Allgemeiner Fehler." enthaelt
     # keinerlei Zeit=/Zeit<-Muster.
     ausgabe = (
@@ -2819,7 +2819,7 @@ def test_nic_energiesparen_aktiv_erkennt_disabled(
 def test_nic_energiesparen_aktiv_leere_ausgabe_liefert_none(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Real auf ENTWICKLUNGSRECHNER verifiziert: AllowComputerToTurnOffDevice liefert
+    # Real auf dem Windows-Testrechner verifiziert: AllowComputerToTurnOffDevice liefert
     # bei praktisch jedem getesteten Adapter (inkl. dem tatsaechlich
     # genutzten WLAN-Adapter) eine leere Ausgabe -- kein Fehlerfall,
     # sondern der haeufigste reale Zustand.

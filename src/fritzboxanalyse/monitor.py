@@ -159,8 +159,8 @@ def _ping_einmal(ziel: str) -> float | None:
 def parse_ping_ausgabe_v6(ausgabe: str) -> float | None:
     """Extrahiert die RTT (ms) aus einer IPv6-``ping.exe -6``-Ausgabe
     (Ticket #84) -- EIGENSTAENDIGE Funktion, ``parse_ping_ausgabe()`` ist
-    NICHT wiederverwendbar: live auf ENTWICKLUNGSRECHNER verifiziert, dass IPv6-
-    Antwortzeilen unter Windows KEIN ``TTL=``-Feld enthalten (nur
+    NICHT wiederverwendbar: live auf einem Windows-Testrechner verifiziert,
+    dass IPv6-Antwortzeilen unter Windows KEIN ``TTL=``-Feld enthalten (nur
     ``Antwort von <adresse>: Zeit=Xms`` bzw. ``Zeit<1ms`` bei sehr
     kurzer Laufzeit) -- das bisherige Gueltigkeitskriterium ``"TTL=" in
     zeile.upper()`` wuerde bei IPv6 IMMER ``None`` liefern, selbst bei
@@ -253,7 +253,7 @@ def vordergrund_prozess_ermitteln(eigene_pid: int | None = None) -> str | None:
     Anwendungs-Marker-Erkennung (zusammengefuehrt mit der Netzwerklast in
     Ticket #116).
 
-    Technik (verifiziert real auf ENTWICKLUNGSRECHNER, Windows 11): ``GetForeground
+    Technik (verifiziert real auf einem Windows-11-Testrechner): ``GetForeground
     Window`` liefert das Fensterhandle, ``GetWindowThreadProcessId`` die
     zugehoerige Prozess-ID, ``OpenProcess``/``QueryFullProcessImageNameW``
     den vollen Pfad -- alles ueber ``ctypes`` (Python-Standardbibliothek,
@@ -351,7 +351,7 @@ def _neue_logzeilen(
 def _nic_discards_lesen() -> tuple[float, float] | None:
     """Liest die Discard-Zaehler der ersten Netzwerkkarte per PowerShell
     (Ticket #72) -- schliesst den PC als Fehlerquelle aus/ein, unabhaengig
-    von der FritzBox/Leitung. Format real auf ENTWICKLUNGSRECHNER verifiziert:
+    von der FritzBox/Leitung. Format real auf dem Windows-Testrechner verifiziert:
     ``Get-NetAdapterStatistics | Select-Object -First 1
     ReceivedDiscardedPackets,OutboundDiscardedPackets | ConvertTo-Json``
     liefert ``{"ReceivedDiscardedPackets": 0, "OutboundDiscardedPackets": 0}``.
@@ -486,7 +486,7 @@ def _wlan_signal_lesen() -> int | None:
     """Liest die WLAN-Signalstaerke des PCs in Prozent (Ticket #73) --
     trennt ein Funkproblem am Mess-PC von einem Leitungsproblem. ``None``
     ist der ERWARTETE Normalfall bei einer LAN-Verbindung (kein aktives
-    WLAN-Interface, real auf ENTWICKLUNGSRECHNER verifiziert: ``netsh wlan show
+    WLAN-Interface, real auf dem Windows-Testrechner verifiziert: ``netsh wlan show
     interfaces`` meldet dann "Im System ist keine Drahtlosschnittstelle
     vorhanden.") -- dafuer wird bewusst NICHT geloggt, das waere Dauer-
     Log-Spam auf jedem LAN-verbundenen System.
@@ -512,7 +512,7 @@ _TCP_RETRANSMIT_MUSTER = re.compile(
     r"(?:neu.bertragene segmente|segments retransmitted)\D*(\d+)", re.IGNORECASE
 )
 """Lokalisierungsfest fuer DE ("Neuuebertragene Segmente") und EN ("Segments
-Retransmitted"). WICHTIG (real auf ENTWICKLUNGSRECHNER verifiziert): die deutsche
+Retransmitted"). WICHTIG (real auf einem Windows-Testrechner verifiziert): die deutsche
 Ausgabe enthaelt ZUSAETZLICH eine Zeile "Neuuebertragene Erstsynchronisier-
 ungen" -- das Muster verlangt bewusst explizit das Wort "segmente"/
 "segments" direkt danach, um diese zweite, andersartige Zeile NICHT
@@ -550,7 +550,7 @@ _PATHPING_STATISTIK_ZEILE_MUSTER = re.compile(
 ERSTE Verlust-Angabe = "Quelle zum Abs." kumulativ bis zu diesem Knoten).
 Rein numerisch/Interpunktion, daher lokalisierungsunabhaengig (DE
 "Quelle zum Abs." / EN "Source to Here" haben identisches Zahlenformat,
-real auf ENTWICKLUNGSRECHNER fuer DE verifiziert). Erfasst bewusst NICHT Hop 0 (der
+real auf dem Windows-Testrechner fuer DE verifiziert). Erfasst bewusst NICHT Hop 0 (der
 eigene PC, ohne Zeit-/Verlustangabe in gleicher Form) -- die Trefferzahl
 entspricht damit direkt der Anzahl echter Netzwerk-Hops bis zum Ziel."""
 
@@ -573,7 +573,7 @@ def _pathping_analyse(ziel: str) -> dict[str, str | int | float]:
 
     **WICHTIG -- Interpretationsregel (Methodenkatalog):** Verlust an
     einem MITTLEREN Hop ist haeufig nur ICMP-Ratenbegrenzung dieses
-    Routers, KEIN echtes Problem (real auf ENTWICKLUNGSRECHNER beobachtet: Hop 2/3
+    Routers, KEIN echtes Problem (real auf dem Windows-Testrechner beobachtet: Hop 2/3
     zeigten durchgaengig 100% Verlust, obwohl Hop 6/7 -- das eigentliche
     Ziel -- 0% Verlust zeigte). NUR ``verlust_bis_ziel`` (durchgaengiger
     Verlust bis zum Endziel) gilt als Befund -- ein Verlust an einem
@@ -835,7 +835,7 @@ def _windows_netzwerk_events_lesen(
     die Abfragekosten beim allerersten Poll (``seit_record_id == 0``), ohne
     fuer die Deduplizierung selbst massgeblich zu sein.
 
-    Real auf ENTWICKLUNGSRECHNER verifiziert: ``Get-WinEvent`` wirft bei KEINEM
+    Real auf dem Windows-Testrechner verifiziert: ``Get-WinEvent`` wirft bei KEINEM
     Treffer im Zeitraum eine terminierende Exception (auch mit try/catch
     IM PowerShell-Kommando bleibt der Prozess-Exit-Code non-zero) -- das
     ist der NORMALFALL (kein Netzwerkereignis in der Abfragespanne), kein
@@ -904,11 +904,12 @@ def _nic_energiesparen_aktiv() -> bool | None:
 
     ``"Enabled"`` -> ``True``, ``"Disabled"`` -> ``False``, alles andere
     (leere Ausgabe, Fehler, kein Adapter) -> ``None``. WICHTIG (real auf
-    ENTWICKLUNGSRECHNER verifiziert): ``AllowComputerToTurnOffDevice`` liefert bei
-    JEDEM getesteten Adapter (Bluetooth, virtuelle Adapter, aber auch dem
-    tatsaechlich genutzten WLAN-Adapter) einen LEEREN/``$null``-Wert --
-    weder "Enabled" noch "Disabled". Das ist an diesem System der reale,
-    haeufigste Fall (kein Bug), keine Sonderbehandlung noetig: eine leere
+    dem Windows-Testrechner verifiziert): ``AllowComputerToTurnOffDevice``
+    liefert bei JEDEM getesteten Adapter (Bluetooth, virtuelle Adapter,
+    aber auch dem tatsaechlich genutzten WLAN-Adapter) einen LEEREN/
+    ``$null``-Wert -- weder "Enabled" noch "Disabled". Das ist auf einem
+    Windows-Testrechner der reale, haeufigste Fall (kein Bug), keine
+    Sonderbehandlung noetig: eine leere
     Zeile fuehrt bereits ueber den regulaeren Codepfad zu ``None``.
     """
     kommando = (

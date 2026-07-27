@@ -54,7 +54,10 @@ if (-not $token) {
     exit 1
 }
 $headers = @{ "PRIVATE-TOKEN" = $token; "Content-Type" = "application/json" }
-$baseUrl = "https://gitserver.example.invalid/api/v4"
+# Platzhalter-Default -- fuer die eigene GitLab-Instanz per User-Umgebungs-
+# variable GITLAB_BASE_URL ueberschreiben (analog zu GITLAB_TOKEN).
+$baseUrl = [System.Environment]::GetEnvironmentVariable("GITLAB_BASE_URL", "User")
+if (-not $baseUrl) { $baseUrl = "https://your-gitlab-instance/api/v4" }
 
 $encodedPath = [uri]::EscapeDataString($projectPath)
 $project = Invoke-RestMethod -Uri "$baseUrl/projects/$encodedPath" -Headers $headers
