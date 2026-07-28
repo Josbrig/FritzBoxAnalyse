@@ -1858,7 +1858,13 @@ class HauptFenster:
         # noch leer, es gibt also keinen bereits vorhandenen Eintrag, gegen
         # dessen Datum der aelteste neue Eintrag verglichen werden muesste.
         zeilen = _zeilen_mit_datumstrennzeilen(neueste_zuerst, None)
-        for zeile in reversed(zeilen):
+        # Ticket #157 (G10-Fund): _zeilen_mit_datumstrennzeilen() liefert
+        # laut eigenem Docstring die Zeilen bereits FERTIG in
+        # insert(0, ...)-Reihenfolge -- ein zusaetzliches reversed() hier
+        # kehrte die Sortierung ein zweites Mal um und zeigte bei mehreren
+        # gleichzeitig neuen Eintraegen faelschlich die AELTESTEN oben statt
+        # der NEUESTEN (bei genau einem Eintrag fiel das nicht auf).
+        for zeile in zeilen:
             self._ereignisliste.insert(0, zeile)
 
     def _ereignisliste_aktualisieren(self) -> None:
@@ -1882,7 +1888,11 @@ class HauptFenster:
         zeilen = _zeilen_mit_datumstrennzeilen(
             neue_eintraege, naechstes_bekanntes_datum
         )
-        for zeile in reversed(zeilen):
+        # Ticket #157: siehe Kommentar in _ereignisliste_befuellen() --
+        # dasselbe zusaetzliche reversed() kehrte hier bei mehreren
+        # gleichzeitig neuen Ereignissen (z.B. Reconnect + mehrere Resyncs
+        # im selben Poll) die Reihenfolge faelschlich um.
+        for zeile in zeilen:
             self._ereignisliste.insert(0, zeile)
         self._ereignisliste_letzter_bekannter = aktuelle[0]
 

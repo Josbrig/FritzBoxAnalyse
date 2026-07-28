@@ -1573,3 +1573,50 @@ def test_mini_zeitstrahl_hat_zeitachse_und_farblegende_im_fenster(
         )
     finally:
         fenster._fenster.destroy()
+
+
+def test_ereignisliste_zeigt_bei_initialer_mehrfach_befuellung_neuestes_oben(
+    tmp_path: Path,
+) -> None:
+    """Ticket #157 (G10-Fund, entdeckt per Nutzer-Screenshot): ein
+    zusaetzliches ``reversed(zeilen)`` in ``_ereignisliste_befuellen``/
+    ``_ereignisliste_aktualisieren`` kehrte die von
+    ``_zeilen_mit_datumstrennzeilen`` bereits fertig sortierten Zeilen ein
+    zweites Mal um. Bei genau EINEM Eintrag fiel das nicht auf (Grund,
+    warum die bisherigen Tests den Bug nicht fanden) -- erst bei MEHREREN
+    gleichzeitig neuen Eintraegen (hier: initiale Befuellung aus der
+    Datenbank mit drei Ereignissen) zeigte sich, dass das AELTESTE oben
+    landete statt des NEUESTEN. Realtest gegen eine echte Datenbank mit
+    echten Ereignissen, nicht nur gegen die reine Zeilen-Berechnung."""
+    db_pfad = tmp_path / "daten.sqlite"
+    with Speicher(db_pfad) as speicher:
+        speicher.ereignis_schreiben(
+            EreignisTyp.RECONNECT, ts="2026-07-28T10:00:00+00:00"
+        )
+        speicher.ereignis_schreiben(
+            EreignisTyp.RESYNC, ts="2026-07-28T11:00:00+00:00"
+        )
+        speicher.ereignis_schreiben(
+            EreignisTyp.RECONNECT, ts="2026-07-28T12:00:00+00:00"
+        )
+    # wanduhr() ist von jetzt() (monotone Sekunden fuer Intervall-
+    # vergleiche) unabhaengig und bestimmt das 24h-Ladefenster der
+    # initialen Befuellung -- muss explizit auf einen Zeitpunkt nach den
+    # Test-Ereignissen gesetzt werden, sonst fallen sie ausserhalb des
+    # Zeitfensters und der Test wuerde am realen Kalenderdatum haengen.
+    fenster = HauptFenster(
+        TrayZustand(
+            jetzt=Uhr(), wanduhr=lambda: datetime(2026, 7, 28, 12, 30, tzinfo=UTC)
+        ),
+        db_pfad,
+    )
+    try:
+        eintraege = list(fenster._ereignisliste.get(0, tk.END))
+        zeilen_mit_zeit = [z for z in eintraege if not z.startswith("—")]
+        assert len(zeilen_mit_zeit) == 3
+        zeiten = [z.split(" — ")[0] for z in zeilen_mit_zeit]
+        assert zeiten == sorted(zeiten, reverse=True), (
+            f"Ereignisse sind nicht neueste-zuerst sortiert: {zeilen_mit_zeit}"
+        )
+    finally:
+        fenster._fenster.destroy()
