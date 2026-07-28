@@ -1332,9 +1332,30 @@ class Monitor:
                 speicher.messung_schreiben("fritzbox", "poll_erfolg", 1.0)
                 self._messwerte_speichern(speicher, messwerte)
                 for ereignis in pruefer.pruefe(messwerte):
-                    self._ereignis_speichern(
-                        speicher, ereignis.typ, ereignis.details
-                    )
+                    # Ticket #143: ein einzelnes fehlgeschlagenes Ereignis
+                    # (z. B. kurzzeitiger SQLite-Lock "database is locked"
+                    # bei mehreren gleichzeitigen Ereignissen desselben
+                    # Polls, real beobachtet: ein Neustart erzeugt bis zu
+                    # fuenf Ereignisse in derselben Sekunde) darf die
+                    # NACHFOLGENDEN Ereignisse derselben pruefe()-Liste
+                    # nicht verschlucken -- vorher brach eine unbehandelte
+                    # Exception in _ereignis_speichern() die gesamte
+                    # for-Schleife ab, wodurch das Live-Log (In-Memory,
+                    # kein DB-Abgleich waehrend der laufenden Session)
+                    # spaetere Ereignisse nie erhielt, obwohl fruehere
+                    # Ereignisse desselben Polls bereits korrekt in der
+                    # Datenbank UND im Live-Log ankamen.
+                    try:
+                        self._ereignis_speichern(
+                            speicher, ereignis.typ, ereignis.details
+                        )
+                    except Exception:
+                        logger.exception(
+                            "Ereignis %s konnte nicht verarbeitet werden"
+                            " (uebersprungen, weitere Ereignisse dieses"
+                            " Polls werden trotzdem verarbeitet).",
+                            ereignis.typ.value,
+                        )
                 # Eigenstaendig behandelt (Ticket #73-Muster): ein Fehler
                 # beim Online-Monitor-Abruf darf den Hauptpoll (der bereits
                 # erfolgreich war) nicht nachtraeglich als Fehlschlag
