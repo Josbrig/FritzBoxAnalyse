@@ -1,6 +1,6 @@
 # Konzept: Autonome Projektbearbeitung mit Redmine + GitLab durch einen KI-Agenten
 
-**Status:** ENTWURF v2.9 — wird am Projekt FritzBoxAnalyse erprobt; nach
+**Status:** ENTWURF v2.10 — wird am Projekt FritzBoxAnalyse erprobt; nach
 Bewährung Übernahme ins DokuWiki.
 
 **Teilkonzepte:**
@@ -24,6 +24,7 @@ für Laien-Nutzer, Vorsorge für ein mögliches GitHub-Wiki).
 | v2.7 | 2026-07-23 | 3. Retrospektive (M6–M9) — G16 (Live-Verifikation), G17 (Status sofort setzen), G18 (Skripte versionieren) |
 | v2.8 | 2026-07-23 | Teilkonzept Wiki-Nutzung: Redmine-Wiki vs. GitLab-Wiki, beide Wikis befüllt/korrigiert |
 | v2.9 | 2026-07-23 | Teilkonzept Wiki-Nutzung erweitert (v2): Info-Ort für Laien-Nutzer (`README.md`), Vorsorge-Kapitel für ein mögliches künftiges GitHub-Wiki |
+| v2.10 | 2026-07-28 | 4. Retrospektive (M10, EPIC #108/#120/#127) — G19 (EXE-Realtest), G20 (Fehlerbehandlung pro Element), G21 (Wiki-Autolink-Prüfung), G22 (Ausführungsumgebung vor Produktfix ausschließen), G23 (Schutz vor destruktivem checkout), Testkonzept-Stufe 5 (EXE-Realtest) |
 
 **Erprobungsumgebung:** Redmine-Projekt `fritzboxanalyse` (ID 2) +
 GitLab-Projekt `tools/fritzboxanalyse` (ID 123) auf gitserver.
@@ -374,6 +375,132 @@ Abweichungen, die sich als eigenes Muster herauskristallisiert hat.
   Retrospektive, hier aber mit dem Unterschied, dass die Ursache nicht im
   eigenen Testaufbau, sondern in einer systembedingten Ressourcen-Race
   einer Fremdbibliothek lag.
+
+### Vierte Retrospektive (nach M10, EPIC #108/#120/#127, 2026-07-28)
+
+Datengrundlage: über 90 Commits seit der dritten Retrospektive —
+M10-Fertigstellung, EPIC #108 (Anwendungs-Marker), EPIC #120
+(Statusbericht/Tray) sowie EPIC #127 (Wiki-Autonomie-Demonstration,
+Tickets #128–#141, #143, #146, dazu #25/#26/#28/#27/#99/#135).
+Besonderheit dieser Session: erstmals lag der Schwerpunkt nicht mehr auf
+neuer Fachfunktionalität, sondern auf **Produktreife** (Doku,
+KI-Kennzeichnung, Hilfe-Dialog, Testabdeckung der Verteilungsform) und auf
+einem selbst generierten **Wiki als zweitem, öffentlich sichtbarem
+Artefakt** — beides erzeugte neue Fehlerklassen, die in M1–M9 so nicht
+auftraten.
+
+#### Hat sich bewährt (unverändert weiterführen)
+
+- **Reale Vorher-Nachher-Vergleiche statt Code-Lektüre zur
+  Root-Cause-Verifikation.** Bei Ticket #141 (Zeitstrahl-Kollision) führte
+  die erste, rein am Code entwickelte Hypothese (Cluster-zu-Cluster-Abstand)
+  in die Irre; erst ein realer Screenshot-Vergleich (Headless-Edge)
+  zeigte die tatsächliche Ursache (vertikale Kollision Zeitstempel-Zeile/
+  Ereignisreihe). Der falsche Ansatz wurde vollständig verworfen, bevor
+  etwas committet wurde — kein Nachbessern an einer falschen Grundannahme.
+- **Mehrstufige Eingrenzung durch Ausschlussverfahren bei einem
+  schwer reproduzierbaren Bug.** Beim Live-Log-Bug (Ticket #143, real von
+  Jörg an der laufenden EXE während eines gemeinsamen Power-Cycle-Tests
+  entdeckt) wurde systematisch Schicht für Schicht geprüft — HTML-Bericht
+  korrekt, Zeitstrahl korrekt, Datenbankinhalt korrekt, Poll-Erfolgs-Verlauf
+  zeigte Fehlschläge vor dem entscheidenden Poll —, bevor die eigentliche
+  Ursache (eine unbehandelte Exception in der Ereignis-Verarbeitungsschleife
+  bricht bei mehreren gleichzeitigen Ereignissen die Verarbeitung der
+  restlichen ab) klar erkennbar war. Vermeidet Schnellschüsse an
+  Symptomstellen.
+- **DokuWiki-Recherche vor Regelwerk-Bündelung statt aus dem Gedächtnis
+  rekonstruieren** (Ticket #139): die sieben übergreifenden Regeln wurden
+  live aus dem Wiki abgerufen statt aus dem Sitzungskontext
+  zusammengefasst — verhindert, dass eine bereits im Wiki korrigierte
+  Formulierung versehentlich wieder in ihrer alten Fassung im Projekt
+  landet.
+- **Nutzerkorrektur zur Testtiefe unmittelbar in ein systemisches Ticket
+  übersetzt statt nur den Einzelfall zu beheben.** Auf den Hinweis, ein
+  Test sei gegen die Python-Quelle statt gegen die kompilierte EXE
+  gelaufen, wurde nicht nur der eine Test nachgeholt, sondern sofort ein
+  eigenes Ticket (#147) für eine systematische EXE-Testpflicht angelegt —
+  der Einzelfall als Symptom eines fehlenden Prozessschritts erkannt, nicht
+  nur als einmaliger Fehler behandelt.
+
+#### Muss angepasst werden / neue Regeln (Vorfälle in dieser Session, konkret)
+
+- **Tests liefen ausschließlich gegen die `.venv`-Python-Quelle, nie gegen
+  die tatsächlich ausgelieferte Nuitka-EXE — obwohl Jörg das Produkt
+  ausschließlich über die EXE prüft.** Beim Doppelstart-Test (Ticket #146)
+  wurde zunächst nur die Python-Quelle getestet; erst auf Jörgs Hinweis
+  („da du gerade nicht die compilierte version verwendet hast, sondern ein
+  python-script direkt") wurde die EXE neu gebaut und derselbe Test damit
+  wiederholt. Grundproblem: Nuitka-Onefile-Bau, Ressourcenpfade
+  (`LOCALAPPDATA`, `--include-data-dir`), Konsolen-Modus
+  (`--windows-console-mode=disable`) und Prozessstart-Verhalten
+  unterscheiden sich strukturell von einem Python-Interpreter-Start und
+  sind durch reine Quellcode-Tests nicht abgedeckt. Jörgs eigene
+  Beobachtung dazu: „möglicherweise erklärt das warum Du oft denkst das es
+  funktioniert und ich nicht. ich prüfe immer mit der exe." →
+  **Neue Regel G19** (siehe 4.3): jede Änderung an Prozessstart,
+  Ressourcenpfaden, Logging-Zielen, Konsolen-/Fenster-Verhalten oder
+  Einzelinstanz-Schutz wird zusätzlich zum Unit-/Realtest **gegen die
+  frisch gebaute EXE** verifiziert, nicht nur gegen die Python-Quelle
+  (Testkonzept-Stufe 4 in 4.4 entsprechend ergänzt, vgl. Ticket #147).
+- **Eine unbehandelte Exception bei der Verarbeitung eines von mehreren
+  gleichzeitig anfallenden Ereignissen brach stillschweigend die
+  Verarbeitung der übrigen Ereignisse desselben Zyklus ab** (Ticket #143:
+  bei einem Reconnect fielen Reconnect + 3× Resync + Geräteneustart im
+  selben Poll an; ein Fehler beim Speichern des ersten Ereignisses
+  verhinderte, dass die GERAET_NEUSTART-Meldung — das fachlich wichtigste
+  Ereignis — den Live-Log-Callback und die Datenbank erreichte). Eine
+  Schleife über mehrere unabhängige Elemente darf nicht durch den Fehler
+  eines einzelnen Elements vollständig zum Erliegen kommen, wenn die
+  übrigen Elemente eigenständigen fachlichen Wert haben. → **Neue Regel
+  G20** (siehe 4.3): bei der Verarbeitung mehrerer unabhängiger Elemente in
+  einer Schleife (Ereignisse, Messwerte, Batch-Einträge) wird jedes Element
+  einzeln gegen Exceptions abgesichert, mit Logging statt stillem
+  Verschlucken — ein fehlschlagendes Element darf niemals die Verarbeitung
+  der anderen verhindern, außer eine Abhängigkeit zwischen den Elementen
+  macht das fachlich zwingend erforderlich (dann ist das explizit zu
+  begründen, nicht die Voreinstellung).
+- **Generierter Wiki-Freitext aus Redmine-/GitLab-Quellen enthielt
+  `#<nummer>`-Muster (Ticket-/MR-Referenzen), die GitLab Flavored Markdown
+  automatisch zu Links auf den privaten Redmine-Tracker umwandelte** —
+  ein Leck von internen, nicht-öffentlichen URLs in ein Artefakt, das als
+  Teil der Autonomie-Demonstration sichtbar sein sollte (Ticket #139/#142
+  im Umfeld). Live am gerenderten Wiki entdeckt, nicht durch Code-Review
+  vorhersehbar, weil der Automatismus serverseitig beim Rendern greift,
+  nicht beim Schreiben. → **Neue Regel G21** (siehe 4.3): jeder aus
+  Ticket-/MR-Freitext automatisiert generierte Wiki- oder Berichtsinhalt
+  wird vor der Veröffentlichung gegen die Autolink-/Rendering-Regeln der
+  Zielplattform geprüft (z. B. `#<Zahl>`-Escaping bei GitLab), und das
+  Ergebnis wird am gerenderten Ergebnis verifiziert, nicht nur am
+  Quelltext — GFM-Automatismen sind an rohem Markdown-Text unsichtbar.
+- **Ein in der Agenten-Sandbox reproduzierter Hänger
+  (`messagebox.showinfo()` kehrt bei aktiver Zweitinstanz nicht zurück)
+  wurde vor einer Fehlkorrektur an Jörg zur Prüfung am echten Desktop
+  gegeben, statt eigenständig „repariert" zu werden.** Sowohl die
+  Python-Quelle als auch die neu gebaute EXE zeigten denselben Hänger in
+  der Sandbox; erst der reale Desktop-Test durch Jörg („gut, so wie es
+  sein soll.") stellte klar, dass es sich um ein Artefakt dieser
+  speziellen Ausführungsumgebung handelt, nicht um einen Produktfehler —
+  ein Fix hätte funktionierenden Code beschädigt. Bestätigt und erweitert
+  G11 (eigene Ursache vor externer Ursache) um die Kehrseite: bei
+  UI-/Prozess-Verhalten, das sich nur in einer bestimmten
+  Ausführungsumgebung zeigt und dort nicht auflösbar ist, wird die
+  Ausführungsumgebung selbst als Fehlerquelle in Betracht gezogen, bevor
+  am Produkt etwas geändert wird — insbesondere wenn kein Fehlerbild aus
+  dem realen Einsatz vorliegt. → **Neue Regel G22** (siehe 4.3).
+- **Ein diagnostischer `git checkout main -- <Datei>` setzte eigene,
+  unfertige Änderungen an derselben Datei zurück**, ohne dass das im
+  Moment der Ausführung auffiel — bemerkt erst über den nachfolgenden
+  Zustandsabgleich, die Änderungen mussten manuell rekonstruiert werden.
+  Ursache: ein isolierter Diagnose-Schritt an einer Datei, an der zur
+  selben Zeit noch unfertig gearbeitet wurde, ohne vorherige Prüfung, ob
+  der Arbeitsbaum an dieser Datei noch uncommittete Änderungen enthält. →
+  **Neue Regel G23** (siehe 4.3): vor jedem checkout/restore/reset auf eine
+  einzelne Datei oder den ganzen Baum wird per `git status`/`git diff`
+  geprüft, ob genau diese Datei uncommittete eigene Änderungen enthält;
+  falls ja, werden diese vorher gesichert (Stash, Kopie oder Commit) statt
+  sie stillschweigend zu verwerfen — gilt auch für rein diagnostisch
+  gemeinte Zwischenschritte, nicht nur für offensichtlich destruktive
+  Befehle.
 
 ---
 
@@ -835,6 +962,54 @@ neue Info) — solche Tickets haben in der nächsten Session Vorrang.
   (robuster gegen spätere Projekt-/Infrastrukturänderungen). Tokens
   bleiben dabei ausschließlich als Referenz auf User-Umgebungsvariablen
   im Skript, niemals als Wert.
+- **G19 — Realtest gegen die kompilierte EXE, nicht nur gegen die
+  Python-Quelle, bei prozess-/ressourcenpfad-relevanten Änderungen
+  (Vorfall Ticket #146, siehe 0a vierte Retrospektive):** Änderungen an
+  Prozessstart, Ressourcenpfaden (z. B. `LOCALAPPDATA`,
+  `--include-data-dir`), Logging-Zielen, Konsolen-/Fenster-Verhalten oder
+  Einzelinstanz-Schutz werden zusätzlich zum Test gegen die
+  `.venv`-Python-Quelle gegen eine frisch gebaute Nuitka-EXE verifiziert
+  (siehe Testkonzept-Stufe 4 in 4.4). Grund: die EXE unterscheidet sich in
+  genau diesen Aspekten strukturell vom Interpreter-Start — der Mensch
+  prüft ausschließlich über die EXE, ein nur an der Quelle bestandener
+  Test ist daher keine verlässliche Aussage über das ausgelieferte
+  Produkt.
+- **G20 — Fehlerbehandlung pro Einzelelement bei der Verarbeitung
+  mehrerer unabhängiger Elemente in einer Schleife (Vorfall Ticket #143,
+  siehe 0a vierte Retrospektive):** Bei Schleifen über mehrere fachlich
+  unabhängige Elemente (Ereignisse, Messwerte, Batch-Einträge) wird jedes
+  Element einzeln gegen Exceptions abgesichert (try/except pro Element,
+  mit Logging statt stillem Verschlucken). Ein fehlschlagendes Element
+  darf die Verarbeitung der übrigen nicht verhindern, außer eine
+  Abhängigkeit zwischen den Elementen macht das fachlich zwingend
+  erforderlich — das ist dann explizit zu begründen, nicht die
+  Voreinstellung.
+- **G21 — Generierter Wiki-/Berichtsinhalt aus Ticket-/MR-Freitext wird
+  am gerenderten Ergebnis gegen Autolink-/Rendering-Automatismen der
+  Zielplattform geprüft, nicht nur am Quelltext (Vorfall Ticket #139,
+  siehe 0a vierte Retrospektive):** Plattform-Automatismen wie GitLab
+  Flavored Markdowns `#<Zahl>`-Autolink zu einem extern hinterlegten
+  Issue-Tracker sind an rohem Markdown-Text unsichtbar und greifen erst
+  serverseitig beim Rendern. Vor Veröffentlichung wird deshalb das
+  gerenderte Ergebnis (nicht der Quelltext) geprüft, und bekannte
+  Autolink-Muster werden beim Generieren aktiv escaped.
+- **G22 — Ausführungsumgebung als Fehlerquelle in Betracht ziehen, bevor
+  an funktionierendem Produktcode „repariert" wird (Vorfall
+  Doppelstart-Untersuchung, siehe 0a vierte Retrospektive; Ergänzung zu
+  G11):** Zeigt sich ein UI-/Prozess-Verhalten ausschließlich in einer
+  bestimmten Ausführungsumgebung (z. B. der Agenten-Sandbox) und liegt
+  kein Fehlerbild aus dem realen Einsatz vor, wird vor einem Fix am
+  Produkt der reale Zielkontext geprüft (hier: Test am echten Desktop
+  durch den Menschen) — sonst droht eine Fehlkorrektur an Code, der im
+  tatsächlichen Einsatz bereits korrekt funktioniert.
+- **G23 — Vor jedem checkout/restore/reset auf Dateiebene erst auf eigene
+  uncommittete Änderungen an genau dieser Datei prüfen (Vorfall
+  versehentlicher `git checkout main -- gui.py`, siehe 0a vierte
+  Retrospektive):** Auch rein diagnostisch gemeinte Zwischenschritte
+  (z. B. „wie sah die Datei auf main aus") werden vorher per
+  `git status`/`git diff` gegen den aktuellen Arbeitsbaum geprüft; enthält
+  die Zieldatei eigene uncommittete Änderungen, werden diese gesichert
+  (Stash, Kopie oder Zwischen-Commit), bevor der Befehl ausgeführt wird.
 
 ### 4.4 Testkonzept: Erzeugen, Ausführen, Beurteilen
 
@@ -884,6 +1059,20 @@ Ticket braucht, hängt vom Akzeptanzkriterium ab, nicht von Bequemlichkeit:
    auslösen, Entry-Felder per `.insert()`/`.delete()` befüllen — das löst
    exakt denselben Code-Pfad wie ein echter Klick aus, ohne Cursor/Fokus
    zu bewegen.
+5. **EXE-Realtest (neu, aus M10/EPIC #127 abgeleitet, siehe 0a vierte
+   Retrospektive und G19).** Pflicht zusätzlich zu Stufe 3/4, wenn die
+   Änderung Prozessstart, Ressourcenpfade, Logging-Ziele, Konsolen-/
+   Fenster-Verhalten oder Einzelinstanz-Schutz betrifft — reiner
+   Quellcode-Test genügt hier nicht, weil sich der Nuitka-Onefile-Bau
+   (entpackter Bootstrap- + Hauptprozess, andere Pfadauflösung, kein
+   Konsolenfenster bei `--windows-console-mode=disable`) strukturell vom
+   Interpreter-Start unterscheidet. Ablauf: `scripts/build_exe.ps1` (oder
+   äquivalent) neu bauen lassen, den Testfall gegen die frische EXE
+   wiederholen, Ausgabe/Verhalten wie bei Stufe 3 tatsächlich einsehen statt
+   nur den Exit-Code zu prüfen. Zeigt sich ein Verhalten ausschließlich in
+   der Agenten-Sandbox und nicht im realen Einsatz, gilt vor einem Fix
+   zusätzlich G22 (Ausführungsumgebung als Fehlerquelle ausschließen, z. B.
+   durch Test am echten Desktop durch den Menschen).
 
 **Umgang mit Bugs, die ein Realtest aufdeckt (Regel, aus #21/#22
 abgeleitet):** Ein Realtest deckt einen Fehler auf, der nicht Teil des
@@ -1078,3 +1267,4 @@ Kopie.
 | v2.7 | 2026-07-23 | **3. Retrospektive** nach den Tickets #65 sowie #75–#91 (M6–M9, Diagnose-Ausbau in vier Stufen, 27 Tickets/MRs, durchgehend autonom ohne Rückfragen unter einem langen Dauerauftrag abgearbeitet). Neue Regel G16 — Live-Verifikation jeder konkreten technischen Einzelannahme eines Ticket-Texts vor der Umsetzung (nicht nur der grundsätzlichen Machbarkeit), mit drei Reaktionsstufen je nach Tragweite der Abweichung (Implementierungsdetail eigenständig lösen+dokumentieren; Zielkonflikt zwischen Wortlaut und erkennbarem Zweck aktiv beim Nutzer rückfragen; reine Signaturlücken ohne Rückfrage korrigieren) — Anlass: sechs reale Ticket-Text-vs-Realität-Abweichungen (u. a. falsch vermutete TR-064-Actions, IPv6-Ping-Parsing ohne `TTL=`-Feld, WLAN-Kanalwechsel-Vorgabe mit falschem Frequenzband für den im Ticket-Titel benannten DFS-Zweck — Letzteres per aktiver Rückfrage geklärt). Neue Regel G17 — Ticket-Status wechselt auf „In Bearbeitung" als erster Schritt nach dem Branch-Anlegen, nicht erst kurz vor dem Commit (Anlass: Nutzer konnte über das Dashboard während laufender Bearbeitung keinen Fortschritt erkennen). Neue Regel G18 — Workflow-Skripte werden versioniert im Repo abgelegt (`scripts/redmine/`, `scripts/gitlab/`) statt nur im Scratchpad (Anlass: direkter Nutzerhinweis). Neuer Lessons-Learned-Unterabschnitt (0a) mit drei bewährten Mustern (disziplinierte Rückfrage-freie Abarbeitung eines langen Dauerauftrags; G10-Selbstreview fand real einen Bug durch aktives Durchsuchen aller Verwendungsstellen eines geänderten Enums; kombinierte Analysefunktionen statt konkurrierender Einzelregistrierungen am selben Auslöser). |
 | v2.8 | 2026-07-23 | Neues Teilkonzept [`KONZEPT_Projektorganisation_Wiki-Nutzung.md`](KONZEPT_Projektorganisation_Wiki-Nutzung.md): klärt die bisher offene Lücke, wofür Redmine-Wiki und GitLab-Wiki jeweils zuständig sind, nach realer Bestandsaufnahme (Redmine-Wiki seit 2026-07-19 verwaist, GitLab-Wiki nur Platzhalter). Redmine-Wiki bleibt Entscheidungs-/Meilensteinlog dieses Projekts, GitLab-Wiki wird technisches Agenten-Handbuch für Zugriff ganz ohne Redmine-Kontext. Beide Wikis in dieser Session entsprechend befüllt/korrigiert; Abschnitt 2 hier auf das Teilkonzept verschlankt statt Inhalte doppelt zu pflegen. |
 | v2.9 | 2026-07-23 | Teilkonzept Wiki-Nutzung um zwei Punkte erweitert (Jörgs Rückfrage): (1) fehlender Info-Ort für einen Menschen ohne Entwicklerhintergrund identifiziert — `README.md` bekommt einen laienverständlichen Abschnitt „Worum es geht" vor dem bisherigen, unveränderten Entwickler-Teil, kein neues Dokument; (2) Vorsorge-Kapitel für den Fall einer künftigen GitHub-Veröffentlichung, bei der es (anders als bei Redmine+GitLab) nur ein einziges Wiki gibt — Zuordnung nach Zugriffsebene (gitserver-intern vs. öffentlich) statt nach System, GitHub-Wiki würde bereinigte, öffentliche Kurzfassung enthalten, keinen internen Governance-Apparat. Reine Konzeptarbeit, keine GitHub-Anbindung ausgelöst — CLAUDE.md-Vorgabe (Veröffentlichung noch nicht entschieden) bleibt unberührt. |
+| v2.10 | 2026-07-28 | **4. Retrospektive** nach M10 sowie EPIC #108 (Anwendungs-Marker), #120 (Statusbericht/Tray) und #127 (Wiki-Autonomie-Demonstration, über 90 Commits seit der 3. Retrospektive). Neue Regel G19 — Realtest zusätzlich gegen die kompilierte Nuitka-EXE bei prozess-/ressourcenpfad-relevanten Änderungen, nicht nur gegen die Python-Quelle (Anlass: Doppelstart-Test in Ticket #146 lief zunächst nur gegen `.venv`, Nutzer prüft ausschließlich über die EXE; Testkonzept 4.4 um Stufe 5 „EXE-Realtest" ergänzt). Neue Regel G20 — Fehlerbehandlung pro Einzelelement bei Schleifen über mehrere unabhängige Elemente, ein fehlschlagendes Element darf die übrigen nicht blockieren (Anlass: Ticket #143, ein Speicherfehler beim ersten von mehreren gleichzeitigen Ereignissen brach die gesamte Poll-Verarbeitung ab und verschluckte die fachlich wichtigste Meldung). Neue Regel G21 — generierter Wiki-/Berichtsinhalt aus Ticket-/MR-Freitext wird am gerenderten Ergebnis gegen Autolink-Automatismen der Zielplattform geprüft, nicht nur am Quelltext (Anlass: GitLab Flavored Markdown wandelte `#<Zahl>`-Muster automatisch in Links zum privaten Redmine-Tracker um, Ticket #139). Neue Regel G22 — Ausführungsumgebung als Fehlerquelle ausschließen, bevor an funktionierendem Produktcode „repariert" wird, als Ergänzung zu G11 (Anlass: ein in der Agenten-Sandbox reproduzierter `messagebox.showinfo()`-Hänger beim Doppelstart erwies sich nach Test am echten Desktop durch Jörg als Sandbox-Artefakt, kein Produktfehler). Neue Regel G23 — vor jedem dateibezogenen checkout/restore/reset erst auf eigene uncommittete Änderungen an genau dieser Datei prüfen, auch bei rein diagnostisch gemeinten Zwischenschritten (Anlass: ein versehentlicher `git checkout main -- gui.py` setzte eigene unfertige Logging-Änderungen zurück, musste manuell rekonstruiert werden). Neuer Lessons-Learned-Unterabschnitt (0a) mit vier bewährten Mustern (reale Vorher-Nachher-Vergleiche statt reiner Code-Lektüre bei Ticket #141; mehrstufige Ausschluss-Eingrenzung beim Live-Log-Bug #143; DokuWiki-Live-Recherche vor Regelwerk-Bündelung bei Ticket #139; Nutzerkorrektur zur Testtiefe direkt in ein systemisches Folgeticket #147 übersetzt). |

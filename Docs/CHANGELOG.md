@@ -105,7 +105,7 @@ Reconnect/Resync gegen eine echte FritzBox.
 ## Projektübergreifend: Governance-Entwicklung
 
 Parallel zur Produktentwicklung entwickelte sich das
-Redmine/GitLab-Agentenworkflow-Regelwerk (G1–G18) in drei
+Redmine/GitLab-Agentenworkflow-Regelwerk (G1–G23) in vier
 dokumentierten Retrospektiven weiter — siehe
 `Docs/Regelwerk/projektintern/KONZEPT_Projektorganisation_Redmine_GitLab_KI-Agent.md`
 Abschnitt 0a sowie `Docs/Analyse_2026-07-27_Impliziter-Scrum-Prozess.md`
