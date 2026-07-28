@@ -71,9 +71,11 @@ Messwerte erzeugt werden.
 """
 
 import logging
+import logging.handlers
 import sys
 import tkinter
 from datetime import UTC, datetime
+from pathlib import Path
 from tkinter import messagebox
 
 from fritzboxanalyse.einrichtung import EinrichtungsFenster, standard_screenshots_dir
@@ -356,6 +358,43 @@ def _hauptfenster_mit_monitor_zeigen(
         _aufraeumen()
 
 
+_LOG_DATEINAME = "programm.log"
+_LOG_MAX_BYTES = 2_000_000
+_LOG_BACKUP_ANZAHL = 2
+
+
+def _log_datei_ergaenzen(datenverzeichnis: Path) -> None:
+    """Ergaenzt einen rotierenden Datei-Handler zum Root-Logger (Ticket
+    #143) -- ``logging.basicConfig()`` allein loggt nur nach ``stderr``,
+    das bei der GUI-EXE (kein Konsolenfenster, Ticket #45) komplett ins
+    Leere geht. Dadurch blieb ein real aufgetretener Fehler (verschluckte
+    Exception beim Verarbeiten eines Leitungs-Ereignisses, siehe
+    ``Monitor._laufe``) bisher vollstaendig unnachvollziehbar. Rotierend
+    (max. 2 MB, 2 Backups) statt unbegrenzt wachsend, da das Programm laut
+    KONZEPT.md dauerhaft im Hintergrund laufen soll (Autostart). Ein
+    Fehlschlag beim Einrichten des Datei-Handlers (z. B. Schreibrechte)
+    wird bewusst nur geloggt, nicht als fataler Fehler behandelt -- die
+    bestehende ``stderr``-Ausgabe aus ``basicConfig`` bleibt in jedem Fall
+    erhalten."""
+    try:
+        datenverzeichnis.mkdir(parents=True, exist_ok=True)
+        handler = logging.handlers.RotatingFileHandler(
+            datenverzeichnis / _LOG_DATEINAME,
+            maxBytes=_LOG_MAX_BYTES,
+            backupCount=_LOG_BACKUP_ANZAHL,
+            encoding="utf-8",
+        )
+        handler.setFormatter(
+            logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s")
+        )
+        logging.getLogger().addHandler(handler)
+    except OSError:
+        logger.exception(
+            "Log-Datei konnte nicht eingerichtet werden (ignoriert, Logging"
+            " bleibt auf stderr beschraenkt)."
+        )
+
+
 def main() -> int:
     """GUI-Einstiegspunkt; liefert den Prozess-Exit-Code."""
     logging.basicConfig(
@@ -373,6 +412,7 @@ def main() -> int:
     except KonfigFehler as fehler:
         logger.error("%s", fehler)
         return 1
+    _log_datei_ergaenzen(konfiguration.datenverzeichnis)
     try:
         if not zugangsdaten_bekannt(konfiguration):
             _assistent_zeigen(konfiguration)

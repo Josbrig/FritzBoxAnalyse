@@ -21,6 +21,7 @@ wirklich ausbleibt -- deterministisch unabhaengig von Systemlast.
 
 import contextlib
 import socket
+import sqlite3
 import threading
 import time
 from pathlib import Path
@@ -463,6 +464,102 @@ class _FakeZugriffMitReconnect:
 
     def homeplug_geraet_details(self, index: int) -> dict:
         return {}
+
+
+class _FakeZugriffMitMehrerenGleichzeitigenEreignissen(_FakeZugriffMitReconnect):
+    """Erzeugt beim zweiten Poll GLEICHZEITIG einen WAN-Uptime-Ruecksprung
+    (Reconnect) UND einen Geraete-Uptime-Ruecksprung (Geraet-Neustart) --
+    real reproduziert bei einem echten FritzBox-Neustart (Ticket #143,
+    2026-07-28: ein Poll nach einem Neustart lieferte fuenf gleichzeitige
+    Ereignisse: reconnect, drei resync, geraet_neustart)."""
+
+    def messwerte(self) -> FritzboxMesswerte:
+        basis = super().messwerte()
+        geraete_uptime = 1000 if self._aufrufe == 1 else 10
+        return FritzboxMesswerte(
+            wan=basis.wan,
+            dsl=basis.dsl,
+            fehler=basis.fehler,
+            link_up=basis.link_up,
+            geraete_uptime_s=geraete_uptime,
+        )
+
+
+def test_ereignis_fehlschlag_blockiert_nicht_die_nachfolgenden_ereignisse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regressionstest Ticket #143: real reproduziert (gemeinsamer Test mit
+    Joerg am 2026-07-28) erschien ein Geraet-Neustart-Ereignis im
+    Zeitstrahl-Diagramm und im HTML-Bericht (beide datenbankbasiert)
+    korrekt, aber NICHT im textuellen Live-Ereignis-Log (In-Memory-Pfad
+    ueber den bei_ereignis-Callback). Root Cause: eine unbehandelte
+    Exception beim Speichern EINES von mehreren gleichzeitigen Ereignissen
+    brach die gesamte Verarbeitungsschleife ab -- nachfolgende Ereignisse
+    desselben Polls erreichten den Live-Log-Callback nie, obwohl sie
+    (falls das fehlgeschlagene Ereignis nicht das erste in der Liste war)
+    durchaus noch in die Datenbank geschrieben worden waeren.
+
+    Dieser Test erzwingt genau diesen Fall: das ERSTE von mehreren
+    gleichzeitigen Ereignissen (RECONNECT, da _pruefe_reconnect als erstes
+    in FritzboxEreignisPruefer.pruefe() aufgerufen wird) schlaegt beim
+    Speichern fehl -- das NACHFOLGENDE Ereignis (GERAET_NEUSTART) muss
+    trotzdem den bei_ereignis-Callback erreichen.
+    """
+    monkeypatch.setattr(monitor_modul, "FRITZBOX_POLL_INTERVALL_S", 0.02)
+    konfiguration = _konfiguration(tmp_path)
+
+    urspruengliches_schreiben = Speicher.ereignis_schreiben
+    fehlschlag_ausgeloest = False
+
+    def _schreiben_erster_versuch_schlaegt_fehl(
+        self: Speicher,
+        typ: EreignisTyp,
+        details: dict | None = None,
+        ts: str | None = None,
+    ) -> None:
+        nonlocal fehlschlag_ausgeloest
+        if typ == EreignisTyp.RECONNECT and not fehlschlag_ausgeloest:
+            fehlschlag_ausgeloest = True
+            raise sqlite3.OperationalError("database is locked")
+        urspruengliches_schreiben(self, typ, details, ts)
+
+    monkeypatch.setattr(
+        Speicher, "ereignis_schreiben", _schreiben_erster_versuch_schlaegt_fehl
+    )
+
+    gemeldete_typen: list[EreignisTyp] = []
+    monitor = Monitor(
+        konfiguration,
+        _FakeZugriffMitMehrerenGleichzeitigenEreignissen(),
+        bei_ereignis=gemeldete_typen.append,
+    )
+    schleifen_thread = threading.Thread(
+        target=monitor._fritzbox_schleife, daemon=True  # noqa: SLF001
+    )
+    schleifen_thread.start()
+    try:
+        ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+        while time.monotonic() < ablauf:
+            if EreignisTyp.GERAET_NEUSTART in gemeldete_typen:
+                break
+            time.sleep(_WARTE_INTERVALL_S)
+    finally:
+        monitor._stop.set()  # noqa: SLF001
+        schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
+
+    assert fehlschlag_ausgeloest, "Test-Setup fehlerhaft: kein RECONNECT ausgeloest"
+    assert EreignisTyp.GERAET_NEUSTART in gemeldete_typen, (
+        "GERAET_NEUSTART erreichte den Live-Log-Callback nicht, obwohl das "
+        "vorherige RECONNECT-Ereignis beim Speichern fehlschlug -- die "
+        "Verarbeitungsschleife muss auch nach einem Fehlschlag mit den "
+        "naechsten Ereignissen desselben Polls weitermachen."
+    )
+    # Auch in der Datenbank: das fehlgeschlagene RECONNECT wurde NICHT
+    # gespeichert (erwartetes Verhalten, kein Teil dieses Bugs), aber
+    # GERAET_NEUSTART sehr wohl.
+    with Speicher(konfiguration.db_pfad) as speicher:
+        ereignisse = speicher.ereignisse_lesen("0", "9999")
+    assert any(e.typ == EreignisTyp.GERAET_NEUSTART for e in ereignisse)
 
 
 def test_stoerungsverdacht_entsteht_auch_ohne_aktive_sitzung(
