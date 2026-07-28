@@ -55,6 +55,8 @@ das Problem liegt außerhalb".
 
 **Verbindliche Spezifikation:** [Docs/KONZEPT.md](Docs/KONZEPT.md)
 (Abschnitt 7 für die vollständige Architektur-/Modulübersicht)
+**Glossar/Terminologie:** [Docs/GLOSSAR.md](Docs/GLOSSAR.md) (Fach- und
+Projektbegriffe alphabetisch erklärt)
 **Projektorganisation (Redmine/GitLab/Agent):**
 [Docs/KONZEPT_Projektorganisation_Redmine_GitLab_KI-Agent.md](Docs/KONZEPT_Projektorganisation_Redmine_GitLab_KI-Agent.md)
 **Änderungshistorie/Meilensteine:** [Docs/CHANGELOG.md](Docs/CHANGELOG.md)
