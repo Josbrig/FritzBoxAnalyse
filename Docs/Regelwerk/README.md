@@ -16,7 +16,7 @@ projektübergreifendes Regelwerk für andere Projekte abzuleiten.
 Docs/Regelwerk/
 ├── README.md                                      ← diese Datei
 ├── projektintern/
-│   ├── KONZEPT_Projektorganisation_Redmine_GitLab_KI-Agent.md   ← G1–G18, drei Retrospektiven
+│   ├── KONZEPT_Projektorganisation_Redmine_GitLab_KI-Agent.md   ← G1–G23, vier Retrospektiven
 │   ├── KONZEPT_Projektorganisation_Wiki-Nutzung.md              ← Wiki-Arbeitsteilung, Abschnitt 7a
 │   ├── KONZEPT_Wiki-Autonomie-Demonstration.md                  ← technisches Umsetzungskonzept EPIC #127
 │   └── ABWEICHUNGEN_vom_uebergreifenden_Regelwerk.md            ← wo Projektpraxis vom generischen Regelwerk abweicht
@@ -84,8 +84,8 @@ allgemeingültiges Regelwerk für andere Projekte ab") direkt darauf
 aufbauen kann:
 
 - `projektintern/` zeigt, wie ein konkretes Projekt ein
-  Governance-Regelwerk von Grund auf entwickelt und in drei
-  dokumentierten Retrospektiven weiterentwickelt hat (G1–G18).
+  Governance-Regelwerk von Grund auf entwickelt und in vier
+  dokumentierten Retrospektiven weiterentwickelt hat (G1–G23).
 - `uebergreifend-aus-dokuwiki/` zeigt den generischen Ausgangspunkt,
   von dem aus projektspezifisch abgewichen wurde.
 - `projektintern/ABWEICHUNGEN_vom_uebergreifenden_Regelwerk.md` liefert
