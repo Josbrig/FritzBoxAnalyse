@@ -171,6 +171,9 @@ def test_hilfe_text_beantwortet_die_kernfragen_ohne_fachvokabular() -> None:
     # (b) was die Ampelfarbe bedeutet
     assert "gruen" in text_klein
     assert "gelb" in text_klein
+    # EPIC #151 / Ticket #155: Rot fehlte bisher, obwohl real verwendet
+    # (TrayZustand.ampel -> Ampel.ROT bei totem Poll-Thread).
+    assert "rot" in text_klein
     # (c) was im Fehlerfall zu tun ist
     assert "stoerung jetzt markieren" in text_klein
     # (d) Datenverbleib (KONZEPT.md §2 Punkt 6: keine Cloud/Konto/Telemetrie)
