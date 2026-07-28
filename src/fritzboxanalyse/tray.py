@@ -1896,7 +1896,28 @@ class HauptFenster:
         Canvas-Items zu aktualisieren -- bei der geringen Elementzahl
         dieses kleinen Widgets unproblematisch, deutlich einfacher als
         Diff-Logik.
+
+        Weder Zeitspanne noch Farbbedeutung der Punkte waren bisher im
+        Fenster selbst erkennbar (Befund EPIC #151/Ticket #153) -- die
+        Farblegende existierte nur im separaten HTML-Bericht
+        (``bericht.py::_zeitstrahl_legende``, Ticket #61). Zeitachsen-Zeile
+        und kompakte Legende ergaenzen dasselbe Muster hier, statt eine neue
+        Loesung zu erfinden.
         """
+        zeitachsen_rahmen = tk.Frame(rahmen)
+        zeitachsen_rahmen.pack(fill="x")
+        tk.Label(
+            zeitachsen_rahmen,
+            text=f"vor {MINI_ZEITSTRAHL_FENSTER_MINUTEN} Min",
+            fg="#888",
+            font=("TkDefaultFont", 8),
+        ).pack(side="left")
+        tk.Label(
+            zeitachsen_rahmen,
+            text="jetzt",
+            fg="#888",
+            font=("TkDefaultFont", 8),
+        ).pack(side="right")
         canvas = tk.Canvas(
             rahmen,
             width=320,
@@ -1905,7 +1926,21 @@ class HauptFenster:
             highlightthickness=1,
             highlightbackground="#ccc",
         )
-        canvas.pack(pady=(0, 12))
+        canvas.pack()
+        legende_rahmen = tk.Frame(rahmen)
+        legende_rahmen.pack(pady=(2, 12), anchor="w")
+        for farbe, text in (
+            (_LEITUNGSEREIGNIS_FARBE, "Leitungs-Ereignis"),
+            (_MINI_ZEITSTRAHL_STOERUNG_FARBE, "Störungs-Marker"),
+        ):
+            punkt = tk.Canvas(
+                legende_rahmen, width=12, height=12, highlightthickness=0
+            )
+            punkt.create_oval(2, 2, 10, 10, fill=farbe, outline="")
+            punkt.pack(side="left", padx=(4, 2))
+            tk.Label(
+                legende_rahmen, text=text, fg="#666", font=("TkDefaultFont", 8)
+            ).pack(side="left", padx=(0, 8))
         return canvas
 
     def _mini_zeitstrahl_zeichnen(self) -> None:

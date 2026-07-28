@@ -1539,3 +1539,34 @@ def test_ereignisliste_sortierrichtung_ist_im_fenster_beschriftet(
         )
     finally:
         fenster._fenster.destroy()
+
+
+def test_mini_zeitstrahl_hat_zeitachse_und_farblegende_im_fenster(
+    tmp_path: Path,
+) -> None:
+    """EPIC #151 / Ticket #153: der Mini-Zeitstrahl zeigte weder das
+    dargestellte Zeitfenster noch die Bedeutung der Punktfarben im Fenster
+    selbst -- die Legende gab es bisher nur im separaten HTML-Bericht.
+    Realtest (Testkonzept-Stufe 4, fokus-neutral, analog Ticket #152)."""
+    db_pfad = tmp_path / "daten.sqlite"
+    with Speicher(db_pfad):
+        pass
+    fenster = HauptFenster(TrayZustand(jetzt=Uhr()), db_pfad)
+    try:
+        texte = _alle_label_texte(fenster._fenster)
+        assert any("jetzt" in t.lower() for t in texte), (
+            f"Keine Zeitachsen-Beschriftung gefunden, Label-Texte: {texte}"
+        )
+        assert any("min" in t.lower() for t in texte), (
+            f"Keine Zeitfenster-Groesse gefunden, Label-Texte: {texte}"
+        )
+        assert any("leitungs-ereignis" in t.lower() for t in texte), (
+            f"Keine Farblegende fuer Leitungs-Ereignisse gefunden,"
+            f" Label-Texte: {texte}"
+        )
+        assert any("störungs-marker" in t.lower() for t in texte), (
+            f"Keine Farblegende fuer Stoerungs-Marker gefunden,"
+            f" Label-Texte: {texte}"
+        )
+    finally:
+        fenster._fenster.destroy()
