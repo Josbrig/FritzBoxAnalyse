@@ -2110,7 +2110,17 @@ class HauptFenster:
             highlightthickness=1,
             highlightbackground="#ccc",
         )
-        canvas.pack(pady=(0, 12))
+        canvas.pack()
+        # Ticket #162: die Min/Max-Beschriftung stand zunaechst IM Canvas
+        # (create_text) -- dort konnte die RTT-Linie je nach Datenlage
+        # exakt durch den Text verlaufen und ihn ueberdecken (Joergs
+        # Screenshot 2026-07-28). Eigenes Label UNTERHALB des Canvas, analog
+        # zur bereits so geloesten Zeitachsen-Beschriftung oben, schliesst
+        # eine Ueberlappung durch die Zeichenflaeche strukturell aus.
+        self._live_ping_graph_werte_label = tk.Label(
+            rahmen, fg="#999", font=("TkDefaultFont", 8)
+        )
+        self._live_ping_graph_werte_label.pack(pady=(0, 12), anchor="e")
         return canvas
 
     def _live_ping_graph_zeichnen(self) -> None:
@@ -2146,6 +2156,7 @@ class HauptFenster:
             messungen, jetzt, LIVE_PING_GRAPH_FENSTER_MINUTEN
         )
         if not punkte:
+            self._live_ping_graph_werte_label.config(text="")
             return
         werte = [wert for _, wert in punkte]
         minimum = min(werte)
@@ -2161,21 +2172,11 @@ class HauptFenster:
             # benennen, nicht nur nackte Zahlen zeigen).
             return 4 + (1 - anteil) * (_LIVE_PING_GRAPH_HOEHE - 8)
 
-        self._live_ping_graph.create_text(
-            breite - 4,
-            y(maximum),
-            text=f"langsamste: {maximum:.0f} ms",
-            fill="#999",
-            font=("TkDefaultFont", 7),
-            anchor="e",
-        )
-        self._live_ping_graph.create_text(
-            breite - 4,
-            y(minimum),
-            text=f"schnellste: {minimum:.0f} ms",
-            fill="#999",
-            font=("TkDefaultFont", 7),
-            anchor="e",
+        # Ticket #162: als Label UNTER dem Canvas statt als create_text IM
+        # Canvas (siehe Kommentar in _live_ping_graph_erstellen) -- kann
+        # dadurch nie von der RTT-Linie ueberdeckt werden.
+        self._live_ping_graph_werte_label.config(
+            text=f"langsamste: {maximum:.0f} ms · schnellste: {minimum:.0f} ms"
         )
         koordinaten = [
             koordinate
