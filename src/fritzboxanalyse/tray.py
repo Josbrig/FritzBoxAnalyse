@@ -1239,6 +1239,54 @@ Ereignisliste und der Bericht-Knopf)."""
 
 _MINI_ZEITSTRAHL_HOEHE: Final[int] = 24
 
+LIVE_PING_GRAPH_FENSTER_MINUTEN: Final[int] = 30
+"""Zeitfenster des Live-Ping-Graphen im Hauptfenster (Ticket #161, EPIC
+#159) -- dieselbe Fensterbreite wie der Mini-Zeitstrahl
+(:data:`MINI_ZEITSTRAHL_FENSTER_MINUTEN`), damit beide Elemente exakt
+denselben Zeitraum zeigen und der Nutzer sie gedanklich uebereinanderlegen
+kann. Ersetzt die entfernte LATENZSPITZE-Einzelmeldung (Ticket #160) durch
+eine kontinuierliche Darstellung, die keine Ursachenaussage suggeriert,
+die die Messmethode nicht liefern kann."""
+
+_LIVE_PING_GRAPH_HOEHE: Final[int] = 40
+"""Etwas hoeher als der Mini-Zeitstrahl (:data:`_MINI_ZEITSTRAHL_HOEHE`),
+da hier zusaetzlich eine Y-Achsen-Beschriftung (schnellste/langsamste,
+analog Ticket #158) Platz braucht."""
+
+_LIVE_PING_GRAPH_QUELLE: Final[str] = "ping:fritz.box"
+"""Dieselbe Messquelle wie der Qualitaetsgraph im HTML-Bericht
+(``tray.py::bericht_erstellen``, ``quelle == "ping:fritz.box"``) --
+RTT-Messung gegen die FritzBox selbst, nicht gegen ein WAN-Ziel, damit
+Live-Graph und Bericht-Graph dieselbe Groesse beschreiben."""
+
+
+def _live_ping_graph_punkte(
+    messungen: list[Messung],
+    jetzt: datetime,
+    fenster_minuten: int,
+) -> list[tuple[float, float]]:
+    """Ermittelt (x-Anteil, RTT-ms)-Paare fuer Messungen innerhalb des
+    letzten ``fenster_minuten``-Zeitfensters (Ticket #161, EPIC #159).
+
+    Reine Funktion (GUI-frei testbar), analog zu
+    :func:`_mini_zeitstrahl_marker` -- ``x-Anteil`` ist 0.0
+    (Fensteranfang) bis 1.0 (jetzt). Messungen ausserhalb des Fensters
+    werden weggelassen. Chronologisch sortiert, damit der Aufrufer direkt
+    eine ``polyline`` daraus bauen kann, ohne selbst noch sortieren zu
+    muessen.
+    """
+    fenster_start = jetzt - timedelta(minutes=fenster_minuten)
+    fenster_s = max(fenster_minuten * 60, 1.0)
+    punkte: list[tuple[float, float]] = []
+    for messung in messungen:
+        zeitpunkt = datetime.fromisoformat(messung.ts)
+        if zeitpunkt < fenster_start or zeitpunkt > jetzt:
+            continue
+        anteil = (zeitpunkt - fenster_start).total_seconds() / fenster_s
+        punkte.append((anteil, messung.wert))
+    punkte.sort(key=lambda p: p[0])
+    return punkte
+
 
 @dataclass(frozen=True, slots=True)
 class LoginErgebnis:
@@ -1731,6 +1779,8 @@ class HauptFenster:
             ).pack(pady=(0, 12))
         self._mini_zeitstrahl = self._mini_zeitstrahl_erstellen(rahmen)
         self._mini_zeitstrahl_zeichnen()
+        self._live_ping_graph = self._live_ping_graph_erstellen(rahmen)
+        self._live_ping_graph_zeichnen()
         self._ereignisliste = self._ereignisliste_erstellen(rahmen)
         # Getrennt von der Datenbank-Befuellung: TrayZustand.juengste_ereignisse
         # (In-Memory seit Programmstart) beginnt hier immer leer, unabhaengig
@@ -2019,6 +2069,129 @@ class HauptFenster:
                 outline="",
             )
 
+    def _live_ping_graph_erstellen(self, rahmen: tk.Frame) -> tk.Canvas:
+        """Baut den kontinuierlichen Live-Ping-Graph (Ticket #161, EPIC
+        #159) -- ersetzt die entfernte LATENZSPITZE-Einzelmeldung (Ticket
+        #160) durch eine Darstellung, die keine Ursachenaussage
+        suggeriert, die die Messmethode nicht liefern kann (Nutzerfeedback
+        Joerg 2026-07-28: "ist es die normale auslastung im eigenen
+        netzwerk? Oder schwaechelt der provider? ... Wenn es nur eine
+        normale auslastung ist reicht ein live-ping-graph aus, ist sogar
+        besser").
+
+        Zeitachsen- und Y-Achsen-Beschriftung von Anfang an vorhanden
+        (Lehre aus EPIC #151/Ticket #153/#158, wo beides erst nachtraeglich
+        ergaenzt werden musste)."""
+        zeitachsen_rahmen = tk.Frame(rahmen)
+        zeitachsen_rahmen.pack(fill="x")
+        tk.Label(
+            zeitachsen_rahmen,
+            text=f"vor {LIVE_PING_GRAPH_FENSTER_MINUTEN} Min",
+            fg="#888",
+            font=("TkDefaultFont", 8),
+        ).pack(side="left")
+        tk.Label(
+            zeitachsen_rahmen,
+            text="jetzt",
+            fg="#888",
+            font=("TkDefaultFont", 8),
+        ).pack(side="right")
+        tk.Label(
+            rahmen,
+            text="Antwortzeit zur FritzBox (Ping, ms)",
+            fg="#888",
+            font=("TkDefaultFont", 8),
+        ).pack(anchor="w")
+        canvas = tk.Canvas(
+            rahmen,
+            width=320,
+            height=_LIVE_PING_GRAPH_HOEHE,
+            bg="white",
+            highlightthickness=1,
+            highlightbackground="#ccc",
+        )
+        canvas.pack(pady=(0, 12))
+        return canvas
+
+    def _live_ping_graph_zeichnen(self) -> None:
+        """Zeichnet den Live-Ping-Graph komplett neu (Ticket #161), analog
+        zu :meth:`_mini_zeitstrahl_zeichnen` -- liest die juengsten
+        RTT-Messungen direkt aus der Datenbank, da ``TrayZustand`` (anders
+        als bei Ereignissen) keine In-Memory-Historie einzelner Messwerte
+        haelt (jeder Ping-Wert wird von ``monitor.py::_ping_schleife``
+        sofort in die Datenbank geschrieben, nicht zusaetzlich im Prozess
+        gepuffert)."""
+        self._live_ping_graph.delete("all")
+        breite = int(self._live_ping_graph.cget("width"))
+        jetzt = self._zustand.wanduhr()
+        fenster_start = jetzt - timedelta(minutes=LIVE_PING_GRAPH_FENSTER_MINUTEN)
+        try:
+            with Speicher(self._db_pfad) as speicher:
+                messungen = [
+                    m
+                    for m in speicher.messungen_lesen(
+                        "rtt_ms",
+                        fenster_start.isoformat(timespec="seconds"),
+                        jetzt.isoformat(timespec="seconds"),
+                    )
+                    if m.quelle == _LIVE_PING_GRAPH_QUELLE
+                ]
+        except Exception:
+            logger.exception(
+                "Live-Ping-Graph: Messwerte konnten nicht aus der Datenbank"
+                " gelesen werden (ignoriert, Graph bleibt leer)."
+            )
+            return
+        punkte = _live_ping_graph_punkte(
+            messungen, jetzt, LIVE_PING_GRAPH_FENSTER_MINUTEN
+        )
+        if not punkte:
+            return
+        werte = [wert for _, wert in punkte]
+        minimum = min(werte)
+        maximum = max(werte)
+        spanne = max(maximum - minimum, 1.0)
+
+        def y(wert: float) -> float:
+            anteil = (wert - minimum) / spanne
+            # Hoehere RTT = schlechtere Qualitaet = weiter UNTEN (uebliche
+            # Lesart "oben ist gut"), konsistent mit bericht.py::
+            # _qualitaetsgraph_svg -- siehe dortige y()-Funktion und
+            # Ticket #158 (Achsenbeschriftung muss die Richtung eindeutig
+            # benennen, nicht nur nackte Zahlen zeigen).
+            return 4 + (1 - anteil) * (_LIVE_PING_GRAPH_HOEHE - 8)
+
+        self._live_ping_graph.create_text(
+            breite - 4,
+            y(maximum),
+            text=f"langsamste: {maximum:.0f} ms",
+            fill="#999",
+            font=("TkDefaultFont", 7),
+            anchor="e",
+        )
+        self._live_ping_graph.create_text(
+            breite - 4,
+            y(minimum),
+            text=f"schnellste: {minimum:.0f} ms",
+            fill="#999",
+            font=("TkDefaultFont", 7),
+            anchor="e",
+        )
+        koordinaten = [
+            koordinate
+            for anteil, wert in punkte
+            for koordinate in (4 + anteil * (breite - 8), y(wert))
+        ]
+        if len(punkte) == 1:
+            x, ypos = koordinaten
+            self._live_ping_graph.create_oval(
+                x - 2, ypos - 2, x + 2, ypos + 2, fill="#1565c0", outline=""
+            )
+        else:
+            self._live_ping_graph.create_line(
+                *koordinaten, fill="#1565c0", width=1.5
+            )
+
     def _benutzer_text(self) -> str:
         """Text fuer das Benutzer-Label (Akzeptanzkriterium (a)).
 
@@ -2248,6 +2421,7 @@ class HauptFenster:
         self._benutzer_label.config(text=self._benutzer_text())
         self._ereignisliste_aktualisieren()
         self._mini_zeitstrahl_zeichnen()
+        self._live_ping_graph_zeichnen()
         self._anwendungs_marker_anzeige_aktualisieren()
         if self._bei_periodischem_tick is not None:
             try:
