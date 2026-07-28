@@ -54,8 +54,11 @@ inklusive des beweiskräftigen Nachweises „die eigene Leitung ist in Ordnung,
 das Problem liegt außerhalb".
 
 **Verbindliche Spezifikation:** [Docs/KONZEPT.md](Docs/KONZEPT.md)
+(Abschnitt 7 für die vollständige Architektur-/Modulübersicht)
 **Projektorganisation (Redmine/GitLab/Agent):**
 [Docs/KONZEPT_Projektorganisation_Redmine_GitLab_KI-Agent.md](Docs/KONZEPT_Projektorganisation_Redmine_GitLab_KI-Agent.md)
+**Änderungshistorie/Meilensteine:** [Docs/CHANGELOG.md](Docs/CHANGELOG.md)
+**Gebündeltes Governance-Regelwerk:** [Docs/Regelwerk/README.md](Docs/Regelwerk/README.md)
 
 ## Entwicklung
 
@@ -67,24 +70,71 @@ C:\Python314\python -m venv .venv
 .venv\Scripts\python -m mypy
 ```
 
-Konsolenversion (Meilenstein 1, Tray-Modul separat in `tray.py` — die
-Verdrahtung zu einem einzigen GUI-Einstieg folgt in Meilenstein 2) starten:
+**GUI-Version** (primäre, für den Endnutzer vorgesehene Programmform —
+Einrichtungsassistent bei unbekannten Zugangsdaten, sonst dauerhaftes
+Hauptfenster mit optionalem Tray-Icon, siehe `Docs/KONZEPT.md` §6.1/§6.2):
+
+```powershell
+.venv\Scripts\python -m fritzboxanalyse.gui
+```
+
+**Konsolenversion** (`__main__.py`, ursprünglicher Meilenstein-1-Einstieg
+ohne grafische Oberfläche — weiterhin lauffähig, aber nicht die für
+Endnutzer vorgesehene Form):
 
 ```powershell
 .venv\Scripts\python -m fritzboxanalyse
 ```
+
+Alle CLI-Optionen der Konsolenversion:
+
+| Option | Wirkung |
+|---|---|
+| `--version` | Programmversion ausgeben und beenden |
+| `--zugangsdaten-aendern` | Benutzer/Passwort neu abfragen, live gegen die FritzBox prüfen, gespeicherte Werte ersetzen |
 
 Beim ersten Start fragt das Programm nach FritzBox-Benutzer und -Passwort,
 prüft sie live gegen die Box und merkt sie sich erst bei Erfolg — danach
 loggt es sich ohne Rückfrage ein. Welche Rechte der FritzBox-Benutzer
 dafür braucht (und wie man einen eigenen Minimalbenutzer nur fürs Tool
 anlegt): [Docs/ANLEITUNG_FritzBox_Benutzer_Einrichten.md](Docs/ANLEITUNG_FritzBox_Benutzer_Einrichten.md).
-Zugangsdaten ändern:
-
-```powershell
-.venv\Scripts\python -m fritzboxanalyse --zugangsdaten-aendern
-```
 
 Alle Messdaten bleiben lokal (SQLite in `%LOCALAPPDATA%\FritzboxAnalyse\`).
 Das FritzBox-Passwort liegt ausschließlich im Windows Credential Manager
 (Dienst `fritzboxanalyse`), niemals in Dateien oder Logs.
+
+## EXE-Build
+
+Reproduzierbarer Nuitka-Build (Einstiegspunkt `gui.py`, nicht
+`__main__.py`):
+
+```powershell
+.\build\nuitka_build.ps1
+```
+
+Details zum Build-Vorgang selbst (warum Nuitka statt PyInstaller, welche
+Nuitka-Optionen und warum): [Docs/Bericht_2026-07-23_EXE-Build-Erklaerung.md](Docs/Bericht_2026-07-23_EXE-Build-Erklaerung.md).
+Cross-Compilation ist nicht möglich — der Build muss auf einem
+Windows-System mit installiertem MSVC laufen.
+
+## Troubleshooting
+
+- **Kein Tray-Icon sichtbar:** auf manchen Windows-Systemen registriert
+  sich das `pystray`-Icon zwar bei Windows, wird aber trotzdem nicht
+  angezeigt (real reproduziert, kein Bug dieses Projekts — Details:
+  [Docs/Bericht_2026-07-20_Tray-Icon-Systembefund.md](Docs/Bericht_2026-07-20_Tray-Icon-Systembefund.md)).
+  **Kein Problem in der Praxis:** seit dem dauerhaften Hauptfenster
+  (Ticket #47) ist das Tray-Icon nur noch eine optionale Zusatzanzeige,
+  die primäre Oberfläche ist das Hauptfenster.
+- **SmartScreen-Warnung beim ersten EXE-Start:** möglich, da die EXE
+  unsigniert ist (kein Code-Signing-Zertifikat). Im dokumentierten
+  Smoke-Test trat sie nicht auf, ist aber je nach System/Windows-Version
+  nicht ausgeschlossen — „Weitere Informationen" → „Trotzdem ausführen".
+- **Programm startet doppelt / scheint nichts zu tun:** Einzelinstanz-
+  Schutz (`einzelinstanz.py`) verhindert einen versehentlichen
+  Doppelstart automatisch; ein zweiter Start beendet sich sofort wieder,
+  ohne die laufende Instanz zu stören.
+- **Zugangsdaten falsch/FritzBox-Benutzer ohne ausreichende Rechte:**
+  siehe [Docs/ANLEITUNG_FritzBox_Benutzer_Einrichten.md](Docs/ANLEITUNG_FritzBox_Benutzer_Einrichten.md)
+  für die benötigten Mindestrechte und wie man einen eigenen
+  Minimalbenutzer anlegt.

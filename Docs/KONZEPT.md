@@ -198,27 +198,32 @@ Das **Gesamt-Verdikt** des Berichts aggregiert alle Vorfall-Abschnitte des Auswe
 
 ---
 
-## 7. Projektstruktur (Vorgabe)
+## 7. Projektstruktur (Ist-Stand, siehe `Docs/CHANGELOG.md` für die Entstehung)
 
 ```
 fritzboxanalyse/
 ├── KONZEPT.md              ← dieses Dokument
 ├── pyproject.toml
 ├── src/fritzboxanalyse/
-│   ├── __main__.py         # Einstieg, Single-Instance-Guard
+│   ├── __main__.py         # Konsolen-Einstieg
+│   ├── gui.py               # GUI-Einstiegspunkt: Assistent + Hauptfenster + optionales Tray
 │   ├── einrichtung.py      # Assistent (tkinter)
-│   ├── monitor.py          # Poll-Schleifen (Threads: fritzbox, ping, anwendungs-marker)
+│   ├── einzelinstanz.py     # Einzelinstanz-Schutz gegen versehentlichen Doppelstart
+│   ├── autostart.py         # Windows-Autostart via HKCU-Run-Eintrag
+│   ├── monitor.py          # Poll-Schleifen (Threads: fritzbox, ping, system, anwendungs-marker)
 │   ├── fritzbox.py         # TR-064-Zugriff, Kapselung fritzconnection, Kabel-Fallback
 │   ├── ereignisse.py       # Ableitungslogik (§5.1–5.4), Schwellwerte zentral
-│   ├── korrelation.py      # Verdikt-Logik (§5.5)
+│   ├── korrelation.py      # Verdikt-Logik (§5.5), zurückgerechnete Uptime-Kausalitätsprüfung
 │   ├── qualitaetsbewertung.py  # Praeventive Grundqualitaets-Bewertung (§5.6)
 │   ├── qualitaetsempfehlung.py # Empfehlungstexte dazu, keine Konfig-Anleitung
 │   ├── speicher.py         # SQLite-Schicht (Schema s. u.)
-│   ├── bericht.py          # HTML/SVG-Erzeugung (Störungsbericht)
+│   ├── bericht.py          # HTML/SVG-Erzeugung (Störungsbericht), KI-Kennzeichnung
 │   ├── statusbericht.py    # HTML-Erzeugung (Status-/Qualitaetsbericht, §5.6)
-│   ├── tray.py             # pystray, Statusfenster, Störungs-Marker
+│   ├── tray.py             # pystray, Statusfenster/Hauptfenster, Störungs-Marker
 │   └── konfig.py           # INI in %LOCALAPPDATA%, keyring-Anbindung
 ├── tests/                  # pytest; fritzbox.py gegen aufgezeichnete SOAP-Antworten
+├── scripts/                 # Redmine-/GitLab-/Wiki-Agentenworkflow-Skripte (siehe scripts/README.md)
+├── Docs/Regelwerk/          # Gebuendeltes Governance-Regelwerk (projektintern + DokuWiki-Kopien)
 └── build/nuitka_build.ps1  # reproduzierbarer EXE-Build
 ```
 
@@ -230,13 +235,30 @@ Der Implementierer arbeitet nach dem Regelwerk des Skills `python` (inkl. Nuitka
 
 ## 8. Meilensteine
 
-1. **Kern-Messung:** `fritzbox.py` + `speicher.py` + `monitor.py` als Konsolenversion; nachweislich korrekte Erkennung von Reconnect/Resync (Test: WLAN-Call der FritzBox „Neu verbinden" auslösen und Ereignis im Log sehen).
-2. **Einrichtungsassistent + Tray + Störungs-Marker.** Screenshots für die Fehlschlag-Hilfe anfertigen (FritzBox-Oberfläche: „Zugriff für Anwendungen", Benutzerverwaltung).
-3. **Korrelation + Bericht.**
-4. **EXE-Build (Nuitka), Test auf jungfräulichem Windows-11-System** (keine Python-Installation, Nicht-Admin-Konto, SmartScreen-Verhalten dokumentieren).
-5. **Feldtest an einem realen Anschluss:** Tool an einem Anschluss mit dem zu untersuchenden Problem betreiben, einen repräsentativen Zeitraum überwachen, Bericht bewerten, Schwellwerte (§5.1, §5.2) nachjustieren.
+Ursprünglich als fünf Meilensteine geplant (1–5, siehe Historie in
+`Docs/CHANGELOG.md`), im Projektverlauf um weitere Ausbaustufen
+erweitert, sobald der jeweils vorherige Meilenstein lauffähig
+verifiziert war:
 
-Jeder Meilenstein endet lauffähig; nicht mit 2 beginnen, bevor 1 gegen eine echte FritzBox verifiziert ist.
+1. **Kern-Messung:** `fritzbox.py` + `speicher.py` + `monitor.py` als Konsolenversion; nachweislich korrekte Erkennung von Reconnect/Resync.
+2. **Einrichtungsassistent + Tray + Störungs-Marker.**
+3. **Korrelation + Bericht.**
+4. **EXE-Build (Nuitka), Test auf jungfräulichem Windows-11-System.**
+5. **Feldtest an einem realen Anschluss.**
+6. **Diagnose-Ausbau Stufe A** (u. a. Watchdog, robuste Poll-Threads).
+7. **Diagnose-Ausbau Stufe B** (u. a. SNR/Dämpfung, DS-Lite, Ereignisprotokoll, WLAN-Signal am PC).
+8. **Diagnose-Ausbau Stufe C** (u. a. Tiefenanalyse-Trigger, Pathping, TCP-Port-Reachability).
+9. **Diagnose-Ausbau Stufe D** (u. a. Powerline-Diagnose, NIC-Energiesparen).
+10. **Autonome, markerunabhängige Leitungsbewertung** (Konzept v2.10/2.11): Kausalitätsprüfung über zurückgerechnete FritzBox-Uptime statt kalibriertem Zeitschwellwert; Anwendungs-Marker (EPIC #108) und ereignisunabhängiger Status-/Qualitätsbericht (EPIC #120) als optionale, nicht mehr verdikt-relevante Zusatzfunktionen.
+11. **Veröffentlichung als Redmine/GitLab-Autonomie-Demonstration** (EPIC #127): projektspezifische Ausnahme, siehe `Docs/KONZEPT_Projektorganisation_Wiki-Nutzung.md` Abschnitt 7a.
+
+Jeder Meilenstein endet lauffähig; ein Meilenstein beginnt erst, wenn
+der vorherige gegen eine echte FritzBox verifiziert ist. Details zu
+jedem Meilenstein (Ticketnummern, MRs, Lessons Learned) stehen in
+`Docs/Regelwerk/projektintern/KONZEPT_Projektorganisation_Redmine_GitLab_KI-Agent.md`
+(Abschnitt 0a, drei dokumentierte Retrospektiven) sowie im GitLab-Wiki
+dieses Projekts (Tickets-Übersicht, generiert aus dem vollständigen
+Redmine-Bestand).
 
 ---
 
