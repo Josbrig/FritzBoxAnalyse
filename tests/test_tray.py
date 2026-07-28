@@ -31,6 +31,7 @@ from fritzboxanalyse.tray import (  # noqa: PLC2701 (Testzugriff auf Modul-Inter
     BerichtZeitraumModus,
     BerichtZeitraumZustand,
     EreignisEintrag,
+    HauptFenster,
     LoginZustand,
     TrayIcon,
     TrayZustand,
@@ -1505,3 +1506,36 @@ def test_mini_zeitstrahl_marker_null_minuten_kein_absturz() -> None:
     eintrag = EreignisEintrag(jetzt, EreignisTyp.RECONNECT)
     marker = _mini_zeitstrahl_marker([eintrag], jetzt, fenster_minuten=0)
     assert len(marker) == 1
+
+
+def _alle_label_texte(widget: tk.Widget) -> list[str]:
+    texte = []
+    for kind in widget.winfo_children():
+        if isinstance(kind, tk.Label):
+            texte.append(str(kind.cget("text")))
+        texte.extend(_alle_label_texte(kind))
+    return texte
+
+
+def test_ereignisliste_sortierrichtung_ist_im_fenster_beschriftet(
+    tmp_path: Path,
+) -> None:
+    """EPIC #151 / Ticket #152: die Sortierrichtung der Live-Ereignisliste
+    (neueste Eintraege oben, Ticket #50/#57) war bisher nirgends im Fenster
+    selbst erkennbar -- Ausloeser war ein echtes Missverstaendnis zwischen
+    Joerg und dem Agenten bei Ticket #150. Realtest (Testkonzept-Stufe 4,
+    fokus-neutral): das Fenster wird instanziiert, aber nie in den
+    Vordergrund geholt/mainloop() gestartet -- nur die Widget-Struktur wird
+    geprueft, danach sofort zerstoert."""
+    db_pfad = tmp_path / "daten.sqlite"
+    with Speicher(db_pfad):
+        pass
+    fenster = HauptFenster(TrayZustand(jetzt=Uhr()), db_pfad)
+    try:
+        texte = _alle_label_texte(fenster._fenster)
+        assert any("neueste" in t.lower() for t in texte), (
+            f"Kein Label erklaert die Sortierrichtung der Ereignisliste,"
+            f" gefundene Label-Texte: {texte}"
+        )
+    finally:
+        fenster._fenster.destroy()
