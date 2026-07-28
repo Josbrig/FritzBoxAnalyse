@@ -72,6 +72,7 @@ Messwerte erzeugt werden.
 
 import logging
 import logging.handlers
+import os
 import sys
 import tkinter
 from datetime import UTC, datetime
@@ -401,6 +402,17 @@ def main() -> int:
         level=logging.INFO,
         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
     )
+    # Log-Datei VOR jedem anderen Schritt einrichten (Ticket #146,
+    # Nachtrag zu #143): der Einzelinstanz-Check und dessen Meldedialog
+    # liegen VOR konfiguration_laden(), das den Pfad sonst erst liefert --
+    # ein Fehler in genau diesem fruehen Codepfad blieb bisher unsichtbar
+    # (nur stderr, das bei der EXE ohne Konsolenfenster ins Leere geht).
+    # LOCALAPPDATA direkt statt ueber Konfiguration.datenverzeichnis, da
+    # Letzteres an dieser Stelle noch nicht existiert -- derselbe Pfad wie
+    # konfig.py::_standard_datenverzeichnis() liefern wuerde.
+    localappdata = os.environ.get("LOCALAPPDATA")
+    if localappdata:
+        _log_datei_ergaenzen(Path(localappdata) / "FritzboxAnalyse")
     # Einzelinstanz-Schutz (Ticket #46): ganz am Anfang, vor jedem
     # Konfigurations-Laden oder FritzBox-Zugriff -- eine erkannte zweite
     # Instanz darf keinerlei Nebenwirkung (Messwerte, TR-064-Last) erzeugen.
@@ -412,7 +424,6 @@ def main() -> int:
     except KonfigFehler as fehler:
         logger.error("%s", fehler)
         return 1
-    _log_datei_ergaenzen(konfiguration.datenverzeichnis)
     try:
         if not zugangsdaten_bekannt(konfiguration):
             _assistent_zeigen(konfiguration)
