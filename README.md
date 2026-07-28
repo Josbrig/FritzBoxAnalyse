@@ -59,6 +59,7 @@ das Problem liegt außerhalb".
 [Docs/KONZEPT_Projektorganisation_Redmine_GitLab_KI-Agent.md](Docs/KONZEPT_Projektorganisation_Redmine_GitLab_KI-Agent.md)
 **Änderungshistorie/Meilensteine:** [Docs/CHANGELOG.md](Docs/CHANGELOG.md)
 **Gebündeltes Governance-Regelwerk:** [Docs/Regelwerk/README.md](Docs/Regelwerk/README.md)
+**Autor:innen:** [AUTHORS.md](AUTHORS.md)
 
 ## Entwicklung
 
