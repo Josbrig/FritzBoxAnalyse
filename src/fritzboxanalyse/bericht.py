@@ -616,6 +616,12 @@ def _qualitaetsgraph_svg(
     Segment je Messwert, medianbasiert gruen/gelb/rot eingefaerbt) -- auf
     einen Blick erfassbar "hier war es durchgehend schlecht", ohne der
     duennen Linie im Detail folgen zu muessen (Problembericht-Prinzip).
+
+    Seit Ticket #154 (EPIC #151): Y-Achse hatte bisher nur den Titel mit
+    der Einheit ("...Ping-Laufzeit, ms"), aber keine Skala -- ein Leser
+    konnte die Linienhoehe nicht auf einen konkreten ms-Wert beziehen.
+    Minimal-/Maximalwert werden deshalb zusaetzlich an den beiden Enden der
+    Y-Achse eingeblendet.
     """
     sortiert = sorted(qualitaet_messungen, key=lambda m: m.ts)
     werte = [m.wert for m in sortiert]
@@ -639,6 +645,10 @@ def _qualitaetsgraph_svg(
     teile = [
         f'<text x="10" y="{_ZEITSTRAHL_QUALITAET_Y - 4}" fill="#555">'
         f"Verbindungsqualitaet (Ping-Laufzeit, ms)</text>",
+        f'<text x="10" y="{y(maximum) + 3:.1f}" fill="#999" font-size="9">'
+        f"{maximum:.0f} ms</text>",
+        f'<text x="10" y="{y(minimum) + 3:.1f}" fill="#999" font-size="9">'
+        f"{minimum:.0f} ms</text>",
     ]
     # Jedes Segment (zwischen zwei aufeinanderfolgenden Messungen) wird nach
     # dem RTT-Wert am linken Rand (Beginn des Segments) eingefaerbt -- der
@@ -1056,7 +1066,24 @@ def _zeitstrahl_legende(
         eintraege.append(
             '<span style="display:inline-block;width:14px;height:3px;'
             'background:#1565c0;vertical-align:middle;margin-right:4px;">'
-            "</span>Verbindungsqualität (Ping-Laufzeit zur FritzBox)"
+            "</span>Verbindungsqualität (Ping-Laufzeit zur FritzBox) —"
+            " Zahlen an der Achse: kleinster/größter gemessener Wert"
+        )
+        # Ticket #154 (EPIC #151): der farbige Hintergrundstreifen unter der
+        # Linie war bisher nirgends erklaert -- ohne diesen Zusatz sah ein
+        # Leser nur einen Farbwechsel im Hintergrund, ohne zu wissen, dass
+        # er sich relativ zum eigenen Median dieses Berichts bezieht (siehe
+        # _qualitaet_farbe-Docstring), nicht auf feste ms-Grenzwerte.
+        eintraege.append(
+            '<span style="display:inline-block;width:14px;height:10px;'
+            f'background:{_AMPEL_FARBEN[Ampel.GELB]};opacity:0.3;'
+            'vertical-align:middle;margin-right:4px;"></span>gelb /'
+            f' <span style="display:inline-block;width:14px;height:10px;'
+            f'background:{_AMPEL_FARBEN[Ampel.ROT]};opacity:0.3;'
+            'vertical-align:middle;margin-right:4px;margin-left:4px;">'
+            "</span>rot hinterlegt: deutlich langsamer als der eigene"
+            " Median dieses Zeitraums (nicht absolut, sondern"
+            " leitungsindividuell)"
         )
     if not eintraege:
         return ""

@@ -1115,6 +1115,9 @@ def test_legende_zeigt_qualitaet() -> None:
         LEERES_VERDIKT, [], {}, qualitaet_messungen=qualitaet
     )
     assert "Verbindungsqualität" in html_text
+    # EPIC #151 / Ticket #154: die gelb/rot hinterlegten Hintergrundstreifen
+    # im Graph waren bisher nicht in der Legende erklaert.
+    assert "Median" in html_text
 
 
 def test_legende_zeigt_alle_vorhandenen_kategorien_gleichzeitig() -> None:
@@ -1331,6 +1334,25 @@ def test_qualitaetsgraph_zeichnet_hintergrundsegmente() -> None:
     svg = _qualitaetsgraph_svg(messungen, x, 760)
     assert svg.count("<rect") == 2
     assert "<polyline" in svg
+
+
+def test_qualitaetsgraph_zeigt_min_und_max_ms_an_der_achse() -> None:
+    """EPIC #151 / Ticket #154: die Y-Achse hatte bisher nur den Titel mit
+    der Einheit, aber keine Skala -- ein Leser konnte die Linienhoehe nicht
+    auf einen konkreten ms-Wert beziehen."""
+    from fritzboxanalyse.bericht import _qualitaetsgraph_svg
+
+    messungen = [
+        Messung(ts="2026-07-19T20:00:00+00:00", quelle="ping", metrik="rtt", wert=12.0),
+        Messung(ts="2026-07-19T20:10:00+00:00", quelle="ping", metrik="rtt", wert=87.0),
+    ]
+
+    def x(ts: str) -> float:
+        return 10.0
+
+    svg = _qualitaetsgraph_svg(messungen, x, 760)
+    assert "87 ms" in svg
+    assert "12 ms" in svg
 
 
 def test_kennzahlen_zeile_zaehlt_reconnects_und_resyncs() -> None:
