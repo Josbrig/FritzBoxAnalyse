@@ -1804,7 +1804,13 @@ def test_live_ping_graph_hat_zeitachse_und_beschriftung_im_fenster(
 def test_live_ping_graph_zeigt_reale_messwerte_im_canvas(tmp_path: Path) -> None:
     """Wie oben, aber prueft zusaetzlich, dass echte RTT-Messungen aus der
     Datenbank tatsaechlich als Achsenbeschriftung ankommen -- nicht nur,
-    dass die statischen Labels existieren."""
+    dass die statischen Labels existieren.
+
+    Ticket #162 (Nutzerfeedback per Screenshot 2026-07-28): die Min/Max-
+    Beschriftung stand zunaechst IM Canvas (create_text) und konnte von
+    der RTT-Linie ueberdeckt werden -- sie steht jetzt als eigenes Label
+    UNTERHALB des Canvas, das Canvas selbst enthaelt nur noch die reine
+    Linie/den Punkt."""
     db_pfad = tmp_path / "daten.sqlite"
     with Speicher(db_pfad) as speicher:
         for i in range(12):
@@ -1821,18 +1827,19 @@ def test_live_ping_graph_zeigt_reale_messwerte_im_canvas(tmp_path: Path) -> None
         db_pfad,
     )
     try:
-        canvas_texte = [
-            fenster._live_ping_graph.itemcget(item, "text")
+        label_text = fenster._live_ping_graph_werte_label.cget("text")
+        assert "langsamste" in label_text, label_text
+        assert "schnellste" in label_text, label_text
+        canvas_typen = {
+            fenster._live_ping_graph.type(item)
             for item in fenster._live_ping_graph.find_all()
-            if fenster._live_ping_graph.type(item) == "text"
-        ]
-        assert any("langsamste" in t for t in canvas_texte), canvas_texte
-        assert any("schnellste" in t for t in canvas_texte), canvas_texte
-        linien = [
-            item
-            for item in fenster._live_ping_graph.find_all()
-            if fenster._live_ping_graph.type(item) == "line"
-        ]
-        assert linien, "Keine Linie/kein Punkt fuer die RTT-Werte gezeichnet"
+        }
+        assert "text" not in canvas_typen, (
+            "Beschriftung liegt wieder im Canvas -- kann von der RTT-Linie"
+            " ueberdeckt werden (Regression zu Ticket #162)"
+        )
+        assert "line" in canvas_typen, (
+            "Keine Linie/kein Punkt fuer die RTT-Werte gezeichnet"
+        )
     finally:
         fenster._fenster.destroy()
