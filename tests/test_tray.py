@@ -39,6 +39,7 @@ from fritzboxanalyse.tray import (  # noqa: PLC2701 (Testzugriff auf Modul-Inter
     _anwendungs_marker_zwischenablage_einfuegen,
     _bericht_knopf_gedrueckt,
     _icon_bild,
+    _live_log_relevant,
     _mini_zeitstrahl_farbe,
     _mini_zeitstrahl_marker,
     _neue_ereignisse_seit,
@@ -381,6 +382,33 @@ def test_neue_ereignisse_seit_bleibt_korrekt_ueber_ereignislisten_max_hinaus() -
     neue = _neue_ereignisse_seit(aktuelle, letzter_bekannter)
     assert len(neue) >= 1  # ...aber es wird trotzdem als neu erkannt
     assert neue[0].typ == EreignisTyp.RECONNECT
+
+
+# -- _live_log_relevant (Ticket #160, EPIC #159) -----------------------------
+
+
+def test_live_log_relevant_filtert_latenzspitze() -> None:
+    """LATENZSPITZE flutete das Live-Log ohne jede Ursachenaussage
+    (Nutzerfeedback Joerg 2026-07-28) und verdraengte wichtigere
+    Ereignisse -- bleibt aber in der Datenbank/im Bericht unveraendert
+    bestehen, wird nur aus der Live-Ereignisliste herausgefiltert."""
+    eintraege = [
+        _eintrag_am(22, 12, 0, EreignisTyp.RECONNECT),
+        _eintrag_am(22, 12, 1, EreignisTyp.LATENZSPITZE),
+        _eintrag_am(22, 12, 2, EreignisTyp.RESYNC),
+        _eintrag_am(22, 12, 3, EreignisTyp.LATENZSPITZE),
+    ]
+    gefiltert = _live_log_relevant(eintraege)
+    assert [e.typ for e in gefiltert] == [EreignisTyp.RECONNECT, EreignisTyp.RESYNC]
+
+
+def test_live_log_relevant_leere_liste() -> None:
+    assert _live_log_relevant([]) == []
+
+
+def test_live_log_relevant_laesst_andere_typen_unveraendert() -> None:
+    eintraege = [_eintrag_am(22, 12, 0, EreignisTyp.GERAET_NEUSTART)]
+    assert _live_log_relevant(eintraege) == eintraege
 
 
 # -- _zeilen_mit_datumstrennzeilen (Ticket #57) ------------------------------
@@ -1618,5 +1646,71 @@ def test_ereignisliste_zeigt_bei_initialer_mehrfach_befuellung_neuestes_oben(
         assert zeiten == sorted(zeiten, reverse=True), (
             f"Ereignisse sind nicht neueste-zuerst sortiert: {zeilen_mit_zeit}"
         )
+    finally:
+        fenster._fenster.destroy()
+
+
+def test_ereignisliste_zeigt_keine_latenzspitze_bei_initialer_befuellung(
+    tmp_path: Path,
+) -> None:
+    """Ticket #160 (EPIC #159): LATENZSPITZE flutete das Live-Log ohne
+    Ursachenaussage und verdraengte wichtigere Ereignisse. Realtest gegen
+    eine echte Datenbank mit gemischten Ereignistypen -- LATENZSPITZE darf
+    in der sichtbaren Liste nicht auftauchen, andere Typen schon."""
+    db_pfad = tmp_path / "daten.sqlite"
+    with Speicher(db_pfad) as speicher:
+        speicher.ereignis_schreiben(
+            EreignisTyp.RECONNECT, ts="2026-07-28T10:00:00+00:00"
+        )
+        speicher.ereignis_schreiben(
+            EreignisTyp.LATENZSPITZE, ts="2026-07-28T10:30:00+00:00"
+        )
+        speicher.ereignis_schreiben(
+            EreignisTyp.RESYNC, ts="2026-07-28T11:00:00+00:00"
+        )
+    fenster = HauptFenster(
+        TrayZustand(
+            jetzt=Uhr(), wanduhr=lambda: datetime(2026, 7, 28, 12, 30, tzinfo=UTC)
+        ),
+        db_pfad,
+    )
+    try:
+        eintraege = list(fenster._ereignisliste.get(0, tk.END))
+        zeilen_mit_zeit = [z for z in eintraege if not z.startswith("—")]
+        assert len(zeilen_mit_zeit) == 2, (
+            f"Erwartet 2 Eintraege (LATENZSPITZE gefiltert), gefunden:"
+            f" {zeilen_mit_zeit}"
+        )
+        assert not any("langsame Verbindung" in z for z in zeilen_mit_zeit), (
+            f"LATENZSPITZE-Meldung erscheint trotzdem im Live-Log:"
+            f" {zeilen_mit_zeit}"
+        )
+    finally:
+        fenster._fenster.destroy()
+
+
+def test_ereignisliste_zeigt_keine_latenzspitze_bei_laufender_aktualisierung(
+    tmp_path: Path,
+) -> None:
+    """Wie oben, aber fuer den periodischen Aktualisierungspfad
+    (_ereignisliste_aktualisieren) statt der initialen Befuellung -- beide
+    Pfade nutzen denselben Filter, werden aber unabhaengig getestet, da
+    sie unterschiedliche Datenquellen haben (DB vs. TrayZustand-Deque)."""
+    db_pfad = tmp_path / "daten.sqlite"
+    with Speicher(db_pfad):
+        pass
+    zustand = TrayZustand(
+        jetzt=Uhr(), wanduhr=lambda: datetime(2026, 7, 28, 12, 30, tzinfo=UTC)
+    )
+    fenster = HauptFenster(zustand, db_pfad)
+    try:
+        zustand.ereignis_gemeldet(EreignisTyp.RECONNECT)
+        zustand.ereignis_gemeldet(EreignisTyp.LATENZSPITZE)
+        zustand.ereignis_gemeldet(EreignisTyp.RESYNC)
+        fenster._ereignisliste_aktualisieren()
+        eintraege = list(fenster._ereignisliste.get(0, tk.END))
+        zeilen_mit_zeit = [z for z in eintraege if not z.startswith("—")]
+        assert len(zeilen_mit_zeit) == 2
+        assert not any("langsame Verbindung" in z for z in zeilen_mit_zeit)
     finally:
         fenster._fenster.destroy()

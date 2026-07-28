@@ -173,6 +173,22 @@ _STOERUNGS_EREIGNIS_TYPEN = frozenset(
     {EreignisTyp.STOERUNG_MANUELL, EreignisTyp.STOERUNG_VERMUTET}
 )
 
+_LIVE_LOG_AUSGESCHLOSSENE_TYPEN = frozenset({EreignisTyp.LATENZSPITZE})
+"""Ereignistypen, die zwar weiterhin in der Datenbank/im HTML-Bericht
+aufgezeichnet werden, aber NICHT in der Live-Ereignisliste des
+Hauptfensters erscheinen (Ticket #160, EPIC #159).
+
+LATENZSPITZE wird rein relativ zum eigenen gleitenden 5-Minuten-Median
+ausgeloest (ereignisse.py::_pruefe_antwort) -- ohne jede Aussage, OB die
+Verzoegerung an normaler eigener Netzwerkauslastung, der FritzBox, dem
+Provider oder dem Internet insgesamt liegt. Als Einzelmeldung
+("Kurzzeitig langsame Verbindung") suggerierte das eine Aussagekraft,
+die die Messmethode fachlich nicht liefern kann (Nutzerfeedback Joerg
+2026-07-28), und flutete durch die haeufige Ausloesung bei schwankender
+Auslastung das begrenzte Live-Log (EREIGNISLISTE_MAX), sodass
+wichtigere Ereignisse (Reconnect/Resync/Ping-Verlust) verdraengt wurden.
+Ersatzdarstellung: kontinuierlicher Live-Ping-Graph (Ticket #161)."""
+
 _MINI_ZEITSTRAHL_STOERUNG_FARBE = "#c62828"
 """Farbe fuer Stoerungs-Marker im Mini-Zeitstrahl (Ticket #62) --
 dieselbe Rot-Farbe wie das ROT-Ampel-Verdikt in bericht.py, damit sie sich
@@ -253,6 +269,18 @@ class EreignisEintrag:
         Statusfenster (siehe ``ZEITZONEN_HINWEIS``)."""
         beschreibung = _EREIGNIS_ALLTAGSTEXT.get(self.typ, self.typ.value)
         return f"{self.zeitpunkt.astimezone().strftime('%H:%M')} — {beschreibung}"
+
+
+def _live_log_relevant(eintraege: list[EreignisEintrag]) -> list[EreignisEintrag]:
+    """Filtert Ereignistypen heraus, die nicht in der Live-Ereignisliste
+    erscheinen sollen (siehe :data:`_LIVE_LOG_AUSGESCHLOSSENE_TYPEN`).
+
+    Reine Funktion (GUI-frei testbar) -- bewusst getrennt von
+    :func:`_zeilen_mit_datumstrennzeilen`, die als reine Formatierfunktion
+    kein Live-Log-spezifisches Wissen ueber AUSGESCHLOSSENE Typen haben
+    soll (z. B. wird dieselbe Funktion nicht fuer den HTML-Bericht
+    gebraucht, der LATENZSPITZE weiterhin unveraendert zeigt)."""
+    return [e for e in eintraege if e.typ not in _LIVE_LOG_AUSGESCHLOSSENE_TYPEN]
 
 
 def _neue_ereignisse_seit(
@@ -1857,7 +1885,9 @@ class HauptFenster:
         # naechstes_bekanntes_datum=None: die Listbox ist an dieser Stelle
         # noch leer, es gibt also keinen bereits vorhandenen Eintrag, gegen
         # dessen Datum der aelteste neue Eintrag verglichen werden muesste.
-        zeilen = _zeilen_mit_datumstrennzeilen(neueste_zuerst, None)
+        zeilen = _zeilen_mit_datumstrennzeilen(
+            _live_log_relevant(neueste_zuerst), None
+        )
         # Ticket #157 (G10-Fund): _zeilen_mit_datumstrennzeilen() liefert
         # laut eigenem Docstring die Zeilen bereits FERTIG in
         # insert(0, ...)-Reihenfolge -- ein zusaetzliches reversed() hier
@@ -1885,8 +1915,15 @@ class HauptFenster:
             if self._ereignisliste_letzter_bekannter is not None
             else None
         )
+        # Ticket #160: die Sequenznummer-Fortschreibung unten
+        # (self._ereignisliste_letzter_bekannter = aktuelle[0]) bezieht sich
+        # bewusst auf die UNGEFILTERTE Liste -- nur die Zeilenerzeugung wird
+        # gefiltert. Wuerde stattdessen der gefilterte letzte Eintrag als
+        # Wasserzeichen gesetzt, wuerde eine dazwischenliegende
+        # ausgeschlossene LATENZSPITZE beim naechsten Tick faelschlich
+        # erneut als "neu" erkannt.
         zeilen = _zeilen_mit_datumstrennzeilen(
-            neue_eintraege, naechstes_bekanntes_datum
+            _live_log_relevant(neue_eintraege), naechstes_bekanntes_datum
         )
         # Ticket #157: siehe Kommentar in _ereignisliste_befuellen() --
         # dasselbe zusaetzliche reversed() kehrte hier bei mehreren
