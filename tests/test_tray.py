@@ -24,6 +24,7 @@ from fritzboxanalyse.speicher import EreignisTyp, Speicher
 from fritzboxanalyse.tray import (  # noqa: PLC2701 (Testzugriff auf Modul-Internes)
     AUFFAELLIGKEIT_FENSTER_S,
     EREIGNISLISTE_MAX,
+    HILFE_TEXT,
     NICHT_ERREICHBAR_SCHWELLE_S,
     Ampel,
     BerichtZeitraumFehler,
@@ -155,6 +156,28 @@ def test_status_satz_rot_ist_unmissverstaendlich_und_erwaehnt_neustart() -> None
     assert "neu" in satz.lower()
     # Muss sich klar von der (harmloseren) Grau-Formulierung unterscheiden:
     assert satz != "Deine FritzBox ist seit laengerem nicht erreichbar."
+
+
+def test_hilfe_text_beantwortet_die_kernfragen_ohne_fachvokabular() -> None:
+    """Ticket #26, Akzeptanzkriterium (a): ein Laie muss ohne Rueckfrage
+    verstehen, was das Tool tut, wie der Bericht zu lesen ist und was er
+    im Fehlerfall tun soll. Prueft die vier Kerninhalte aus KONZEPT.md
+    §2/§6 sowie das Fehlen typischer Fachbegriffe, die dem Assistenten-
+    Text (einrichtung.py) laut Konzept bewusst schon fehlen."""
+    text_klein = HILFE_TEXT.lower()
+    # (a) was das Tool tut
+    assert "internetverbindung" in text_klein
+    # (b) was die Ampelfarbe bedeutet
+    assert "gruen" in text_klein
+    assert "gelb" in text_klein
+    # (c) was im Fehlerfall zu tun ist
+    assert "stoerung jetzt markieren" in text_klein
+    # (d) Datenverbleib (KONZEPT.md §2 Punkt 6: keine Cloud/Konto/Telemetrie)
+    assert "cloud" in text_klein
+    assert "telemetrie" in text_klein
+    # Kein Fachvokabular (KONZEPT.md §2 Punkt 2: "nicht 'TR-064-Endpunkt'")
+    for fachbegriff in ("tr-064", "soap", "reconnect", "resync", "sqlite"):
+        assert fachbegriff not in text_klein
 
 
 def test_icon_bild_kennt_alle_ampelwerte() -> None:

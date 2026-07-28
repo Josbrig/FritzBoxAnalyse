@@ -87,7 +87,9 @@ __all__ = [
     "BERICHT_ZEITRAUM_TAGE",
     "MESSUNG_QUELLEN_METRIKEN",
     "Ampel",
+    "HILFE_TEXT",
     "HauptFenster",
+    "HilfeDialog",
     "LoginDialog",
     "LoginErgebnis",
     "LoginZustand",
@@ -1087,6 +1089,7 @@ class TrayIcon:
             title="LeitungsWaechter",
             menu=pystray.Menu(
                 pystray.MenuItem("Status", self._statusfenster_oeffnen, default=True),
+                pystray.MenuItem("Hilfe", self._hilfe_oeffnen),
                 pystray.MenuItem("Beenden", self._beenden),
             ),
         )
@@ -1163,6 +1166,20 @@ class TrayIcon:
             padx=12,
             pady=8,
         ).pack(pady=(0, 12))
+        fenster.mainloop()
+
+    def _hilfe_oeffnen(self) -> None:
+        """Eigenstaendiges Hilfefenster (Ticket #26) -- analog zu
+        :meth:`_statusfenster_oeffnen` als ``tk.Tk()`` statt ``Toplevel``,
+        da das Tray-Icon selbst kein tkinter-Elternfenster besitzt."""
+        fenster = tk.Tk()
+        fenster.title("Hilfe")
+        rahmen = tk.Frame(fenster, padx=20, pady=16)
+        rahmen.pack()
+        tk.Label(rahmen, text=HILFE_TEXT, wraplength=380, justify="left").pack()
+        tk.Button(rahmen, text="Schliessen", command=fenster.destroy).pack(
+            pady=(12, 0)
+        )
         fenster.mainloop()
 
     def _beenden(self) -> None:
@@ -1461,6 +1478,59 @@ class BerichtZeitraumDialog:
         self._bei_bestaetigung(zeitraum)
 
 
+HILFE_TEXT = (
+    "Was macht dieses Programm?\n"
+    "Es beobachtet deine Internetverbindung durchgehend und merkt sich,"
+    " wann und wo genau ein Problem auftrat -- damit du im Streitfall"
+    " zeigen kannst: \"Bei mir ist alles in Ordnung, sieh bei deinem"
+    " System nach.\"\n\n"
+    "Was bedeutet die Ampelfarbe?\n"
+    "Gruen: alles in Ordnung. Gelb: gerade eine Auffaelligkeit. Grau:"
+    " die FritzBox ist gerade nicht erreichbar (die Messung ist dann"
+    " blind, kein Grund zur Sorge, wenn es kurz ist).\n\n"
+    "Was mache ich, wenn mir ein Problem auffaellt?\n"
+    "Auf den roten Knopf \"Stoerung jetzt markieren\" druecken. Das ist"
+    " optional -- das Programm erkennt die meisten Probleme auch von"
+    " selbst -- hilft aber, den genauen Zeitpunkt festzuhalten.\n\n"
+    "Wie lese ich den Bericht?\n"
+    "Oben steht in ein bis zwei Saetzen das Ergebnis: lag es an deiner"
+    " eigenen Leitung/deinem Heimnetz, oder lag es ausserhalb? Darunter"
+    " zeigt eine Zeitleiste, wann was passiert ist. Den Bericht kannst"
+    " du als Datei weitergeben, z. B. an deinen Internetanbieter.\n\n"
+    "Was tut das Programm mit meinen Daten?\n"
+    "Alles bleibt auf deinem eigenen Rechner -- keine Cloud, kein Konto,"
+    " keine Telemetrie. Die FritzBox wird nur ausgelesen, nie veraendert."
+)
+"""Laienverstaendlicher Hilfetext ohne Fachvokabular (Ticket #26,
+KONZEPT.md §2/§6) -- als Modulkonstante statt in :class:`HilfeDialog`
+eingebettet, damit derselbe Text testbar ist, ohne ein tkinter-Fenster
+zu instanziieren."""
+
+
+class HilfeDialog:
+    """Statisches Hilfefenster fuer den Laien (Ticket #26) -- ohne eigene
+    Zustandslogik, da der Inhalt (:data:`HILFE_TEXT`) fest ist und keine
+    Nutzereingabe verarbeitet wird. Erreichbar aus dem Hauptfenster UND
+    dem Tray-Menue (Ticket #34: das Tray-Icon ist auf manchen Systemen
+    nicht sichtbar, das Hauptfenster ist aber nicht zwingend offen, wenn
+    der Nutzer nur ueber das Tray interagiert -- beide Wege bleiben
+    deshalb bewusst erhalten statt nur einen zu waehlen)."""
+
+    def __init__(self, elternfenster: tk.Tk) -> None:
+        self._fenster = tk.Toplevel(elternfenster)
+        self._fenster.title("Hilfe")
+        self._fenster.transient(elternfenster)
+        self._fenster.grab_set()
+        rahmen = tk.Frame(self._fenster, padx=20, pady=16)
+        rahmen.pack()
+        tk.Label(
+            rahmen, text=HILFE_TEXT, wraplength=380, justify="left"
+        ).pack()
+        tk.Button(rahmen, text="Schliessen", command=self._fenster.destroy).pack(
+            pady=(12, 0)
+        )
+
+
 class HauptFenster:
     """Dauerhaftes tkinter-Hauptfenster -- primaere Bedienoberflaeche seit
     Ticket #47 (KONZEPT.md §6.2, Akzeptanzkriterien (a)+(b)).
@@ -1707,9 +1777,15 @@ class HauptFenster:
                 pady=4,
             ).pack(pady=(0, 12))
         tk.Button(
+            rahmen, text="Hilfe", command=self._hilfe_oeffnen, padx=12, pady=4
+        ).pack(pady=(0, 4))
+        tk.Button(
             rahmen, text="Beenden", command=self._beenden, padx=12, pady=4
         ).pack()
         self._aktualisieren_periodisch()
+
+    def _hilfe_oeffnen(self) -> None:
+        HilfeDialog(self._fenster)
 
     def ausfuehren(self) -> None:
         """Startet den blockierenden tkinter-Loop (bis 'Beenden'/Fenster-X)."""
