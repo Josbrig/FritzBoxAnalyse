@@ -1795,7 +1795,18 @@ class HauptFenster:
         """Baut das scrollbare Live-Ereignis-Log (Ticket #50, Akzeptanzkriterium
         (a)) -- positioniert zwischen Einloggen-Knopf und Stoerungs-Marker-Knopf
         (bzw. direkt unter dem Benutzer-Label ohne Einloggen-Knopf, was sich
-        hier automatisch aus der Aufrufreihenfolge in ``__init__`` ergibt)."""
+        hier automatisch aus der Aufrufreihenfolge in ``__init__`` ergibt).
+
+        Die Sortierrichtung (neueste Eintraege oben, Ticket #50/#57) ist ohne
+        Beschriftung aus der Liste allein nicht erkennbar (Befund EPIC #151,
+        ausgeloest durch ein Missverstaendnis bei Ticket #150) -- daher ein
+        Titel-Label direkt ueber der Liste, statt die Sortierrichtung nur
+        implizit im Verhalten stecken zu lassen."""
+        tk.Label(
+            rahmen,
+            text="Letzte Ereignisse (neueste zuerst, oben)",
+            fg="#555",
+        ).pack(pady=(4, 0), anchor="w")
         listen_rahmen = tk.Frame(rahmen)
         listen_rahmen.pack(pady=(0, 12), fill="both")
         scrollbar = tk.Scrollbar(listen_rahmen)
