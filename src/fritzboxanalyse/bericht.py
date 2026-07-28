@@ -622,6 +622,15 @@ def _qualitaetsgraph_svg(
     konnte die Linienhoehe nicht auf einen konkreten ms-Wert beziehen.
     Minimal-/Maximalwert werden deshalb zusaetzlich an den beiden Enden der
     Y-Achse eingeblendet.
+
+    Seit Ticket #158: die Achse ist gegenlaeufig zur ueblichen Lesart
+    aufgebaut (``y()`` unten: hoehere RTT = schlechtere Qualitaet = weiter
+    UNTEN, "oben ist gut") -- am obersten Punkt steht deshalb der
+    LANGSAMSTE, nicht der schnellste Wert. Eine nackte Zahl ("87 ms") ohne
+    Bezeichnung liess das missverstehen (Joergs Nutzerfeedback 2026-07-28:
+    "welcher wert der oberste wert ... darstellt" war aus dem Bericht
+    allein nicht zu beantworten). Die Beschriftung nennt deshalb explizit
+    "langsamste"/"schnellste" statt nur der Zahl.
     """
     sortiert = sorted(qualitaet_messungen, key=lambda m: m.ts)
     werte = [m.wert for m in sortiert]
@@ -646,9 +655,9 @@ def _qualitaetsgraph_svg(
         f'<text x="10" y="{_ZEITSTRAHL_QUALITAET_Y - 4}" fill="#555">'
         f"Verbindungsqualitaet (Ping-Laufzeit, ms)</text>",
         f'<text x="10" y="{y(maximum) + 3:.1f}" fill="#999" font-size="9">'
-        f"{maximum:.0f} ms</text>",
+        f"langsamste: {maximum:.0f} ms</text>",
         f'<text x="10" y="{y(minimum) + 3:.1f}" fill="#999" font-size="9">'
-        f"{minimum:.0f} ms</text>",
+        f"schnellste: {minimum:.0f} ms</text>",
     ]
     # Jedes Segment (zwischen zwei aufeinanderfolgenden Messungen) wird nach
     # dem RTT-Wert am linken Rand (Beginn des Segments) eingefaerbt -- der
@@ -1067,7 +1076,8 @@ def _zeitstrahl_legende(
             '<span style="display:inline-block;width:14px;height:3px;'
             'background:#1565c0;vertical-align:middle;margin-right:4px;">'
             "</span>Verbindungsqualität (Ping-Laufzeit zur FritzBox) —"
-            " Zahlen an der Achse: kleinster/größter gemessener Wert"
+            " Zahlen an der Achse: langsamste (oben) / schnellste (unten)"
+            " gemessene Antwortzeit"
         )
         # Ticket #154 (EPIC #151): der farbige Hintergrundstreifen unter der
         # Linie war bisher nirgends erklaert -- ohne diesen Zusatz sah ein

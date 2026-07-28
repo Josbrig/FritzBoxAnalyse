@@ -1355,6 +1355,34 @@ def test_qualitaetsgraph_zeigt_min_und_max_ms_an_der_achse() -> None:
     assert "12 ms" in svg
 
 
+def test_qualitaetsgraph_beschriftet_obersten_wert_als_langsamste() -> None:
+    """Ticket #158 (Nutzerfeedback 2026-07-28): der Graph ist gegenlaeufig
+    zur ueblichen Lesart aufgebaut (hoehere RTT = schlechter = weiter
+    UNTEN), am obersten Punkt steht der LANGSAMSTE Wert. Eine nackte Zahl
+    ohne Bezeichnung liess das missverstehen -- die Beschriftung muss
+    explizit sagen, dass der obere Wert die langsamste Antwortzeit ist,
+    und die Position (weiter oben im SVG = kleinerer y-Wert) muss auch
+    tatsaechlich zum Maximalwert gehoeren, nicht zum Minimalwert."""
+    from fritzboxanalyse.bericht import _qualitaetsgraph_svg
+
+    messungen = [
+        Messung(ts="2026-07-19T20:00:00+00:00", quelle="ping", metrik="rtt", wert=12.0),
+        Messung(ts="2026-07-19T20:10:00+00:00", quelle="ping", metrik="rtt", wert=87.0),
+    ]
+
+    def x(ts: str) -> float:
+        return 10.0
+
+    svg = _qualitaetsgraph_svg(messungen, x, 760)
+    assert "langsamste: 87 ms" in svg
+    assert "schnellste: 12 ms" in svg
+    # Der "langsamste"-Text muss im SVG VOR dem "schnellste"-Text stehen
+    # (kleinerer y-Wert = weiter oben) -- reine String-Reihenfolge im
+    # generierten Markup entspricht hier der visuellen Reihenfolge, da
+    # beide Texte an derselben x-Position mit steigendem y erzeugt werden.
+    assert svg.index("langsamste: 87 ms") < svg.index("schnellste: 12 ms")
+
+
 def test_kennzahlen_zeile_zaehlt_reconnects_und_resyncs() -> None:
     leitungs_ereignisse = [
         Ereignis(ts="2026-07-19T20:00:00+00:00", typ=EreignisTyp.RECONNECT, details={}),
