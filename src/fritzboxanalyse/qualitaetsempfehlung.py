@@ -76,6 +76,7 @@ def snr_marge_empfehlungstext(bewertung: SnrMargeBewertung, richtung: str) -> st
 
 
 def sync_rate_reserve_empfehlungstext(bewertung: SyncRateBewertung) -> str:
+    """Text zur Sync-Rate-Reserve (Ausschoepfung der gemeldeten Kapazitaet)."""
     anteil_prozent = round(bewertung.anteil * 100)
     if bewertung.stufe == Qualitaetsstufe.GUT:
         return (
@@ -98,6 +99,7 @@ def sync_rate_reserve_empfehlungstext(bewertung: SyncRateBewertung) -> str:
 def fehlerzaehler_trend_empfehlungstext(
     bewertung: FehlerzaehlerTrendBewertung,
 ) -> str:
+    """Text zum CRC-/FEC-Fehlerzaehler-Trend, inkl. FEC-Fruehwarnung."""
     if not bewertung.genug_daten:
         return (
             "Fuer eine verlaessliche Einschaetzung der Fehlerrate liegt"

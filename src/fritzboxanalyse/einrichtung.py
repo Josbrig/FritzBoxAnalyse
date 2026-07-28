@@ -103,6 +103,7 @@ class AssistentZustand:
     _zugriff: FritzboxZugriff | None = field(default=None, init=False)
 
     def weiter_von_begruessung(self) -> None:
+        """Wechselt von der Begruessungsseite zur Verbindungs-Eingabeseite."""
         self.seite = AssistentSeite.VERBINDUNG
 
     def verbindung_testen(self, benutzer: str, passwort: str) -> VerbindungsErgebnis:
@@ -196,6 +197,7 @@ class EinrichtungsFenster:
         self._seite_zeichnen()
 
     def ausfuehren(self) -> None:
+        """Startet die tkinter-Ereignisschleife (blockiert bis Fensterschluss)."""
         self._fenster.mainloop()
 
     def _seite_zeichnen(self) -> None:
