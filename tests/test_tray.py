@@ -20,7 +20,7 @@ from fritzboxanalyse.konfig import (
     anwendungs_marker_speichern,
     konfiguration_laden,
 )
-from fritzboxanalyse.speicher import EreignisTyp, Speicher
+from fritzboxanalyse.speicher import EreignisTyp, Messung, Speicher
 from fritzboxanalyse.tray import (  # noqa: PLC2701 (Testzugriff auf Modul-Internes)
     AUFFAELLIGKEIT_FENSTER_S,
     EREIGNISLISTE_MAX,
@@ -40,6 +40,7 @@ from fritzboxanalyse.tray import (  # noqa: PLC2701 (Testzugriff auf Modul-Inter
     _bericht_knopf_gedrueckt,
     _icon_bild,
     _live_log_relevant,
+    _live_ping_graph_punkte,
     _mini_zeitstrahl_farbe,
     _mini_zeitstrahl_marker,
     _neue_ereignisse_seit,
@@ -1539,6 +1540,59 @@ def test_mini_zeitstrahl_marker_null_minuten_kein_absturz() -> None:
     assert len(marker) == 1
 
 
+# -- _live_ping_graph_punkte (Ticket #161, EPIC #159) ------------------------
+
+
+def test_live_ping_graph_punkte_filtert_ausserhalb_des_fensters() -> None:
+    jetzt = datetime(2026, 7, 28, 12, 30, tzinfo=UTC)
+    messungen = [
+        Messung(
+            ts="2026-07-28T12:00:00+00:00", quelle="ping:fritz.box",
+            metrik="rtt_ms", wert=5.0,
+        ),
+        Messung(
+            ts="2026-07-28T11:00:00+00:00", quelle="ping:fritz.box",
+            metrik="rtt_ms", wert=100.0,
+        ),
+    ]
+    punkte = _live_ping_graph_punkte(messungen, jetzt, fenster_minuten=30)
+    assert len(punkte) == 1
+    assert punkte[0][1] == 5.0
+
+
+def test_live_ping_graph_punkte_sortiert_chronologisch() -> None:
+    jetzt = datetime(2026, 7, 28, 12, 30, tzinfo=UTC)
+    messungen = [
+        Messung(
+            ts="2026-07-28T12:20:00+00:00", quelle="ping:fritz.box",
+            metrik="rtt_ms", wert=8.0,
+        ),
+        Messung(
+            ts="2026-07-28T12:05:00+00:00", quelle="ping:fritz.box",
+            metrik="rtt_ms", wert=5.0,
+        ),
+    ]
+    punkte = _live_ping_graph_punkte(messungen, jetzt, fenster_minuten=30)
+    assert [wert for _, wert in punkte] == [5.0, 8.0]
+    assert punkte[0][0] < punkte[1][0]
+
+
+def test_live_ping_graph_punkte_leere_liste() -> None:
+    jetzt = datetime(2026, 7, 28, 12, 30, tzinfo=UTC)
+    assert _live_ping_graph_punkte([], jetzt, fenster_minuten=30) == []
+
+
+def test_live_ping_graph_punkte_null_minuten_kein_absturz() -> None:
+    # Analog zu test_mini_zeitstrahl_marker_null_minuten_kein_absturz --
+    # derselbe theoretische Randfall, dieselbe Schutzmassnahme.
+    jetzt = datetime(2026, 7, 28, 12, 30, tzinfo=UTC)
+    messung = Messung(
+        ts=jetzt.isoformat(), quelle="ping:fritz.box", metrik="rtt_ms", wert=5.0
+    )
+    punkte = _live_ping_graph_punkte([messung], jetzt, fenster_minuten=0)
+    assert len(punkte) == 1
+
+
 def _alle_label_texte(widget: tk.Widget) -> list[str]:
     texte = []
     for kind in widget.winfo_children():
@@ -1712,5 +1766,73 @@ def test_ereignisliste_zeigt_keine_latenzspitze_bei_laufender_aktualisierung(
         zeilen_mit_zeit = [z for z in eintraege if not z.startswith("—")]
         assert len(zeilen_mit_zeit) == 2
         assert not any("langsame Verbindung" in z for z in zeilen_mit_zeit)
+    finally:
+        fenster._fenster.destroy()
+
+
+def test_live_ping_graph_hat_zeitachse_und_beschriftung_im_fenster(
+    tmp_path: Path,
+) -> None:
+    """Ticket #161 (EPIC #159): der Live-Ping-Graph ersetzt die entfernte
+    LATENZSPITZE-Einzelmeldung (Ticket #160) durch eine kontinuierliche
+    Darstellung. Realtest (Testkonzept-Stufe 4, fokus-neutral, analog
+    Ticket #153) -- Zeitachse und Y-Achsen-Beschriftung muessen von
+    Anfang an vorhanden sein (Lehre aus EPIC #151, wo beides erst
+    nachtraeglich ergaenzt werden musste)."""
+    db_pfad = tmp_path / "daten.sqlite"
+    with Speicher(db_pfad):
+        pass
+    fenster = HauptFenster(
+        TrayZustand(
+            jetzt=Uhr(), wanduhr=lambda: datetime(2026, 7, 28, 12, 30, tzinfo=UTC)
+        ),
+        db_pfad,
+    )
+    try:
+        texte = _alle_label_texte(fenster._fenster)
+        assert any("antwortzeit" in t.lower() for t in texte), (
+            f"Kein Titel-Label fuer den Live-Ping-Graph gefunden,"
+            f" Label-Texte: {texte}"
+        )
+        # Zwei "vor X Min"/"jetzt"-Paare erwartet: eines vom bestehenden
+        # Mini-Zeitstrahl (Ticket #153), eines vom neuen Live-Ping-Graph.
+        assert sum(1 for t in texte if t == "jetzt") == 2
+    finally:
+        fenster._fenster.destroy()
+
+
+def test_live_ping_graph_zeigt_reale_messwerte_im_canvas(tmp_path: Path) -> None:
+    """Wie oben, aber prueft zusaetzlich, dass echte RTT-Messungen aus der
+    Datenbank tatsaechlich als Achsenbeschriftung ankommen -- nicht nur,
+    dass die statischen Labels existieren."""
+    db_pfad = tmp_path / "daten.sqlite"
+    with Speicher(db_pfad) as speicher:
+        for i in range(12):
+            speicher.messung_schreiben(
+                "ping:fritz.box",
+                "rtt_ms",
+                5.0 + (i % 4) * 3,
+                ts=f"2026-07-28T12:{i:02d}:00+00:00",
+            )
+    fenster = HauptFenster(
+        TrayZustand(
+            jetzt=Uhr(), wanduhr=lambda: datetime(2026, 7, 28, 12, 20, tzinfo=UTC)
+        ),
+        db_pfad,
+    )
+    try:
+        canvas_texte = [
+            fenster._live_ping_graph.itemcget(item, "text")
+            for item in fenster._live_ping_graph.find_all()
+            if fenster._live_ping_graph.type(item) == "text"
+        ]
+        assert any("langsamste" in t for t in canvas_texte), canvas_texte
+        assert any("schnellste" in t for t in canvas_texte), canvas_texte
+        linien = [
+            item
+            for item in fenster._live_ping_graph.find_all()
+            if fenster._live_ping_graph.type(item) == "line"
+        ]
+        assert linien, "Keine Linie/kein Punkt fuer die RTT-Werte gezeichnet"
     finally:
         fenster._fenster.destroy()
