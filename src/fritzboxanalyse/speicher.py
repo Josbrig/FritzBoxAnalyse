@@ -96,6 +96,10 @@ class EreignisTyp(StrEnum):
     # trennt Clients 10-90s und wird sonst faelschlich als Leitungsabriss
     # gedeutet. Details {"kanal_vorher": ..., "kanal_nachher": ...}.
     WLAN_KANALWECHSEL = "wlan_kanalwechsel"
+    # Abweichung zwischen lokaler PC-Uhr und FritzBox-Zeit (via TR-064)
+    # erkannt (Ticket #144) -- reiner Warnhinweis, keine automatische
+    # Korrektur der angezeigten Zeit. Details {"abweichung_s": ...}.
+    ZEITABWEICHUNG_ERKANNT = "zeitabweichung_erkannt"
 
 
 # Historische Typ-Strings aus aelteren Aufzeichnungen -> aktueller Enum-Wert.

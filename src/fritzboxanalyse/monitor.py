@@ -51,6 +51,8 @@ __all__ = [
     "PING_INTERVALL_S",
     "ANWENDUNG_POLL_INTERVALL_S",
     "ANWENDUNG_AUTOMATISCH_HYSTERESE_POLLS",
+    "ZEITABGLEICH_INTERVALL_S",
+    "ZEITABWEICHUNG_SCHWELLWERT_S",
     "Monitor",
     "parse_ping_ausgabe",
     "parse_ping_ausgabe_v6",
@@ -91,6 +93,17 @@ TIEFENANALYSE_RATE_LIMIT_S = 600.0
 """Hoechstens eine ereignisgetriggerte Tiefenanalyse alle 10 Minuten
 (Ticket #79) -- verhindert Ueberlastung bei gehaeuften Stoerungsverdachts-
 Faellen (eine Tiefenanalyse wie Pathping kann selbst Minuten dauern)."""
+ZEITABGLEICH_INTERVALL_S = 3600.0
+"""Periodischer Abgleich lokale PC-Uhr vs. FritzBox-Zeit (Ticket #144,
+Konzeptentscheidung Joerg 2026-07-29: periodisch statt nur einmalig beim
+Programmstart, damit auch eine WAEHREND des Betriebs aus dem Takt
+geratende PC-Uhr erkannt wird). Stuendlich reicht: eine Uhrenabweichung
+entsteht nicht innerhalb von Sekunden/Minuten."""
+ZEITABWEICHUNG_SCHWELLWERT_S = 60.0
+"""Ab dieser Abweichung (Ticket #144, Vorschlag aus dem Ticket-Text
+uebernommen) gilt die PC-Uhr als auffaellig genug fuer einen Warnhinweis --
+kleinere Abweichungen (z. B. durch TR-064-Aufrufdauer selbst) sind normales
+Rauschen, kein Befund."""
 _PING_TIMEOUT_MS = 1800
 
 _WLAN_AKTIV_SCHWELLE = 20
@@ -1056,6 +1069,9 @@ class Monitor:
             threading.Thread(
                 target=self._system_schleife, name="system", daemon=True
             ),
+            threading.Thread(
+                target=self._zeitabgleich_schleife, name="zeitabgleich", daemon=True
+            ),
         ]
         # Anwendungs-Marker (§5.3, Modus seit Ticket #109) ist optional: im
         # Modus AUS entfaellt der Thread ersatzlos, die durchgehende
@@ -1823,3 +1839,47 @@ class Monitor:
                     speicher.messung_schreiben("system", "ping_v6_verlust", 0.0)
                 else:
                     speicher.messung_schreiben("system", "ping_v6_verlust", 1.0)
+
+    def _zeitabgleich_schleife(self) -> None:
+        """Periodischer Abgleich lokale PC-Uhr vs. FritzBox-Zeit via TR-064
+        (Ticket #144).
+
+        Konzeptentscheidung Joerg (2026-07-29): reiner Warnhinweis bei
+        erkannter Abweichung (Ereignis :attr:`EreignisTyp.ZEITABWEICHUNG_
+        ERKANNT`) -- KEINE automatische Korrektur der angezeigten Zeit, die
+        angezeigte Zeit bleibt PC-Uhr-basiert (konsistent mit dem rein
+        lesenden Grundsatz des Tools). Periodisch statt nur einmalig beim
+        Programmstart, damit auch eine waehrend des Betriebs aus dem Takt
+        geratende PC-Uhr erkannt wird.
+
+        Fehlt der Time-Service (aeltere FritzOS-Version) oder ist die
+        FritzBox gerade nicht erreichbar, wird das nur geloggt -- ein
+        fehlgeschlagener Zeitabgleich darf die eigentliche
+        Leitungsueberwachung nicht beeintraechtigen (gleiches Prinzip wie
+        bei allen anderen Metriken in diesem Modul).
+        """
+        with Speicher(self._konfiguration.db_pfad) as speicher:
+            while self._warten(ZEITABGLEICH_INTERVALL_S):
+                try:
+                    fritzbox_zeit = self._zugriff.fritzbox_zeit()
+                except Exception:
+                    logger.exception("FritzBox-Zeitabfrage fehlgeschlagen")
+                    continue
+                if fritzbox_zeit is None:
+                    continue
+                pc_zeit = datetime.now(fritzbox_zeit.tzinfo)
+                abweichung_s = (pc_zeit - fritzbox_zeit).total_seconds()
+                if abs(abweichung_s) < ZEITABWEICHUNG_SCHWELLWERT_S:
+                    continue
+                logger.warning(
+                    "Zeitabweichung PC-Uhr vs. FritzBox: %.1fs (PC=%s,"
+                    " FritzBox=%s)",
+                    abweichung_s,
+                    pc_zeit.isoformat(timespec="seconds"),
+                    fritzbox_zeit.isoformat(timespec="seconds"),
+                )
+                self._ereignis_speichern(
+                    speicher,
+                    EreignisTyp.ZEITABWEICHUNG_ERKANNT,
+                    {"abweichung_s": round(abweichung_s, 1)},
+                )

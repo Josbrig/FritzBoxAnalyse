@@ -1,5 +1,6 @@
 """Tests fuer die TR-064-Kapselung mit nachgebildeten Antworten (ohne Netz)."""
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pytest
@@ -271,6 +272,41 @@ def test_dslite_aktiv_liefert_none_wenn_service_fehlt() -> None:
     zugriff = FritzboxZugriff(FakeVerbindung(DSL_ANTWORTEN))
     assert "WANCommonIFC1" not in zugriff._verbindung.services
     assert zugriff.dslite_aktiv() is None
+
+
+# -- FritzBox-Zeit via TR-064 (Ticket #144) ----------------------------------
+
+
+def test_fritzbox_zeit_liefert_tz_aware_datetime() -> None:
+    # Antwortformat wie real an einer FritzBox 7590 verifiziert.
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("Time1", "GetInfo")] = {
+        "NewCurrentLocalTime": "2026-07-29T09:21:36+02:00",
+    }
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    ergebnis = zugriff.fritzbox_zeit()
+    erwartet = datetime(2026, 7, 29, 9, 21, 36, tzinfo=timezone(timedelta(hours=2)))
+    assert ergebnis == erwartet
+
+
+def test_fritzbox_zeit_liefert_none_wenn_service_fehlt() -> None:
+    zugriff = FritzboxZugriff(FakeVerbindung(DSL_ANTWORTEN))
+    assert "Time1" not in zugriff._verbindung.services
+    assert zugriff.fritzbox_zeit() is None
+
+
+def test_fritzbox_zeit_liefert_none_bei_unparsbarer_antwort() -> None:
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("Time1", "GetInfo")] = {"NewCurrentLocalTime": "kein-datum"}
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    assert zugriff.fritzbox_zeit() is None
+
+
+def test_fritzbox_zeit_liefert_none_bei_leerem_wert() -> None:
+    antworten = dict(DSL_ANTWORTEN)
+    antworten[("Time1", "GetInfo")] = {"NewCurrentLocalTime": ""}
+    zugriff = FritzboxZugriff(FakeVerbindung(antworten))
+    assert zugriff.fritzbox_zeit() is None
 
 
 # -- FritzBox-Ereignisprotokoll (Ticket #71) ---------------------------------
