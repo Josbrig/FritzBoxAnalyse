@@ -1,6 +1,6 @@
 # Konzept: Autonome Projektbearbeitung mit Redmine + GitLab durch einen KI-Agenten
 
-**Status:** ENTWURF v2.12 — wird am Projekt FritzBoxAnalyse erprobt; nach
+**Status:** ENTWURF v2.13 — wird am Projekt FritzBoxAnalyse erprobt; nach
 Bewährung Übernahme ins DokuWiki.
 
 **Teilkonzepte:**
@@ -27,6 +27,7 @@ für Laien-Nutzer, Vorsorge für ein mögliches GitHub-Wiki).
 | v2.10 | 2026-07-28 | 4. Retrospektive (M10, EPIC #108/#120/#127) — G19 (EXE-Realtest), G20 (Fehlerbehandlung pro Element), G21 (Wiki-Autolink-Prüfung), G22 (Ausführungsumgebung vor Produktfix ausschließen), G23 (Schutz vor destruktivem checkout), Testkonzept-Stufe 5 (EXE-Realtest) |
 | v2.11 | 2026-07-29 | G24 — Ad-hoc-API-Lesezugriffe nur bei nachweislicher Skript-Lücke, rein lesend, transparent gezeigt, mit Pflicht zur anschließenden Skript-Ergänzung (Vorfall Ticket #163, Rückfrage Jörgs zur Skript- vs. API-Frage) |
 | v2.12 | 2026-07-29 | Testkonzept-Stufe 5 (EXE-Realtest) um explizite Abgrenzung präzisiert (Ticket #147): WANN zusätzlich zu Stufe 3/4 Pflicht (Prozess-/Ressourcenpfad-/GUI-Verhalten) vs. wann NICHT nötig (reine Fachlogik ohne Prozessbezug) |
+| v2.13 | 2026-07-29 | **5. Retrospektive** (Tickets #163–#167). Neue Regel G25 — Wirkungsaussagen in nutzersichtbaren Texten gegen den implementierten Code verifizieren, Konzeptdokumente sind dafür keine zulässige Belegquelle (Anlass: nicht belegbare README-Aussagen aus Ticket #165, korrigiert in #166) |
 
 **Erprobungsumgebung:** Redmine-Projekt `fritzboxanalyse` (ID 2) +
 GitLab-Projekt `tools/fritzboxanalyse` (ID 123) auf gitserver.
@@ -503,6 +504,80 @@ auftraten.
   sie stillschweigend zu verwerfen — gilt auch für rein diagnostisch
   gemeinte Zwischenschritte, nicht nur für offensichtlich destruktive
   Befehle.
+
+### Fünfte Retrospektive (Tickets #163–#167, 2026-07-29)
+
+Eine kurze, thematisch geschlossene Session: Prozessklärung (Skript vs.
+API), Abarbeitung der offenen Ticketliste und die rechtliche Absicherung
+vor einer möglichen Veröffentlichung.
+
+#### Hat sich bewährt (unverändert weiterführen)
+
+- **Ein vermutetes Umgebungsartefakt wurde vor der Bequemlichkeitslösung
+  real auf seine Ursache untersucht — und war ein echter Bug.** Ticket
+  #156 (`test_zwischenablage_dateipfad_lesen_text_format` schlägt fehl)
+  war als „vermutlich Sandbox-Artefakt" angelegt; die naheliegende
+  Reaktion wäre gewesen, den Skip-Guard zu verschärfen. Stattdessen wurde
+  der Lesepfad Schritt für Schritt real nachgestellt: `GetClipboardData`
+  lieferte ohne explizites `restype=c_void_p` einen auf 32 Bit
+  abgeschnittenen Handle, `GlobalLock` scheiterte daran. Ein echter,
+  plattformübergreifender Fehler, der jeden 64-Bit-Nutzer betroffen hätte
+  — verdeckt hinter einem Testfehlschlag, den G22 („Ausführungsumgebung
+  als Fehlerquelle in Betracht ziehen") beinahe wegerklärt hätte. **Lehre:**
+  G22 rechtfertigt es, die Umgebung zu *verdächtigen*, nie sie ohne
+  Nachweis zu *beschuldigen*.
+- **Widerspruch zwischen Ticket-Wortlaut und Architektur führte zur
+  Rückfrage statt zur wörtlichen Umsetzung.** Ticket #150 forderte
+  Auto-Scroll „zum jüngsten Eintrag unten", während die Liste bewusst
+  neueste-oben sortiert ist (mit eigens dafür eingeführter Beschriftung
+  aus EPIC #151). Die wörtliche Umsetzung hätte eine kurz zuvor getroffene
+  Designentscheidung stillschweigend rückgängig gemacht. Nach Rückfrage:
+  Sortierung bleibt, Ticket ohne Codeänderung geschlossen. Bestätigt die
+  G16-Reaktionsstufe „Zielkonflikt zwischen Wortlaut und erkennbarem Zweck
+  → aktiv rückfragen".
+- **Eine Rückfrage des Nutzers zur Arbeitsweise wurde als Regelungslücke
+  behandelt, nicht nur beantwortet.** Jörgs Frage, was gegen rohe
+  API-Zugriffe spricht, führte zu Bericht + Skript-Ergänzung + neuer
+  Regel G24 (Ticket #163), statt nur zu einer Chat-Antwort.
+
+#### Muss angepasst werden / neue Regeln (Vorfälle in dieser Session, konkret)
+
+- **Nicht belegbare Wirkungsversprechen in der `README.md` — eingebaut
+  ausgerechnet im Ticket über ehrliche Erwartungssteuerung.** Beim
+  README-Umbau (Ticket #165, Gegenstand: Haftungsausschluss und
+  Klarstellung „kein zertifiziertes Messmittel") entstanden zwei am Code
+  widerlegbare Aussagen: „sagt Ihnen im Nachhinein **exakt**, wo die
+  Ursache lag" und die Aufzählung „bei Ihrem PC, **Ihrem WLAN**, der
+  FritzBox, …" als Verdikt-Ebenen. Real kennt `korrelation.py` vier
+  gröbere Kategorien und trennt WLAN und Kabel gerade **nicht** (beides
+  fällt unter „Heimnetz"). Von Jörg beanstandet („exakt stimmt sowas von
+  nicht"; „WLAN ist nie getestet worden!"), korrigiert in Ticket #166.
+  **Drei Ursachen, alle systematisch:** (1) Die Formulierung stammte aus
+  `KONZEPT.md` §1 — dort korrekt als *Zielbild*, in der README aber als
+  *Wirkungsversprechen* gelesen; ein Konzeptdokument als Beleg für eine
+  Nutzeraussage zu verwenden, ist der Kernfehler. (2) Der
+  G10-Selbstreview vor dem Merge prüfte Diff-Umfang und Code-Korrektheit,
+  aber nicht „deckt der Code diese Aussage?". (3) Absolutheitswörter und
+  Fähigkeits-Aufzählungen sind genau die Stellen, an denen Übertreibung
+  entsteht, und wurden nicht als prüfbedürftig erkannt.
+  → **Neue Regel G25** (siehe 4.3). Ausdrücklich **keine** neue
+  Regelkategorie „Marketingsprache" — auf Jörgs Hinweis hin klargestellt:
+  der Fehler fällt vollständig unter die bestehenden obersten Gebote 3
+  (nur belegbare Fakten) und 4 (keine Übertreibung); G25 operationalisiert
+  sie nur für nutzersichtbare Texte.
+- **Eine bereits durchgeführte juristische Prüfung war bei erneuter
+  Kontrolle in mehreren Punkten überholt und in einem Punkt sachlich
+  falsch.** Der Bericht vom 2026-07-27 (Ticket #134) nannte Nuitka
+  implizit als unkritisch; die reale Prüfung an der Primärquelle ergab
+  **AGPLv3** (mit Binary-Ausnahme, daher im Ergebnis unschädlich — aber
+  eben nicht das, was angenommen worden war). Zusätzlich fehlten CPython
+  und Tcl/Tk in der Betrachtung, obwohl beide durch
+  `--standalone`/`--onefile` real in die ausgelieferte EXE eingebettet
+  werden. **Lehre:** Ein Prüfbericht ist eine Momentaufnahme mit
+  Verfallsdatum, kein dauerhafter Nachweis — vor einer Veröffentlichung
+  ist er neu zu verifizieren, nicht zu zitieren. Das gilt besonders für
+  Aussagen über Abhängigkeiten, deren Lizenzen sich mit jeder
+  Versionsanhebung ändern können.
 
 ---
 
@@ -1031,6 +1106,37 @@ neue Info) — solche Tickets haben in der nächsten Session Vorrang.
   Nachvollziehbarkeit für ihn und das Projekt (G18) — ein Ad-hoc-Zugriff
   darf diese Eigenschaft höchstens einmalig und transparent unterlaufen,
   nie dauerhaft.
+- **G25 — Jede Wirkungsaussage in einem nutzersichtbaren Text wird gegen
+  den implementierten Code verifiziert; Konzeptdokumente sind dafür keine
+  zulässige Quelle (Vorfall Ticket #165/#166):** Bevor ein Text, den ein
+  Endnutzer zu sehen bekommt (`README.md`, GUI-Beschriftungen, generierte
+  Berichte, öffentliche Wiki-Startseiten), gemerged wird, wird **jede
+  Aussage darüber, was das Programm leistet**, an der tatsächlich
+  implementierenden Stelle nachgeprüft — konkret: die betreffende Datei
+  öffnen und die Aussage gegen den Code halten, nicht sprachlich glätten.
+  Besonders zu prüfen sind Absolutheitswörter („exakt", „immer",
+  „zuverlässig", „beweist") und **Aufzählungen von Fähigkeiten oder
+  Kategorien** — bei Letzteren muss jedes einzelne aufgezählte Element im
+  Code existieren.
+  **Konzeptdokumente (`KONZEPT.md` u. ä.) sind ausdrücklich keine
+  zulässige Belegquelle:** Sie beschreiben ein Zielbild, das dem
+  Umsetzungsstand vorauslaufen darf und es real auch tut. Genau daraus
+  entstand der Anlassfall — die Formulierung „PC → WLAN/Heimnetz →
+  FritzBox → …" wurde aus `KONZEPT.md` §1 (Zielbild) in die `README.md`
+  (Wirkungsversprechen) übernommen, obwohl `korrelation.py` nur vier
+  gröbere Kategorien kennt und WLAN und Kabel gerade **nicht** trennt.
+  Zusätzlich war „sagt Ihnen exakt, wo die Ursache lag" nicht belegbar:
+  die Verdikt-Texte im Code sind bewusst vorsichtig formuliert.
+  **Abgrenzung zu G16:** G16 prüft die technischen Einzelannahmen eines
+  **Ticket-Texts vor der Umsetzung** („stimmt, was das Ticket über die
+  TR-064-Action behauptet?"). G25 prüft die Wirkungsaussagen eines
+  **nutzersichtbaren Texts vor der Veröffentlichung** („deckt der Code,
+  was wir dem Nutzer versprechen?"). Beide Richtungen sind nötig; die
+  zweite fehlte bisher.
+  Diese Regel erfindet keine neue Kategorie, sondern operationalisiert die
+  bestehenden obersten Gebote 3 (nur belegbare Fakten, Befund strikt von
+  Hypothese trennen) und 4 (Ehrlichkeit — keine Übertreibung, kein
+  Schönen) für den Fall nutzersichtbarer Texte.
 
 ### 4.4 Testkonzept: Erzeugen, Ausführen, Beurteilen
 
@@ -1306,3 +1412,4 @@ zu schließen.
 | v2.10 | 2026-07-28 | **4. Retrospektive** nach M10 sowie EPIC #108 (Anwendungs-Marker), #120 (Statusbericht/Tray) und #127 (Wiki-Autonomie-Demonstration, über 90 Commits seit der 3. Retrospektive). Neue Regel G19 — Realtest zusätzlich gegen die kompilierte Nuitka-EXE bei prozess-/ressourcenpfad-relevanten Änderungen, nicht nur gegen die Python-Quelle (Anlass: Doppelstart-Test in Ticket #146 lief zunächst nur gegen `.venv`, Nutzer prüft ausschließlich über die EXE; Testkonzept 4.4 um Stufe 5 „EXE-Realtest" ergänzt). Neue Regel G20 — Fehlerbehandlung pro Einzelelement bei Schleifen über mehrere unabhängige Elemente, ein fehlschlagendes Element darf die übrigen nicht blockieren (Anlass: Ticket #143, ein Speicherfehler beim ersten von mehreren gleichzeitigen Ereignissen brach die gesamte Poll-Verarbeitung ab und verschluckte die fachlich wichtigste Meldung). Neue Regel G21 — generierter Wiki-/Berichtsinhalt aus Ticket-/MR-Freitext wird am gerenderten Ergebnis gegen Autolink-Automatismen der Zielplattform geprüft, nicht nur am Quelltext (Anlass: GitLab Flavored Markdown wandelte `#<Zahl>`-Muster automatisch in Links zum privaten Redmine-Tracker um, Ticket #139). Neue Regel G22 — Ausführungsumgebung als Fehlerquelle ausschließen, bevor an funktionierendem Produktcode „repariert" wird, als Ergänzung zu G11 (Anlass: ein in der Agenten-Sandbox reproduzierter `messagebox.showinfo()`-Hänger beim Doppelstart erwies sich nach Test am echten Desktop durch Jörg als Sandbox-Artefakt, kein Produktfehler). Neue Regel G23 — vor jedem dateibezogenen checkout/restore/reset erst auf eigene uncommittete Änderungen an genau dieser Datei prüfen, auch bei rein diagnostisch gemeinten Zwischenschritten (Anlass: ein versehentlicher `git checkout main -- gui.py` setzte eigene unfertige Logging-Änderungen zurück, musste manuell rekonstruiert werden). Neuer Lessons-Learned-Unterabschnitt (0a) mit vier bewährten Mustern (reale Vorher-Nachher-Vergleiche statt reiner Code-Lektüre bei Ticket #141; mehrstufige Ausschluss-Eingrenzung beim Live-Log-Bug #143; DokuWiki-Live-Recherche vor Regelwerk-Bündelung bei Ticket #139; Nutzerkorrektur zur Testtiefe direkt in ein systemisches Folgeticket #147 übersetzt). |
 | v2.11 | 2026-07-29 | Neue Regel G24 — Ad-hoc-API-Lesezugriffe statt eines Workflow-Skripts sind nur vertretbar, wenn alle drei Bedingungen zugleich gelten: rein lesend, nachweisliche Lücke im vorhandenen Skript-Set, transparent im Chat gezeigt; die aufgedeckte Lücke ist danach zwingend im selben oder einem unmittelbaren Folgeticket durch eine Skript-Ergänzung zu schließen (Anlass: Ticket #163, Jörgs Rückfrage nach einem rohen `Invoke-RestMethod`-Aufruf während einer Ticket-Abhängigkeitsanalyse, weil `get_ticket.ps1` bis dahin kein `include=relations` unterstützte — siehe `Docs/Bericht_2026-07-29_Skript-vs-API-Zugriffe.md`). `get_ticket.ps1` um den optionalen Schalter `-mitBeziehungen` erweitert (Redmine-Beziehungen als Klartextliste), `scripts/README.md` entsprechend ergänzt. |
 | v2.12 | 2026-07-29 | Testkonzept-Stufe 5 (EXE-Realtest, seit v2.10/G19) um eine explizite Abgrenzung präzisiert (Ticket #147, Anlass: Jörgs Verdacht, dass wiederholt widersprüchliche Befunde daraus entstanden, dass der Agent gegen die `.venv`-Python-Quelle testet, Jörg aber ausschließlich gegen die kompilierte EXE prüft). Klargestellt: Stufe 5 ist zusätzlich zu Stufe 3/4 Pflicht bei Prozessstart-/Ressourcenpfad-/GUI-Fenster-/Einzelinstanz-Bezug (konkretes, bereits real durchgeführtes Beispiel: Ticket #146, Doppelstart-Test sowohl gegen `.venv` als auch gegen die frisch gebaute EXE, inklusive Desktop-Gegentest durch Jörg) — bleibt aber bei reiner Fachlogik ohne Prozessbezug (TR-064-Auswertung, Korrelationslogik, Berichts-HTML) bei Stufe 3, um keinen unverhältnismäßigen Build-Mehraufwand pro kleinem Ticket zu erzwingen. |
+| v2.13 | 2026-07-29 | **5. Retrospektive** nach den Tickets #163–#167 (Prozessklärung Skript vs. API, Abarbeitung der offenen Ticketliste, rechtliche Absicherung). Neue Regel G25 — jede Wirkungsaussage in einem nutzersichtbaren Text (README, GUI, generierte Berichte, öffentliche Wiki-Seiten) wird vor dem Merge gegen den tatsächlich implementierenden Code verifiziert; Konzeptdokumente sind dafür ausdrücklich **keine** zulässige Belegquelle, weil sie ein Zielbild beschreiben, das dem Umsetzungsstand vorausläuft. Anlass: beim README-Umbau in Ticket #165 (Gegenstand ausgerechnet: ehrliche Erwartungssteuerung und Haftungsausschluss) entstanden zwei am Code widerlegbare Aussagen — „sagt Ihnen exakt, wo die Ursache lag" (real: vier grobe Verdikt-Kategorien mit bewusst vorsichtigen Texten) und „Ihrem WLAN" als eigene Verdikt-Ebene (real: WLAN und Kabel fallen gemeinsam unter „Heimnetz", eine WLAN-Verdikt-Ebene existiert nicht); von Jörg beanstandet und in Ticket #166 korrigiert. Klargestellt auf Jörgs Hinweis: Es entsteht **keine** neue Regelkategorie „Marketingsprache" — der Fehler fällt vollständig unter die bestehenden obersten Gebote 3 (nur belegbare Fakten) und 4 (Ehrlichkeit, keine Übertreibung), G25 operationalisiert diese nur für nutzersichtbare Texte. Abgrenzung zu G16 explizit ergänzt (G16: Ticket-Text vor Umsetzung; G25: nutzersichtbarer Text vor Veröffentlichung). Neuer Lessons-Learned-Unterabschnitt (0a) mit drei bewährten Mustern (vermutetes Sandbox-Artefakt real untersucht und als echter 64-Bit-Handle-Bug entlarvt — Ticket #156; Zielkonflikt zwischen Ticket-Wortlaut und Architektur per Rückfrage statt wörtlicher Umsetzung gelöst — #150; Nutzer-Rückfrage zur Arbeitsweise als Regelungslücke behandelt statt nur beantwortet — #163) und zwei zu korrigierenden Mustern (die README-Übertreibung selbst; ein bereits durchgeführter juristischer Prüfbericht erwies sich bei erneuter Kontrolle als überholt und in einem Punkt sachlich falsch — Nuitka ist AGPLv3 statt wie angenommen unkritisch, CPython/Tcl-Tk fehlten ganz: ein Prüfbericht ist eine Momentaufnahme mit Verfallsdatum, kein dauerhafter Nachweis). |
