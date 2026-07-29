@@ -14,6 +14,7 @@ from fritzboxanalyse.bericht import (
     _ZEITSTRAHL_LEITUNG_Y,
     _ZEITSTRAHL_MARKEN_ZIEL_ANZAHL,
     KI_KENNZEICHNUNG_HINWEIS,
+    RECHTLICHER_HINWEIS,
     _achsenmarken,
     _backbone_verdacht_erkannt,
     _ereignisse_clustern,
@@ -158,6 +159,22 @@ def test_bericht_zeigt_ki_kennzeichnung_sichtbar_und_maschinenlesbar() -> None:
         "KI-Hinweis muss sichtbar VOR der Hauptueberschrift stehen, "
         "nicht als Fussnote am Ende"
     )
+
+
+def test_bericht_enthaelt_rechtlichen_hinweis_am_ende() -> None:
+    # Ticket #165: der Bericht wird an Dritte weitergegeben (Provider,
+    # Mitspieler) -- die Einordnung "Eigendokumentation, kein zertifiziertes
+    # Messmittel" muss deshalb MITGEHEN. Bewusst am Ende und nicht im Kopf:
+    # oben wuerde er die Kernaussage des Berichts entwerten, bevor sie
+    # gelesen wird (anders als der KI-Hinweis, dessen Platzierung oben
+    # ausdrueckliche Vorgabe ist).
+    html_text = erzeuge_bericht(LEERES_VERDIKT, [], {})
+    assert html.escape(RECHTLICHER_HINWEIS) in html_text
+    hinweis_position = html_text.index(html.escape(RECHTLICHER_HINWEIS))
+    assert hinweis_position > html_text.index("<h1>"), (
+        "Rechtlicher Hinweis gehoert ans Ende, nicht vor die Hauptueberschrift"
+    )
+    assert hinweis_position < html_text.index("</body>")
 
 
 def test_ip_erscheint_nur_maskiert() -> None:

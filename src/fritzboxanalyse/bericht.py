@@ -47,6 +47,7 @@ from fritzboxanalyse.speicher import Ereignis, EreignisTyp, Messung, Sitzung
 __all__ = [
     "KI_KENNZEICHNUNG_HINWEIS",
     "KI_KENNZEICHNUNG_META_TAGS",
+    "RECHTLICHER_HINWEIS",
     "ZEITZONEN_HINWEIS",
     "erzeuge_bericht",
     "maskiere_ip",
@@ -83,6 +84,30 @@ KI_KENNZEICHNUNG_META_TAGS = (
 den ``<head>``-Bereich der generierten HTML-Berichte."""
 
 ZEITZONEN_HINWEIS = "Zeitangaben sind Lokalzeit."
+
+RECHTLICHER_HINWEIS = (
+    "Hinweis zur Einordnung: Dieser Bericht ist eine Eigendokumentation, "
+    "erstellt mit Bordmitteln (TR-064-Abfragen der FritzBox, "
+    "Ping-Laufzeiten, Windows-Systemwerte). Er ist kein eichrechtlich, "
+    "behoerdlich oder gerichtlich anerkanntes Messergebnis und ersetzt "
+    "weder eine Messung durch den Anbieter noch ein "
+    "Sachverstaendigengutachten. Die Aussagen beschreiben, was die "
+    "genutzten Messquellen im angegebenen Zeitraum hergaben; "
+    "Ueberwachungsluecken sind im Bericht ausgewiesen. Bereitstellung "
+    "ohne Gewaehr (Apache License 2.0, Abschnitt 7 und 8)."
+)
+"""Rechtliche Einordnung im erzeugten Bericht (Ticket #165).
+
+Bewusst am ENDE des Berichts, nicht im Kopf: der Bericht wird laut
+KONZEPT.md §1 gerade dazu erstellt, gegenueber Dritten (Provider,
+Mitspieler) zu belegen, dass die eigene Seite in Ordnung war -- ein
+Disclaimer im Kopf wuerde diese Kernaussage entwerten, bevor sie gelesen
+wird. Er muss aber MITGEHEN, wenn der Bericht weitergereicht wird, damit
+beim Empfaenger keine ueberzogene Erwartung entsteht (z. B. "amtlich
+gemessen"). Der KI-Kennzeichnungshinweis bleibt davon unberuehrt oben
+stehen -- dort ist die sichtbare Platzierung ausdrueckliche Vorgabe
+(Docs/Regelwerk/uebergreifend-aus-dokuwiki/ki_kennzeichnung_eu_ai_act.md).
+"""
 """Einmaliger Hinweistext im Statusfenster (tray.py) UND im Bericht-Kopf
 (Ticket #83) -- hier statt in tray.py definiert, um den bestehenden
 Import ``tray.py -> bericht.py`` nicht zirkulaer zu machen. ALLE
@@ -1184,6 +1209,8 @@ details {{ margin-top: 2em; }}
 .kennzahlen {{ color: #555; font-size: 0.9em; margin: 0.3em 0 0.8em; }}
 .ki-hinweis {{ background: #eef4ff; border: 1px solid #b8d0f0; border-radius: 4px;
   padding: 0.6em 0.9em; font-size: 0.9em; margin-bottom: 1em; }}
+.rechtlicher-hinweis {{ color: #555; font-size: 0.85em; margin-top: 2.5em;
+  padding-top: 0.8em; border-top: 1px solid #ddd; }}
 </style>
 </head>
 <body>
@@ -1207,6 +1234,7 @@ details {{ margin-top: 2em; }}
 {_verdikt_tabelle(verdikt)}
 {empfehlung_zeile}
 {_rohdaten_anhang(messungen)}
+<p class="rechtlicher-hinweis">{html.escape(RECHTLICHER_HINWEIS)}</p>
 </body>
 </html>
 """

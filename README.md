@@ -1,44 +1,48 @@
-# FritzBox-Leitungsdiagnose (Arbeitstitel: LeitungsWächter)
+# LeitungsWächter — beweisen, wo das Internetproblem wirklich liegt
 
-> **KI-generiert:** Dieses gesamte Programm — Code, Tests, Dokumentation
-> und die komplette Projektorganisation (Tickets, Merge Requests,
-> Branches, Governance-Regelwerk) — wurde von einem KI-Agenten (Claude
-> Code, Anthropic) erstellt. Das ist hier kein Nebenaspekt: das Projekt
-> dient bewusst auch dazu zu testen und zu demonstrieren, wie ein
-> KI-Agent ein Softwareprojekt eigenständig mit Redmine/GitLab führen
-> kann — siehe [`Docs/KONZEPT_Projektorganisation_Wiki-Nutzung.md`](Docs/KONZEPT_Projektorganisation_Wiki-Nutzung.md)
-> Abschnitt 7a. Kennzeichnung im Sinne der EU-Transparenzpflicht
-> (Verordnung (EU) 2024/1689, Artikel 50). Inhaltliche Verantwortung:
-> Jörg Simbrig.
+**Aussetzer beim Online-Spielen, Videocall oder Streaming — und niemand weiß,
+woran es lag?** Dieses Programm beantwortet genau diese Frage: Es beobachtet
+Ihre Internetverbindung durchgehend im Hintergrund und sagt Ihnen im
+Nachhinein exakt, **wann** es hakte und **wo** die Ursache lag — bei Ihrem PC,
+Ihrem WLAN, der FritzBox, der Leitung, dem Provider oder der Gegenstelle.
 
-## Worum es geht
+Auf Knopfdruck entsteht daraus ein verständlicher HTML-Bericht mit einer
+klaren Aussage. Damit lässt sich im Streitfall belegen: **„Bei mir ist alles
+in Ordnung — sieh bei deinem System nach."**
 
-Hattest du schon einmal eine Internet-Aussetzer beim Online-Spielen oder
-Videocall und wusstest nicht: lag das an deiner eigenen Leitung, an deinem
-WLAN oder am Provider — oder war die Gegenstelle schuld? Dieses Programm
-beantwortet genau das.
+- ✅ **Ampel statt Fachchinesisch** — gedacht für alle, die ihr Internet nutzen, ohne Netzwerktechniker zu sein
+- ✅ **Verändert nichts** — reiner Lesezugriff auf die FritzBox, keine Einstellung wird angefasst
+- ✅ **Bleibt bei Ihnen** — keine Cloud, kein Konto, keine Telemetrie; alle Daten nur auf Ihrem Rechner
+- ✅ **Belegbar** — Vorfälle werden automatisch mit echten Leitungsereignissen (Reconnect, Resync, Fehler-Bursts, Ping-Ausfälle) korreliert
 
-Es läuft unauffällig im Hintergrund auf einem Windows-Rechner hinter einer
-AVM FritzBox, beobachtet ständig den Zustand der Internetverbindung (ganz
-ohne die FritzBox zu verändern — reiner Lesezugriff) und merkt sich, wann
-und wo genau ein Problem auftrat. Auf Knopfdruck entsteht daraus ein
-verständlicher Bericht mit einer klaren Aussage: **War es die eigene
-Leitung/das Heimnetz, oder lag es außerhalb?** Damit lässt sich im
-Streitfall belegen: „Bei mir ist alles in Ordnung, sieh bei deinem System
-nach."
+*Voraussetzung: ein Windows-Rechner hinter einer AVM FritzBox. Das Programm
+läuft unauffällig im Hintergrund; ein Knopf genügt, um eine gerade erlebte
+Störung zu markieren.*
 
-Gedacht für jeden, der seine Internetverbindung nutzt, ohne selbst
-Netzwerktechniker zu sein: Ampel statt Fachbegriffe, ein Knopf zum manuellen
-Markieren einer Störung, ein fertiger HTML-Bericht zum Weitergeben. Keine
-Cloud, kein Konto, keine Telemetrie — alle Daten bleiben auf dem eigenen
-Rechner. Ausführliche Beschreibung: [Docs/KONZEPT.md](Docs/KONZEPT.md)
-Abschnitt 1–2.
+> **KI** — Mit Künstlicher Intelligenz erstellt: Code, Tests, Dokumentation und
+> Projektorganisation stammen von einem KI-Agenten (Claude Code, Anthropic).
+> Kennzeichnung im Sinne der EU-Transparenzpflicht (Verordnung (EU) 2024/1689,
+> Artikel 50). Inhaltliche Verantwortung: Jörg Simbrig. → [Was das für dieses
+> Projekt bedeutet](#ki-generiert--was-das-hier-bedeutet)
+
+---
+
+## Loslegen
+
+Beim ersten Start fragt das Programm nach FritzBox-Benutzer und -Passwort,
+prüft beides live gegen die Box und merkt es sich erst bei Erfolg — danach
+meldet es sich ohne Rückfrage an. Welche Rechte der FritzBox-Benutzer braucht
+(und wie Sie einen eigenen Minimalbenutzer nur fürs Tool anlegen):
+[Docs/ANLEITUNG_FritzBox_Benutzer_Einrichten.md](Docs/ANLEITUNG_FritzBox_Benutzer_Einrichten.md)
 
 **„Kann ich das gefahrlos laufen lassen? Gefährdet das meine FritzBox?"** —
 diese berechtigte Frage beantwortet ausführlich und nachprüfbar:
 [Docs/SICHERHEIT_Was_das_Tool_mit_Ihrem_Netz_macht.md](Docs/SICHERHEIT_Was_das_Tool_mit_Ihrem_Netz_macht.md)
 (was das Tool tut, was nicht, was es könnte aber nie tut, und wie Sie das
 selbst überprüfen und einschränken können).
+
+Ausführliche fachliche Beschreibung: [Docs/KONZEPT.md](Docs/KONZEPT.md)
+Abschnitt 1–2.
 
 ---
 
@@ -50,8 +54,8 @@ Nachhinein exakt zeitlich. Beobachtete Vorfälle werden mit Leitungsereignissen
 (Reconnect, Resync, Fehler-Bursts, Ping-Ausfälle) korreliert. Ergebnis ist ein
 selbsterklärender HTML-Bericht mit klarem Verdikt zu **Ursache und Ort** des
 Problems: PC / WLAN-Heimnetz / FritzBox / DSL-Leitung / Provider / Gegenstelle —
-inklusive des beweiskräftigen Nachweises „die eigene Leitung ist in Ordnung,
-das Problem liegt außerhalb".
+inklusive des Nachweises „die eigene Leitung ist in Ordnung, das Problem liegt
+außerhalb".
 
 **Verbindliche Spezifikation:** [Docs/KONZEPT.md](Docs/KONZEPT.md)
 (Abschnitt 7 für die vollständige Architektur-/Modulübersicht)
@@ -96,12 +100,6 @@ Alle CLI-Optionen der Konsolenversion:
 | `--version` | Programmversion ausgeben und beenden |
 | `--zugangsdaten-aendern` | Benutzer/Passwort neu abfragen, live gegen die FritzBox prüfen, gespeicherte Werte ersetzen |
 
-Beim ersten Start fragt das Programm nach FritzBox-Benutzer und -Passwort,
-prüft sie live gegen die Box und merkt sie sich erst bei Erfolg — danach
-loggt es sich ohne Rückfrage ein. Welche Rechte der FritzBox-Benutzer
-dafür braucht (und wie man einen eigenen Minimalbenutzer nur fürs Tool
-anlegt): [Docs/ANLEITUNG_FritzBox_Benutzer_Einrichten.md](Docs/ANLEITUNG_FritzBox_Benutzer_Einrichten.md).
-
 Alle Messdaten bleiben lokal (SQLite in `%LOCALAPPDATA%\FritzboxAnalyse\`).
 Das FritzBox-Passwort liegt ausschließlich im Windows Credential Manager
 (Dienst `fritzboxanalyse`), niemals in Dateien oder Logs.
@@ -141,3 +139,66 @@ Windows-System mit installiertem MSVC laufen.
   siehe [Docs/ANLEITUNG_FritzBox_Benutzer_Einrichten.md](Docs/ANLEITUNG_FritzBox_Benutzer_Einrichten.md)
   für die benötigten Mindestrechte und wie man einen eigenen
   Minimalbenutzer anlegt.
+
+---
+
+## KI-generiert — was das hier bedeutet
+
+Dieses gesamte Projekt — Code, Tests, Dokumentation und die komplette
+Projektorganisation (Tickets, Merge Requests, Branches, Governance-Regelwerk)
+— wurde von einem KI-Agenten (Claude Code, Anthropic) erstellt. Das ist hier
+kein Nebenaspekt, sondern ein ausdrücklicher Zweck des Projekts: Es
+demonstriert, wie ein KI-Agent ein Softwareprojekt eigenständig mit
+Redmine/GitLab führen kann — einschließlich der Fehlschläge, Korrekturen und
+der Weiterentwicklung des eigenen Arbeitsprozesses. Siehe
+[`Docs/KONZEPT_Projektorganisation_Wiki-Nutzung.md`](Docs/KONZEPT_Projektorganisation_Wiki-Nutzung.md)
+Abschnitt 7a und [AUTHORS.md](AUTHORS.md).
+
+Kennzeichnung im Sinne der EU-Transparenzpflicht (Verordnung (EU) 2024/1689,
+Artikel 50). **Inhaltliche Verantwortung: Jörg Simbrig.**
+
+## Lizenz
+
+Apache License 2.0 — siehe [LICENSE](LICENSE). Drittanbieter-Komponenten und
+deren Lizenzen: [NOTICE](NOTICE).
+
+## Haftungsausschluss und rechtliche Hinweise
+
+**Keine Gewährleistung, keine Haftung.** Diese Software wird „wie besehen"
+(*as is*) bereitgestellt, ohne jede ausdrückliche oder stillschweigende
+Gewährleistung — insbesondere ohne Zusicherung der Marktgängigkeit, der
+Eignung für einen bestimmten Zweck oder der Fehlerfreiheit. Die Nutzung
+erfolgt auf eigenes Risiko. Eine Haftung für Schäden jeglicher Art, die aus
+der Nutzung oder Nichtnutzbarkeit dieser Software entstehen, ist im gesetzlich
+zulässigen Umfang ausgeschlossen. Maßgeblich ist der vollständige
+Haftungsausschluss in Abschnitt 7 und 8 der [Apache License 2.0](LICENSE);
+dieser Absatz fasst ihn nur allgemeinverständlich zusammen. Zwingende
+gesetzliche Haftung (etwa bei Vorsatz oder grober Fahrlässigkeit sowie nach
+dem Produkthaftungsgesetz) bleibt davon unberührt.
+
+**Kein zertifiziertes Messmittel.** Das Programm führt Eigenmessungen mit
+Bordmitteln durch (TR-064-Abfragen der FritzBox, Ping-Laufzeiten,
+Windows-Systemwerte). Die erzeugten Berichte sind eine nachvollziehbare
+Eigendokumentation — sie sind **keine eichrechtlich, behördlich oder
+gerichtlich anerkannte Messung** und ersetzen weder eine Messung durch den
+Provider noch ein Sachverständigengutachten. Ob ein Provider, Vermieter oder
+Gericht eine solche Eigendokumentation berücksichtigt, liegt außerhalb des
+Einflusses dieses Projekts. Aussagen der Berichte („die eigene Leitung war in
+Ordnung") beschreiben das, was die verwendeten Messquellen im jeweiligen
+Zeitraum hergaben, und können systembedingt Lücken haben (z. B. bei
+Programm-Downtime oder wenn die FritzBox selbst nicht erreichbar war).
+
+**Marken.** FRITZ!Box und AVM sind Marken der AVM Computersysteme
+Vertriebs GmbH, Berlin. Dieses Projekt steht in **keiner Verbindung zu AVM**,
+wird von AVM weder unterstützt noch geprüft oder gebilligt. Die Marken werden
+ausschließlich beschreibend verwendet, um die Kompatibilität des Programms mit
+diesen Geräten zu benennen (nominative Markennutzung). Alle weiteren genannten
+Produkt- und Firmennamen sind Eigentum ihrer jeweiligen Inhaber.
+
+**Nutzung auf eigenen Geräten.** Das Programm ist für den Einsatz an der
+eigenen FritzBox bzw. an einer FritzBox gedacht, für die eine Zugriffserlaubnis
+vorliegt. Der Zugriff erfordert gültige FritzBox-Zugangsdaten; für deren
+rechtmäßige Verwendung ist die nutzende Person verantwortlich.
+
+*Diese Hinweise wurden nach bestem Wissen erstellt und stellen keine
+Rechtsberatung dar.*

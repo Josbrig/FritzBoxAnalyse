@@ -1,0 +1,97 @@
+FritzBoxAnalyse (LeitungsWächter)
+Copyright 2026 Jörg Simbrig
+
+Dieses Produkt steht unter der Apache License, Version 2.0 (siehe LICENSE).
+
+Erstellt von einem KI-Agenten (Claude Code, Anthropic); Kennzeichnung im
+Sinne der EU-Transparenzpflicht (Verordnung (EU) 2024/1689, Artikel 50).
+Inhaltliche Verantwortung: Jörg Simbrig.
+
+
+=============================================================================
+Drittanbieter-Komponenten
+=============================================================================
+
+Dieses Produkt enthält bzw. verwendet die folgenden Komponenten Dritter.
+Bei der als eigenständige Programmdatei (.exe) ausgelieferten Fassung werden
+die Laufzeit-Abhängigkeiten mit einkompiliert; ihre Lizenzbedingungen gelten
+für diese Bestandteile fort.
+
+-----------------------------------------------------------------------------
+fritzconnection (Laufzeit-Abhängigkeit)
+  Autor:   Klaus Bremer
+  Quelle:  https://github.com/kbr/fritzconnection
+  Lizenz:  MIT License
+-----------------------------------------------------------------------------
+keyring (Laufzeit-Abhängigkeit)
+  Autor:   Kang Zhang und Mitwirkende (Projektpflege: jaraco)
+  Quelle:  https://github.com/jaraco/keyring
+  Lizenz:  MIT License
+-----------------------------------------------------------------------------
+CPython (Python-Laufzeitumgebung)
+  Quelle:  https://www.python.org
+  Lizenz:  PSF License Agreement (Python Software Foundation License)
+  Hinweis: Wird beim Nuitka-Standalone-/Onefile-Build mit in die
+           ausgelieferte .exe eingebettet.
+-----------------------------------------------------------------------------
+Tcl/Tk (GUI-Grundlage von tkinter)
+  Quelle:  https://www.tcl-lang.org
+  Lizenz:  Tcl/Tk License (BSD-artig)
+  Hinweis: Wird über das Nuitka-Plugin "tk-inter" mit in die ausgelieferte
+           .exe eingebettet (die Oberfläche des Programms nutzt tkinter).
+-----------------------------------------------------------------------------
+
+Die folgenden Komponenten werden ausschließlich zur Entwicklung und zum
+Testen verwendet und sind nicht Bestandteil der ausgelieferten Software:
+
+  pytest  — MIT License — https://github.com/pytest-dev/pytest
+  ruff    — MIT License — https://github.com/astral-sh/ruff
+  mypy    — MIT License — https://github.com/python/mypy
+  Nuitka  — GNU Affero General Public License v3 — https://nuitka.net
+            (Compiler; erzeugt die ausgelieferte .exe)
+
+Hinweis zu Nuitka: Nuitka selbst steht unter der AGPLv3. Für die mit Nuitka
+erzeugten Programmdateien gilt jedoch eine ausdrückliche Ausnahme — laut
+Angabe des Nuitka-Projekts (https://nuitka.net/doc/download.html) sind die
+erzeugten Binärdateien nicht an die AGPLv3-Anforderungen für den Code der
+Nutzenden gebunden, vergleichbar mit der Situation beim GCC-Compiler
+(GPLv3). Die Lizenz dieses Projekts (Apache-2.0) bleibt davon unberührt;
+die AGPLv3 schlägt nicht auf die ausgelieferte .exe durch.
+
+Der vollständige Text der MIT-Lizenz lautet:
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the
+    "Software"), to deal in the Software without restriction, including
+    without limitation the rights to use, copy, modify, merge, publish,
+    distribute, sublicense, and/or sell copies of the Software, and to
+    permit persons to whom the Software is furnished to do so, subject to
+    the following conditions:
+
+    The above copyright notice and this permission notice shall be included
+    in all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+    OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+    MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+    IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+    CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+    TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+    SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Die jeweils maßgeblichen Copyright-Vermerke der einzelnen Komponenten sind
+den oben verlinkten Projektquellen zu entnehmen.
+
+
+=============================================================================
+Marken
+=============================================================================
+
+FRITZ!Box und AVM sind Marken der AVM Computersysteme Vertriebs GmbH, Berlin.
+Dieses Projekt steht in keiner Verbindung zu AVM und wird von AVM weder
+unterstützt noch geprüft oder gebilligt. Die Marken werden ausschließlich
+beschreibend verwendet, um die Kompatibilität des Programms mit diesen
+Geräten zu benennen (nominative Markennutzung).
+
+Windows ist eine Marke der Microsoft Corporation. Alle weiteren genannten
+Produkt- und Firmennamen sind Eigentum ihrer jeweiligen Inhaber.
