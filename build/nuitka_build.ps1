@@ -64,11 +64,19 @@ $EinstiegPfad = Join-Path $ProjektWurzel "src\fritzboxanalyse\gui.py"
 $ScreenshotsQuelle = Join-Path $ProjektWurzel "Docs\screenshots"
 
 if (-not (Test-Path $VenvPython)) {
-    throw "Python-venv nicht gefunden unter '$VenvPython'. Projekt-.venv anlegen (python -m venv .venv) und Abhaengigkeiten inkl. Nuitka installieren."
+    throw "Python-venv nicht gefunden unter '$VenvPython'. Projekt-.venv anlegen (build\setup_dev.ps1) und Nuitka installieren (pip install -e .[build])."
 }
 
 if (-not (Test-Path $PyprojectPfad)) {
     throw "pyproject.toml nicht gefunden unter '$PyprojectPfad'."
+}
+
+# Eigene, verstaendliche Fehlermeldung statt der rohen pip-Fehlermeldung, falls
+# nuitka in der .venv fehlt (Ticket #177: nuitka steht in pyproject.toml im
+# separaten "build"-Extra, wird von setup_dev.ps1 bewusst NICHT mitinstalliert).
+& $VenvPython -c "import nuitka" 2>$null
+if ($LASTEXITCODE -ne 0) {
+    throw "nuitka ist in dieser .venv nicht installiert. Installieren mit: $VenvPython -m pip install -e `"$ProjektWurzel[build]`""
 }
 
 # Version aus pyproject.toml auslesen (nicht hart codieren, Ticket #32-Vorgabe).
