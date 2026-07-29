@@ -14,6 +14,7 @@ import ipaddress
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Protocol
 
 from fritzconnection import FritzConnection
@@ -62,6 +63,10 @@ Bereich). Fachlich relevant fuer Ticket #85 (WLAN-Kanalwechsel-Erkennung
 Ursache (manuelle Aenderung, Auto-Channel-Optimierung) -- die im Ticket-
 Text vorgegebene alleinige Nutzung von WLANConfiguration1 haette den
 eigentlichen DFS-Fall NICHT erfasst, deshalb bewusst zusaetzlich hier."""
+_TIME_SERVICE = "Time1"
+"""Real an einer 7590 verifiziert (Ticket #144): GetInfo liefert
+``NewCurrentLocalTime`` als ISO-Zeitstempel MIT Zeitzonen-Offset (Beispiel-
+Antwort: ``2026-07-29T09:21:36+02:00``), Aufrufdauer ~0.1s."""
 _HOMEPLUG_SERVICE = "X_AVM-DE_Homeplug1"
 """Real an einer 7590 verifiziert (Ticket #86): existiert auch ohne
 angeschlossene Powerline-Adapter (liefert dann NewNumberOfEntries=0).
@@ -416,6 +421,36 @@ class FritzboxZugriff:
         if isinstance(roh, bool):
             return roh
         return str(roh).lower() == "true"
+
+    def fritzbox_zeit(self) -> datetime | None:
+        """Aktuelle Uhrzeit der FritzBox selbst via TR-064 (Ticket #144).
+
+        Referenzzeitquelle fuer den Abgleich gegen die lokale PC-Uhr
+        (``datetime.now(UTC)`` ist sonst im gesamten Programm die einzige
+        Zeitquelle, ohne Pruefung gegen eine zuverlaessigere Referenz).
+        ``None`` bei fehlendem Service (aeltere FritzOS-Version) oder wenn
+        die Antwort keinen auswertbaren Zeitstempel enthaelt -- gleiches
+        Muster wie :meth:`dslite_aktiv`/:meth:`provider_dns_server`.
+
+        Real an einer 7590 verifiziert: ``NewCurrentLocalTime`` liefert
+        bereits ein ISO-Format MIT Zeitzonen-Offset (z. B.
+        ``2026-07-29T09:21:36+02:00``) -- ``datetime.fromisoformat``
+        parst das direkt zu einem tz-aware ``datetime``, keine eigene
+        Offset-Berechnung noetig.
+        """
+        if _TIME_SERVICE not in self._verbindung.services:
+            return None
+        antwort = self._action(_TIME_SERVICE, "GetInfo")
+        if antwort is None:
+            return None
+        roh = antwort.get("NewCurrentLocalTime")
+        if not roh:
+            return None
+        try:
+            return datetime.fromisoformat(str(roh))
+        except ValueError:
+            logger.warning("FritzBox-Zeit nicht auswertbar: %r", roh)
+            return None
 
     def provider_dns_server(self) -> str | None:
         """Erste IPv4-Adresse des vom Provider zugewiesenen DNS-Servers

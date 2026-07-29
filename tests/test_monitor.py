@@ -24,6 +24,7 @@ import socket
 import sqlite3
 import threading
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -614,7 +615,7 @@ def test_anwendungs_marker_thread_startet_nicht_im_modus_aus(
     try:
         monitor.starten()
         namen = {t.name for t in monitor._threads}  # noqa: SLF001
-        assert namen == {"fritzbox", "ping", "fritzboxlog", "system"}
+        assert namen == {"fritzbox", "ping", "fritzboxlog", "system", "zeitabgleich"}
     finally:
         monitor.stoppen()
 
@@ -628,7 +629,8 @@ def test_anwendungs_marker_thread_startet_im_modus_manuell(
         monitor.starten()
         namen = {t.name for t in monitor._threads}  # noqa: SLF001
         assert namen == {
-            "fritzbox", "ping", "fritzboxlog", "system", "anwendungsmarker"
+            "fritzbox", "ping", "fritzboxlog", "system", "zeitabgleich",
+            "anwendungsmarker",
         }
     finally:
         monitor.stoppen()
@@ -669,7 +671,8 @@ def test_anwendungs_marker_thread_startet_im_modus_automatisch(
         monitor.starten()
         namen = {t.name for t in monitor._threads}  # noqa: SLF001
         assert namen == {
-            "fritzbox", "ping", "fritzboxlog", "system", "anwendungsmarker"
+            "fritzbox", "ping", "fritzboxlog", "system", "zeitabgleich",
+            "anwendungsmarker",
         }
         assert monitor._sitzung.sitzung_id is None  # noqa: SLF001
     finally:
@@ -2997,3 +3000,108 @@ def test_system_schleife_speichert_nic_energiesparen_einmalig_beim_start(
     with Speicher(konfiguration.db_pfad) as sp:
         werte = sp.messungen_lesen("nic_energiesparen_aktiv", "0", "9999")
     assert len(werte) == 1
+
+
+# -- Zeitabgleich PC-Uhr vs. FritzBox-Zeit (Ticket #144) ---------------------
+
+
+class _FakeZugriffMitFritzboxZeit(_FakeZugriffImmerErfolgreich):
+    """Liefert eine konfigurierbare, feste FritzBox-Zeit fuer den
+    Zeitabgleich-Test -- die uebrigen Methoden erben von
+    ``_FakeZugriffImmerErfolgreich``, da nur ``fritzbox_zeit()`` fuer diesen
+    Test relevant ist."""
+
+    def __init__(self, fritzbox_zeit: datetime | None) -> None:
+        self._fritzbox_zeit = fritzbox_zeit
+
+    def fritzbox_zeit(self) -> datetime | None:
+        return self._fritzbox_zeit
+
+
+def test_zeitabgleich_schleife_erkennt_grosse_abweichung(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(monitor_modul, "ZEITABGLEICH_INTERVALL_S", 0.02)
+    # FritzBox-Zeit 5 Minuten in der Vergangenheit -- deutlich ueber dem
+    # 60s-Schwellwert, muss ein ZEITABWEICHUNG_ERKANNT-Ereignis ausloesen.
+    abweichende_zeit = datetime.now(UTC) - timedelta(minutes=5)
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(
+        konfiguration, _FakeZugriffMitFritzboxZeit(abweichende_zeit)
+    )
+
+    schleifen_thread = threading.Thread(
+        target=monitor._zeitabgleich_schleife, daemon=True  # noqa: SLF001
+    )
+    schleifen_thread.start()
+    try:
+        ablauf = time.monotonic() + _WARTE_TIMEOUT_S
+        gefunden = []
+        while time.monotonic() < ablauf:
+            with Speicher(konfiguration.db_pfad) as sp:
+                gefunden = sp.ereignisse_lesen("0", "9999")
+            if any(
+                e.typ == EreignisTyp.ZEITABWEICHUNG_ERKANNT for e in gefunden
+            ):
+                break
+            time.sleep(_WARTE_INTERVALL_S)
+    finally:
+        monitor._stop.set()  # noqa: SLF001
+        schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
+
+    treffer = [e for e in gefunden if e.typ == EreignisTyp.ZEITABWEICHUNG_ERKANNT]
+    assert treffer, "Kein ZEITABWEICHUNG_ERKANNT-Ereignis trotz 5min Differenz"
+
+
+def test_zeitabgleich_schleife_ignoriert_kleine_abweichung(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(monitor_modul, "ZEITABGLEICH_INTERVALL_S", 0.02)
+    # Nur 5s Differenz -- deutlich unter dem 60s-Schwellwert, darf KEIN
+    # Ereignis ausloesen (normales Rauschen, z.B. TR-064-Aufrufdauer selbst).
+    geringe_abweichung = datetime.now(UTC) - timedelta(seconds=5)
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(
+        konfiguration, _FakeZugriffMitFritzboxZeit(geringe_abweichung)
+    )
+
+    schleifen_thread = threading.Thread(
+        target=monitor._zeitabgleich_schleife, daemon=True  # noqa: SLF001
+    )
+    schleifen_thread.start()
+    try:
+        # Mehrere Poll-Zyklen abwarten (kein Erfolgsereignis zu pollen,
+        # deshalb feste kurze Wartezeit statt Polling auf ein Ergebnis).
+        time.sleep(0.2)
+    finally:
+        monitor._stop.set()  # noqa: SLF001
+        schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
+
+    with Speicher(konfiguration.db_pfad) as sp:
+        gefunden = sp.ereignisse_lesen("0", "9999")
+    treffer = [e for e in gefunden if e.typ == EreignisTyp.ZEITABWEICHUNG_ERKANNT]
+    assert not treffer, "ZEITABWEICHUNG_ERKANNT faelschlich bei 5s Differenz"
+
+
+def test_zeitabgleich_schleife_ohne_fritzbox_zeit_bleibt_ohne_ereignis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # fritzbox_zeit() liefert None (aeltere FritzOS-Version ohne
+    # Time-Service) -- Schleife darf nicht abstuerzen, erzeugt kein Ereignis.
+    monkeypatch.setattr(monitor_modul, "ZEITABGLEICH_INTERVALL_S", 0.02)
+    konfiguration = _konfiguration(tmp_path)
+    monitor = Monitor(konfiguration, _FakeZugriffMitFritzboxZeit(None))
+
+    schleifen_thread = threading.Thread(
+        target=monitor._zeitabgleich_schleife, daemon=True  # noqa: SLF001
+    )
+    schleifen_thread.start()
+    try:
+        time.sleep(0.2)
+    finally:
+        monitor._stop.set()  # noqa: SLF001
+        schleifen_thread.join(timeout=_WARTE_TIMEOUT_S)
+
+    with Speicher(konfiguration.db_pfad) as sp:
+        gefunden = sp.ereignisse_lesen("0", "9999")
+    assert not gefunden
