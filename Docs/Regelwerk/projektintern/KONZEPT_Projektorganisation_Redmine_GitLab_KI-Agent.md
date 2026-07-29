@@ -1,6 +1,6 @@
 # Konzept: Autonome Projektbearbeitung mit Redmine + GitLab durch einen KI-Agenten
 
-**Status:** ENTWURF v2.10 — wird am Projekt FritzBoxAnalyse erprobt; nach
+**Status:** ENTWURF v2.11 — wird am Projekt FritzBoxAnalyse erprobt; nach
 Bewährung Übernahme ins DokuWiki.
 
 **Teilkonzepte:**
@@ -25,6 +25,7 @@ für Laien-Nutzer, Vorsorge für ein mögliches GitHub-Wiki).
 | v2.8 | 2026-07-23 | Teilkonzept Wiki-Nutzung: Redmine-Wiki vs. GitLab-Wiki, beide Wikis befüllt/korrigiert |
 | v2.9 | 2026-07-23 | Teilkonzept Wiki-Nutzung erweitert (v2): Info-Ort für Laien-Nutzer (`README.md`), Vorsorge-Kapitel für ein mögliches künftiges GitHub-Wiki |
 | v2.10 | 2026-07-28 | 4. Retrospektive (M10, EPIC #108/#120/#127) — G19 (EXE-Realtest), G20 (Fehlerbehandlung pro Element), G21 (Wiki-Autolink-Prüfung), G22 (Ausführungsumgebung vor Produktfix ausschließen), G23 (Schutz vor destruktivem checkout), Testkonzept-Stufe 5 (EXE-Realtest) |
+| v2.11 | 2026-07-29 | G24 — Ad-hoc-API-Lesezugriffe nur bei nachweislicher Skript-Lücke, rein lesend, transparent gezeigt, mit Pflicht zur anschließenden Skript-Ergänzung (Vorfall Ticket #163, Rückfrage Jörgs zur Skript- vs. API-Frage) |
 
 **Erprobungsumgebung:** Redmine-Projekt `fritzboxanalyse` (ID 2) +
 GitLab-Projekt `tools/fritzboxanalyse` (ID 123) auf gitserver.
@@ -1010,6 +1011,25 @@ neue Info) — solche Tickets haben in der nächsten Session Vorrang.
   `git status`/`git diff` gegen den aktuellen Arbeitsbaum geprüft; enthält
   die Zieldatei eigene uncommittete Änderungen, werden diese gesichert
   (Stash, Kopie oder Zwischen-Commit), bevor der Befehl ausgeführt wird.
+- **G24 — Ad-hoc-API-Lesezugriffe nur bei echter Skript-Lücke, danach
+  Lücke zwingend schließen (Vorfall Ticket #163, Rückfrage Jörgs zur
+  Skript- vs. API-Frage, siehe Bericht
+  `Docs/Bericht_2026-07-29_Skript-vs-API-Zugriffe.md`):** Workflow-Skripte
+  (G18) bleiben für **jede schreibende** Redmine-/GitLab-Operation
+  ausnahmslos Pflicht. Ein direkter, roher API-Aufruf ist ausschließlich
+  dann vertretbar, wenn **alle drei** Bedingungen zugleich erfüllt sind:
+  (a) rein lesend, keine Schreiboperation; (b) das vorhandene Skript-Set
+  deckt genau diese Abfrage nachweislich nicht ab (z. B. ein fehlender
+  `include=`-Parameter); (c) der Aufruf wird im Chat/der Sitzung
+  transparent gezeigt, nicht verdeckt ausgeführt. Liegt ein solcher Fall
+  vor, ist die aufgedeckte Lücke **im selben oder einem unmittelbaren
+  Folgeticket** durch eine Skript-Ergänzung zu schließen — ein einmal
+  genutzter Ad-hoc-Zugriff darf nicht zum wiederholten Ersatz für ein
+  fehlendes Skript werden. Grund: Skripte sind laut Jörgs ausdrücklicher
+  Vorgabe seine Wahl gerade wegen Sichtbarkeit und manueller
+  Nachvollziehbarkeit für ihn und das Projekt (G18) — ein Ad-hoc-Zugriff
+  darf diese Eigenschaft höchstens einmalig und transparent unterlaufen,
+  nie dauerhaft.
 
 ### 4.4 Testkonzept: Erzeugen, Ausführen, Beurteilen
 
@@ -1174,7 +1194,10 @@ API-Aufruf neu zu formulieren, zuerst `scripts/redmine/` und
 `scripts/gitlab/` im Repo prüfen (`scripts/README.md` listet alle
 Skripte mit Aufrufbeispiel). Neue, wiederholt gebrauchte Automatisierung
 gehört dort ergänzt, nicht nur in einer sitzungsgebundenen Scratchpad-
-Kopie.
+Kopie. Ein roher API-Aufruf statt eines Skripts ist nur unter den drei
+Bedingungen aus G24 vertretbar (rein lesend, nachweisliche Skript-Lücke,
+transparent gezeigt) — und zieht die Pflicht nach sich, die Lücke danach
+zu schließen.
 
 - Envvars frisch von Windows lesen (laufende Shells erben Änderungen nicht):
   `powershell.exe -NoProfile -Command "[System.Environment]::GetEnvironmentVariable('REDMINE_TOKEN','User')"`
@@ -1268,3 +1291,4 @@ Kopie.
 | v2.8 | 2026-07-23 | Neues Teilkonzept [`KONZEPT_Projektorganisation_Wiki-Nutzung.md`](KONZEPT_Projektorganisation_Wiki-Nutzung.md): klärt die bisher offene Lücke, wofür Redmine-Wiki und GitLab-Wiki jeweils zuständig sind, nach realer Bestandsaufnahme (Redmine-Wiki seit 2026-07-19 verwaist, GitLab-Wiki nur Platzhalter). Redmine-Wiki bleibt Entscheidungs-/Meilensteinlog dieses Projekts, GitLab-Wiki wird technisches Agenten-Handbuch für Zugriff ganz ohne Redmine-Kontext. Beide Wikis in dieser Session entsprechend befüllt/korrigiert; Abschnitt 2 hier auf das Teilkonzept verschlankt statt Inhalte doppelt zu pflegen. |
 | v2.9 | 2026-07-23 | Teilkonzept Wiki-Nutzung um zwei Punkte erweitert (Jörgs Rückfrage): (1) fehlender Info-Ort für einen Menschen ohne Entwicklerhintergrund identifiziert — `README.md` bekommt einen laienverständlichen Abschnitt „Worum es geht" vor dem bisherigen, unveränderten Entwickler-Teil, kein neues Dokument; (2) Vorsorge-Kapitel für den Fall einer künftigen GitHub-Veröffentlichung, bei der es (anders als bei Redmine+GitLab) nur ein einziges Wiki gibt — Zuordnung nach Zugriffsebene (gitserver-intern vs. öffentlich) statt nach System, GitHub-Wiki würde bereinigte, öffentliche Kurzfassung enthalten, keinen internen Governance-Apparat. Reine Konzeptarbeit, keine GitHub-Anbindung ausgelöst — CLAUDE.md-Vorgabe (Veröffentlichung noch nicht entschieden) bleibt unberührt. |
 | v2.10 | 2026-07-28 | **4. Retrospektive** nach M10 sowie EPIC #108 (Anwendungs-Marker), #120 (Statusbericht/Tray) und #127 (Wiki-Autonomie-Demonstration, über 90 Commits seit der 3. Retrospektive). Neue Regel G19 — Realtest zusätzlich gegen die kompilierte Nuitka-EXE bei prozess-/ressourcenpfad-relevanten Änderungen, nicht nur gegen die Python-Quelle (Anlass: Doppelstart-Test in Ticket #146 lief zunächst nur gegen `.venv`, Nutzer prüft ausschließlich über die EXE; Testkonzept 4.4 um Stufe 5 „EXE-Realtest" ergänzt). Neue Regel G20 — Fehlerbehandlung pro Einzelelement bei Schleifen über mehrere unabhängige Elemente, ein fehlschlagendes Element darf die übrigen nicht blockieren (Anlass: Ticket #143, ein Speicherfehler beim ersten von mehreren gleichzeitigen Ereignissen brach die gesamte Poll-Verarbeitung ab und verschluckte die fachlich wichtigste Meldung). Neue Regel G21 — generierter Wiki-/Berichtsinhalt aus Ticket-/MR-Freitext wird am gerenderten Ergebnis gegen Autolink-Automatismen der Zielplattform geprüft, nicht nur am Quelltext (Anlass: GitLab Flavored Markdown wandelte `#<Zahl>`-Muster automatisch in Links zum privaten Redmine-Tracker um, Ticket #139). Neue Regel G22 — Ausführungsumgebung als Fehlerquelle ausschließen, bevor an funktionierendem Produktcode „repariert" wird, als Ergänzung zu G11 (Anlass: ein in der Agenten-Sandbox reproduzierter `messagebox.showinfo()`-Hänger beim Doppelstart erwies sich nach Test am echten Desktop durch Jörg als Sandbox-Artefakt, kein Produktfehler). Neue Regel G23 — vor jedem dateibezogenen checkout/restore/reset erst auf eigene uncommittete Änderungen an genau dieser Datei prüfen, auch bei rein diagnostisch gemeinten Zwischenschritten (Anlass: ein versehentlicher `git checkout main -- gui.py` setzte eigene unfertige Logging-Änderungen zurück, musste manuell rekonstruiert werden). Neuer Lessons-Learned-Unterabschnitt (0a) mit vier bewährten Mustern (reale Vorher-Nachher-Vergleiche statt reiner Code-Lektüre bei Ticket #141; mehrstufige Ausschluss-Eingrenzung beim Live-Log-Bug #143; DokuWiki-Live-Recherche vor Regelwerk-Bündelung bei Ticket #139; Nutzerkorrektur zur Testtiefe direkt in ein systemisches Folgeticket #147 übersetzt). |
+| v2.11 | 2026-07-29 | Neue Regel G24 — Ad-hoc-API-Lesezugriffe statt eines Workflow-Skripts sind nur vertretbar, wenn alle drei Bedingungen zugleich gelten: rein lesend, nachweisliche Lücke im vorhandenen Skript-Set, transparent im Chat gezeigt; die aufgedeckte Lücke ist danach zwingend im selben oder einem unmittelbaren Folgeticket durch eine Skript-Ergänzung zu schließen (Anlass: Ticket #163, Jörgs Rückfrage nach einem rohen `Invoke-RestMethod`-Aufruf während einer Ticket-Abhängigkeitsanalyse, weil `get_ticket.ps1` bis dahin kein `include=relations` unterstützte — siehe `Docs/Bericht_2026-07-29_Skript-vs-API-Zugriffe.md`). `get_ticket.ps1` um den optionalen Schalter `-mitBeziehungen` erweitert (Redmine-Beziehungen als Klartextliste), `scripts/README.md` entsprechend ergänzt. |

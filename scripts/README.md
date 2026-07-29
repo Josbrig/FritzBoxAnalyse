@@ -38,6 +38,7 @@ generischer Platzhalter, da die Original-Arbeitsumgebung dieses Projekts
 | Skript | Zweck |
 |---|---|
 | `get_ticket.ps1 -id <N>` | Vollstaendige Ticket-Details als JSON |
+| `get_ticket.ps1 -id <N> -mitBeziehungen` | Wie oben, zusaetzlich Redmine-Beziehungen (precedes/blocks/relates/...) als Klartextliste |
 | `list_open_tickets.ps1` | Alle offenen Tickets auflisten |
 | `list_all_tickets.ps1` | Alle Tickets auflisten (auch geschlossene) |
 | `create_ticket.ps1` | Neues Ticket anlegen |
