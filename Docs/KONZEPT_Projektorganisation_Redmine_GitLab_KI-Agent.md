@@ -1,6 +1,6 @@
 # Konzept: Autonome Projektbearbeitung mit Redmine + GitLab durch einen KI-Agenten
 
-**Status:** ENTWURF v2.11 — wird am Projekt FritzBoxAnalyse erprobt; nach
+**Status:** ENTWURF v2.12 — wird am Projekt FritzBoxAnalyse erprobt; nach
 Bewährung Übernahme ins DokuWiki.
 
 **Teilkonzepte:**
@@ -26,6 +26,7 @@ für Laien-Nutzer, Vorsorge für ein mögliches GitHub-Wiki).
 | v2.9 | 2026-07-23 | Teilkonzept Wiki-Nutzung erweitert (v2): Info-Ort für Laien-Nutzer (`README.md`), Vorsorge-Kapitel für ein mögliches künftiges GitHub-Wiki |
 | v2.10 | 2026-07-28 | 4. Retrospektive (M10, EPIC #108/#120/#127) — G19 (EXE-Realtest), G20 (Fehlerbehandlung pro Element), G21 (Wiki-Autolink-Prüfung), G22 (Ausführungsumgebung vor Produktfix ausschließen), G23 (Schutz vor destruktivem checkout), Testkonzept-Stufe 5 (EXE-Realtest) |
 | v2.11 | 2026-07-29 | G24 — Ad-hoc-API-Lesezugriffe nur bei nachweislicher Skript-Lücke, rein lesend, transparent gezeigt, mit Pflicht zur anschließenden Skript-Ergänzung (Vorfall Ticket #163, Rückfrage Jörgs zur Skript- vs. API-Frage) |
+| v2.12 | 2026-07-29 | Testkonzept-Stufe 5 (EXE-Realtest) um explizite Abgrenzung präzisiert (Ticket #147): WANN zusätzlich zu Stufe 3/4 Pflicht (Prozess-/Ressourcenpfad-/GUI-Verhalten) vs. wann NICHT nötig (reine Fachlogik ohne Prozessbezug) |
 
 **Erprobungsumgebung:** Redmine-Projekt `fritzboxanalyse` (ID 2) +
 GitLab-Projekt `tools/fritzboxanalyse` (ID 123) auf gitserver.
@@ -1080,19 +1081,31 @@ Ticket braucht, hängt vom Akzeptanzkriterium ab, nicht von Bequemlichkeit:
    exakt denselben Code-Pfad wie ein echter Klick aus, ohne Cursor/Fokus
    zu bewegen.
 5. **EXE-Realtest (neu, aus M10/EPIC #127 abgeleitet, siehe 0a vierte
-   Retrospektive und G19).** Pflicht zusätzlich zu Stufe 3/4, wenn die
-   Änderung Prozessstart, Ressourcenpfade, Logging-Ziele, Konsolen-/
-   Fenster-Verhalten oder Einzelinstanz-Schutz betrifft — reiner
-   Quellcode-Test genügt hier nicht, weil sich der Nuitka-Onefile-Bau
-   (entpackter Bootstrap- + Hauptprozess, andere Pfadauflösung, kein
-   Konsolenfenster bei `--windows-console-mode=disable`) strukturell vom
-   Interpreter-Start unterscheidet. Ablauf: `scripts/build_exe.ps1` (oder
-   äquivalent) neu bauen lassen, den Testfall gegen die frische EXE
-   wiederholen, Ausgabe/Verhalten wie bei Stufe 3 tatsächlich einsehen statt
-   nur den Exit-Code zu prüfen. Zeigt sich ein Verhalten ausschließlich in
-   der Agenten-Sandbox und nicht im realen Einsatz, gilt vor einem Fix
-   zusätzlich G22 (Ausführungsumgebung als Fehlerquelle ausschließen, z. B.
-   durch Test am echten Desktop durch den Menschen).
+   Retrospektive und G19; präzisiert nach Ticket #147).** Pflicht
+   zusätzlich zu Stufe 3/4, wenn die Änderung Prozessstart,
+   Ressourcenpfade, Logging-Ziele, Konsolen-/Fenster-Verhalten oder
+   Einzelinstanz-Schutz betrifft — reiner Quellcode-Test genügt hier
+   nicht, weil sich der Nuitka-Onefile-Bau (entpackter Bootstrap- +
+   Hauptprozess, andere Pfadauflösung, kein Konsolenfenster bei
+   `--windows-console-mode=disable`) strukturell vom Interpreter-Start
+   unterscheidet — genau diese Diskrepanz (Agent testet gegen `.venv`,
+   Jörg prüft ausschließlich über die ausgelieferte EXE) hat wiederholt zu
+   widersprüchlichen Befunden geführt (Ticket #146: Mutex-Erkennung lief
+   in beiden Formen gleich, aber ein `messagebox.showinfo()`-Hänger zeigte
+   sich nur in der Agenten-Sandbox, nicht am echten Desktop). Ablauf:
+   `scripts/build_exe.ps1` (oder äquivalent) neu bauen lassen, den
+   Testfall gegen die frische EXE wiederholen, Ausgabe/Verhalten wie bei
+   Stufe 3 tatsächlich einsehen statt nur den Exit-Code zu prüfen. Zeigt
+   sich ein Verhalten ausschließlich in der Agenten-Sandbox und nicht im
+   realen Einsatz, gilt vor einem Fix zusätzlich G22 (Ausführungsumgebung
+   als Fehlerquelle ausschließen, z. B. durch Test am echten Desktop durch
+   den Menschen). **Abgrenzung, wann Stufe 5 NICHT zusätzlich nötig ist:**
+   reine Fachlogik-Realtests ohne Prozess-/GUI-/Ressourcenpfad-Bezug
+   (z. B. TR-064-Datenauswertung, Korrelationslogik, Berichts-HTML-
+   Erzeugung) bleiben bei Stufe 3 — ein mehrminütiger EXE-Build vor jedem
+   kleinen Fachlogik-Ticket wäre unverhältnismäßiger Mehraufwand ohne
+   zusätzliche Aussagekraft, da diese Codepfade sich zwischen Quelle und
+   EXE nachweislich nicht unterscheiden.
 
 **Umgang mit Bugs, die ein Realtest aufdeckt (Regel, aus #21/#22
 abgeleitet):** Ein Realtest deckt einen Fehler auf, der nicht Teil des
@@ -1292,3 +1305,4 @@ zu schließen.
 | v2.9 | 2026-07-23 | Teilkonzept Wiki-Nutzung um zwei Punkte erweitert (Jörgs Rückfrage): (1) fehlender Info-Ort für einen Menschen ohne Entwicklerhintergrund identifiziert — `README.md` bekommt einen laienverständlichen Abschnitt „Worum es geht" vor dem bisherigen, unveränderten Entwickler-Teil, kein neues Dokument; (2) Vorsorge-Kapitel für den Fall einer künftigen GitHub-Veröffentlichung, bei der es (anders als bei Redmine+GitLab) nur ein einziges Wiki gibt — Zuordnung nach Zugriffsebene (gitserver-intern vs. öffentlich) statt nach System, GitHub-Wiki würde bereinigte, öffentliche Kurzfassung enthalten, keinen internen Governance-Apparat. Reine Konzeptarbeit, keine GitHub-Anbindung ausgelöst — CLAUDE.md-Vorgabe (Veröffentlichung noch nicht entschieden) bleibt unberührt. |
 | v2.10 | 2026-07-28 | **4. Retrospektive** nach M10 sowie EPIC #108 (Anwendungs-Marker), #120 (Statusbericht/Tray) und #127 (Wiki-Autonomie-Demonstration, über 90 Commits seit der 3. Retrospektive). Neue Regel G19 — Realtest zusätzlich gegen die kompilierte Nuitka-EXE bei prozess-/ressourcenpfad-relevanten Änderungen, nicht nur gegen die Python-Quelle (Anlass: Doppelstart-Test in Ticket #146 lief zunächst nur gegen `.venv`, Nutzer prüft ausschließlich über die EXE; Testkonzept 4.4 um Stufe 5 „EXE-Realtest" ergänzt). Neue Regel G20 — Fehlerbehandlung pro Einzelelement bei Schleifen über mehrere unabhängige Elemente, ein fehlschlagendes Element darf die übrigen nicht blockieren (Anlass: Ticket #143, ein Speicherfehler beim ersten von mehreren gleichzeitigen Ereignissen brach die gesamte Poll-Verarbeitung ab und verschluckte die fachlich wichtigste Meldung). Neue Regel G21 — generierter Wiki-/Berichtsinhalt aus Ticket-/MR-Freitext wird am gerenderten Ergebnis gegen Autolink-Automatismen der Zielplattform geprüft, nicht nur am Quelltext (Anlass: GitLab Flavored Markdown wandelte `#<Zahl>`-Muster automatisch in Links zum privaten Redmine-Tracker um, Ticket #139). Neue Regel G22 — Ausführungsumgebung als Fehlerquelle ausschließen, bevor an funktionierendem Produktcode „repariert" wird, als Ergänzung zu G11 (Anlass: ein in der Agenten-Sandbox reproduzierter `messagebox.showinfo()`-Hänger beim Doppelstart erwies sich nach Test am echten Desktop durch Jörg als Sandbox-Artefakt, kein Produktfehler). Neue Regel G23 — vor jedem dateibezogenen checkout/restore/reset erst auf eigene uncommittete Änderungen an genau dieser Datei prüfen, auch bei rein diagnostisch gemeinten Zwischenschritten (Anlass: ein versehentlicher `git checkout main -- gui.py` setzte eigene unfertige Logging-Änderungen zurück, musste manuell rekonstruiert werden). Neuer Lessons-Learned-Unterabschnitt (0a) mit vier bewährten Mustern (reale Vorher-Nachher-Vergleiche statt reiner Code-Lektüre bei Ticket #141; mehrstufige Ausschluss-Eingrenzung beim Live-Log-Bug #143; DokuWiki-Live-Recherche vor Regelwerk-Bündelung bei Ticket #139; Nutzerkorrektur zur Testtiefe direkt in ein systemisches Folgeticket #147 übersetzt). |
 | v2.11 | 2026-07-29 | Neue Regel G24 — Ad-hoc-API-Lesezugriffe statt eines Workflow-Skripts sind nur vertretbar, wenn alle drei Bedingungen zugleich gelten: rein lesend, nachweisliche Lücke im vorhandenen Skript-Set, transparent im Chat gezeigt; die aufgedeckte Lücke ist danach zwingend im selben oder einem unmittelbaren Folgeticket durch eine Skript-Ergänzung zu schließen (Anlass: Ticket #163, Jörgs Rückfrage nach einem rohen `Invoke-RestMethod`-Aufruf während einer Ticket-Abhängigkeitsanalyse, weil `get_ticket.ps1` bis dahin kein `include=relations` unterstützte — siehe `Docs/Bericht_2026-07-29_Skript-vs-API-Zugriffe.md`). `get_ticket.ps1` um den optionalen Schalter `-mitBeziehungen` erweitert (Redmine-Beziehungen als Klartextliste), `scripts/README.md` entsprechend ergänzt. |
+| v2.12 | 2026-07-29 | Testkonzept-Stufe 5 (EXE-Realtest, seit v2.10/G19) um eine explizite Abgrenzung präzisiert (Ticket #147, Anlass: Jörgs Verdacht, dass wiederholt widersprüchliche Befunde daraus entstanden, dass der Agent gegen die `.venv`-Python-Quelle testet, Jörg aber ausschließlich gegen die kompilierte EXE prüft). Klargestellt: Stufe 5 ist zusätzlich zu Stufe 3/4 Pflicht bei Prozessstart-/Ressourcenpfad-/GUI-Fenster-/Einzelinstanz-Bezug (konkretes, bereits real durchgeführtes Beispiel: Ticket #146, Doppelstart-Test sowohl gegen `.venv` als auch gegen die frisch gebaute EXE, inklusive Desktop-Gegentest durch Jörg) — bleibt aber bei reiner Fachlogik ohne Prozessbezug (TR-064-Auswertung, Korrelationslogik, Berichts-HTML) bei Stufe 3, um keinen unverhältnismäßigen Build-Mehraufwand pro kleinem Ticket zu erzwingen. |
