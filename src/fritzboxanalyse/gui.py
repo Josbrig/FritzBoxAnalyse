@@ -354,6 +354,14 @@ def _hauptfenster_mit_monitor_zeigen(
             anwendungs_marker_laeuft=_anwendungs_marker_laeuft,
             anwendungs_marker_automatisch_erkannt=_anwendungs_marker_automatisch_erkannt,
         )
+        # Ticket #178: TrayIcon existiert bereits (oben, vor HauptFenster),
+        # bekommt aber erst jetzt Zugriff auf die Tk-Root -- vorher wuerden
+        # Status-/Hilfefenster aus dem Tray-Icon heraus eine eigene,
+        # zweite tk.Tk()-Instanz im pystray-Hintergrundthread erzeugen
+        # (Thread-unsicher, zusaetzlich ein dokumentiertes Risiko fuer
+        # sporadische TclError bei mehreren Tcl-Interpretern im selben
+        # Prozess, siehe HauptFenster.tray_verdrahten-Docstring).
+        hauptfenster.tray_verdrahten(tray)
         hauptfenster.ausfuehren()
     finally:
         _aufraeumen()
