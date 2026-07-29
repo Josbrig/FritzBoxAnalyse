@@ -1,19 +1,22 @@
-# LeitungsWächter — beweisen, wo das Internetproblem wirklich liegt
+# LeitungsWächter — der Internetstörung auf die Spur kommen
 
 **Aussetzer beim Online-Spielen, Videocall oder Streaming — und niemand weiß,
-woran es lag?** Dieses Programm beantwortet genau diese Frage: Es beobachtet
-Ihre Internetverbindung durchgehend im Hintergrund und sagt Ihnen im
-Nachhinein exakt, **wann** es hakte und **wo** die Ursache lag — bei Ihrem PC,
-Ihrem WLAN, der FritzBox, der Leitung, dem Provider oder der Gegenstelle.
+woran es lag?** Dieses Programm beobachtet Ihre Internetverbindung
+durchgehend im Hintergrund, hält fest, **wann** etwas auffällig war, und
+grenzt im Nachhinein ein, **woran es gelegen haben könnte**: an der Leitung,
+am Provider-Netz, am eigenen Heimnetz — oder an nichts davon, dann liegt es
+außerhalb (etwa an der Gegenstelle).
 
-Auf Knopfdruck entsteht daraus ein verständlicher HTML-Bericht mit einer
-klaren Aussage. Damit lässt sich im Streitfall belegen: **„Bei mir ist alles
-in Ordnung — sieh bei deinem System nach."**
+Auf Knopfdruck entsteht daraus ein verständlicher HTML-Bericht. War die eigene
+Leitung im fraglichen Zeitraum unauffällig, lässt sich das damit zeigen:
+**„Bei mir war zu dem Zeitpunkt nichts auffällig — sieh bei deinem System
+nach."**
 
 - ✅ **Ampel statt Fachchinesisch** — gedacht für alle, die ihr Internet nutzen, ohne Netzwerktechniker zu sein
 - ✅ **Verändert nichts** — reiner Lesezugriff auf die FritzBox, keine Einstellung wird angefasst
 - ✅ **Bleibt bei Ihnen** — keine Cloud, kein Konto, keine Telemetrie; alle Daten nur auf Ihrem Rechner
-- ✅ **Belegbar** — Vorfälle werden automatisch mit echten Leitungsereignissen (Reconnect, Resync, Fehler-Bursts, Ping-Ausfälle) korreliert
+- ✅ **Nachvollziehbar** — Vorfälle werden mit tatsächlich aufgezeichneten Leitungsereignissen (Reconnect, Resync, Fehler-Bursts, Ping-Ausfälle) zeitlich in Beziehung gesetzt
+- ℹ️ **Eingrenzung, kein Beweis** — vier grobe Kategorien statt exakter Ursachenbestimmung; das Programm sieht nur, was seine Messquellen hergeben ([mehr dazu](#haftungsausschluss-und-rechtliche-hinweise))
 
 *Voraussetzung: ein Windows-Rechner hinter einer AVM FritzBox. Das Programm
 läuft unauffällig im Hintergrund; ein Knopf genügt, um eine gerade erlebte
@@ -49,13 +52,24 @@ Abschnitt 1–2.
 ## Für Entwickler / Agenten
 
 Überwacht die Internetverbindung hinter einer FritzBox (TR-064, rein lesend)
-durchgehend, erkennt Verbindungsprobleme zeitnah und verortet sie im
-Nachhinein exakt zeitlich. Beobachtete Vorfälle werden mit Leitungsereignissen
-(Reconnect, Resync, Fehler-Bursts, Ping-Ausfälle) korreliert. Ergebnis ist ein
-selbsterklärender HTML-Bericht mit klarem Verdikt zu **Ursache und Ort** des
-Problems: PC / WLAN-Heimnetz / FritzBox / DSL-Leitung / Provider / Gegenstelle —
-inklusive des Nachweises „die eigene Leitung ist in Ordnung, das Problem liegt
-außerhalb".
+durchgehend, erkennt Verbindungsprobleme zeitnah und ordnet sie im Nachhinein
+zeitlich ein. Beobachtete Vorfälle werden mit Leitungsereignissen (Reconnect,
+Resync, Fehler-Bursts, Ping-Ausfälle) korreliert. Ergebnis ist ein
+selbsterklärender HTML-Bericht, der jeden Vorfall einer von vier groben
+Kategorien zuordnet (`korrelation.py`): **Leitung/Provider** (Abriss),
+**Leitung grenzwertig** (Übertragungsfehler ohne Abriss), **Provider-Netz**
+(FritzBox erreichbar, Internet dahinter nicht), **Heimnetz** (PC erreicht die
+FritzBox nicht — WLAN *oder* Kabel, das Programm unterscheidet das nicht).
+War im fraglichen Zeitraum nichts davon auffällig, ist das selbst die
+Aussage: die Ursache lag dann außerhalb der eigenen Leitung.
+
+**Grenzen der Aussage** (bewusst hier und nicht nur im Disclaimer): Die
+Zuordnung ist eine Eingrenzung auf Basis zeitlicher Korrelation, kein
+Ursachenbeweis. Sie kann nur erfassen, was die Messquellen hergeben — bei
+Programm-Downtime oder unerreichbarer FritzBox entstehen Lücken (im Bericht
+als solche ausgewiesen). Einzelne Teilbereiche werden zwar erhoben (z. B.
+WLAN-Kanalwechsel, Signalstärke), fließen aber nicht als eigenständige
+Verdikt-Ebene ein.
 
 **Verbindliche Spezifikation:** [Docs/KONZEPT.md](Docs/KONZEPT.md)
 (Abschnitt 7 für die vollständige Architektur-/Modulübersicht)
