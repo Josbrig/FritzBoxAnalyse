@@ -1035,22 +1035,36 @@ class BerichtZeitraumFehler(Exception):
 
 
 def _datum_parsen(text: str) -> datetime:
-    """Parst ``TT.MM.JJJJ`` zu einem UTC-``datetime`` (Tagesbeginn).
+    """Parst ``TT.MM.JJJJ`` als LOKALE Mitternacht, liefert das
+    entsprechende UTC-``datetime`` (Ticket #145).
 
     Bewusst kein Kalender-Widget (tkinter hat keins eingebaut, ein
     Fremdpaket waere fuer dieses kleine Feature Overkill, KONZEPT.md §4
     "keine weiteren Laufzeitabhaengigkeiten") -- stattdessen einfache
     Texteingabe mit klarer Fehlermeldung statt Absturz bei falschem
     Format.
+
+    Die Eingabe wird als Mitternacht in der lokalen (Windows-System-)
+    Zeitzone interpretiert, nicht als UTC-Mitternacht -- sonst verschiebt
+    sich der gefilterte Zeitraum waehrend der Sommerzeit um 2h (Winter 1h)
+    gegenueber der Nutzereingabe (real geprueft, Ticket #143-Nebenfund).
+    ``time.mktime`` wertet das eingegebene Datum DST-bewusst fuer GENAU
+    dieses Datum aus (nicht fuer den Aufrufzeitpunkt) -- ein einfaches
+    ``.replace(tzinfo=datetime.now().astimezone().tzinfo)`` waere hier
+    falsch, weil es das AKTUELLE Offset auf ein beliebiges anderes Datum
+    anwenden wuerde (z. B. im Sommer eingegebenes Winterdatum faelschlich
+    mit Sommerzeit-Offset).
     """
     text = text.strip()
     try:
-        return datetime.strptime(text, "%d.%m.%Y").replace(tzinfo=UTC)
+        naiv = datetime.strptime(text, "%d.%m.%Y")
     except ValueError as fehler:
         raise BerichtZeitraumFehler(
             f'"{text}" ist kein gueltiges Datum. Bitte im Format TT.MM.JJJJ'
             " eingeben, z. B. 01.07.2026."
         ) from fehler
+    epoch_sekunden = time.mktime(naiv.timetuple())
+    return datetime.fromtimestamp(epoch_sekunden, tz=UTC)
 
 
 _AMPEL_FARBEN: Final[dict[Ampel, tuple[int, int, int]]] = {
