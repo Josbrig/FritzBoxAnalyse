@@ -2,6 +2,7 @@
 des Bericht-Knopfs (Ticket #31), der fehlertoleranten Tray-Icon-Bindung
 (Ticket #47) und der GUI-freien Re-Login-Logik (Ticket #48)."""
 
+import time
 import tkinter as tk
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1382,6 +1383,17 @@ def test_berichtzeitraum_letzte_30_tage_liefert_none() -> None:
     assert ergebnis is None
 
 
+def _lokale_mitternacht_als_utc(tag: int, monat: int, jahr: int) -> datetime:
+    """Testhilfsfunktion: erwartete UTC-Zeit fuer lokale Mitternacht eines
+    Datums, ueber denselben DST-bewussten Mechanismus wie ``_datum_parsen``
+    selbst (``time.mktime``) -- portabel unabhaengig von der Zeitzone des
+    Testrechners und vom aktuellen Testzeitpunkt (Ticket #145, Akzeptanz-
+    kriterium b: Sommer- UND Winterzeit-Fall real pruefen, nicht nur die
+    Zeitzone zum Testzeitpunkt)."""
+    naiv = datetime(jahr, monat, tag)
+    return datetime.fromtimestamp(time.mktime(naiv.timetuple()), tz=UTC)
+
+
 def test_berichtzeitraum_von_bis_jetzt() -> None:
     zustand = BerichtZeitraumZustand(
         jetzt=lambda: datetime(2026, 7, 22, 10, 0, tzinfo=UTC)
@@ -1389,7 +1401,7 @@ def test_berichtzeitraum_von_bis_jetzt() -> None:
     von, bis = zustand.zeitraum_ermitteln(
         BerichtZeitraumModus.VON_BIS_JETZT, von_text="01.07.2026"
     )
-    assert von == datetime(2026, 7, 1, tzinfo=UTC)
+    assert von == _lokale_mitternacht_als_utc(1, 7, 2026)
     assert bis == datetime(2026, 7, 22, 10, 0, tzinfo=UTC)
 
 
@@ -1398,8 +1410,31 @@ def test_berichtzeitraum_von_bis_datum() -> None:
     von, bis = zustand.zeitraum_ermitteln(
         BerichtZeitraumModus.VON_BIS_DATUM, von_text="01.07.2026", bis_text="15.07.2026"
     )
-    assert von == datetime(2026, 7, 1, tzinfo=UTC)
-    assert bis == datetime(2026, 7, 15, tzinfo=UTC)
+    assert von == _lokale_mitternacht_als_utc(1, 7, 2026)
+    assert bis == _lokale_mitternacht_als_utc(15, 7, 2026)
+
+
+def test_berichtzeitraum_datum_sommerzeit_und_winterzeit_beide_korrekt() -> None:
+    # Ticket #145: reale Abweichung war UTC-Mitternacht statt LOKALER
+    # Mitternacht -- ohne Fix waere von == datetime(2026, 1, 15, tzinfo=UTC)
+    # bzw. datetime(2026, 7, 15, tzinfo=UTC) (der urspruengliche Bug).
+    zustand = BerichtZeitraumZustand(jetzt=lambda: datetime(2026, 12, 31, tzinfo=UTC))
+
+    von_winter, _ = zustand.zeitraum_ermitteln(
+        BerichtZeitraumModus.VON_BIS_JETZT, von_text="15.01.2026"
+    )
+    von_sommer, _ = zustand.zeitraum_ermitteln(
+        BerichtZeitraumModus.VON_BIS_JETZT, von_text="15.07.2026"
+    )
+
+    assert von_winter == _lokale_mitternacht_als_utc(15, 1, 2026)
+    assert von_sommer == _lokale_mitternacht_als_utc(15, 7, 2026)
+    # Die beiden Offsets unterscheiden sich um genau 1h (MEZ vs. MESZ) --
+    # waere der Bug noch vorhanden (stures UTC), waeren beide Werte gleich
+    # (Mitternacht exakt), das haette diesen Unterschied nicht gezeigt.
+    assert (von_winter - datetime(2026, 1, 15, tzinfo=UTC)) != (
+        von_sommer - datetime(2026, 7, 15, tzinfo=UTC)
+    )
 
 
 def test_berichtzeitraum_von_bis_datum_ende_vor_anfang_ist_fehler() -> None:
