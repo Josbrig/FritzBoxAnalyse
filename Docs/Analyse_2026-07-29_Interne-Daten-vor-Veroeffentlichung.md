@@ -185,6 +185,39 @@ Unabhängig von der Entscheidung:
 3. **Die Freigabe-Formel bleibt Voraussetzung** (G3, Ticket #136). Weder
    diese Analyse noch der Veröffentlichungs-Branch ersetzen sie.
 
+## 6. Nachtrag: der Zielkonflikt aus Punkt 5.1 ist inzwischen bewusst aufgelöst
+
+Ticket #169 hat den in Punkt 5.1 beschriebenen Zielkonflikt real umgesetzt,
+nicht nur diskutiert: Ein per `git filter-repo` bereinigter Klon aller 167
+Branches liegt inzwischen im internen Mirror `mirrors/fritzboxanalyse_github`
+sowie lokal unter `C:\Users\nutzer\Projects\fritzboxanalyse_github.git`. Wie
+erwartet hat das **alle Commit-Hashes geändert** — das Arbeits-Repo selbst
+blieb dabei nachweislich unangetastet (Hash-Abgleich, siehe Ticket #169).
+
+Zwei daraus folgende Entscheidungen hat Jörg am 2026-07-29 getroffen
+(Ticket #171, #172):
+
+- **Kein GitLab-Wiki-Umweg.** Das GitLab-Wiki wird **nicht** vorab auf den
+  neuesten Stand gebracht und anschließend auf GitHub-Mechanik konvertiert.
+  Stattdessen wird das GitHub-Wiki **nach** der Code-Veröffentlichung
+  einmalig direkt im GitHub-kompatiblen Format erzeugt (Ticket #171) — das
+  spart den doppelten Aufwand einer Zwischenstufe, die ohnehin verworfen
+  würde.
+- **Force-Push ist die akzeptierte Methode für den Mirror/GitHub-Zweig.**
+  Da inkrementelles Nachfiltern technisch nicht möglich ist (siehe Ticket
+  #170: `git filter-repo` erzeugt bei jedem Lauf zwangsläufig eine neue
+  Hash-Historie, kein Vorfahre-Verhältnis zum vorherigen Stand), ist
+  `git push --mirror --force` ausdrücklich freigegeben für jede künftige
+  Aktualisierung von `mirrors/fritzboxanalyse_github` und — nach der ersten
+  Veröffentlichung — von GitHub selbst (Ticket #172). Diese Freigabe gilt
+  **ausschließlich** für den abgeleiteten, gefilterten Zweig. Das
+  Arbeits-Repo `tools/fritzboxanalyse` wird davon ausdrücklich **nicht**
+  erfasst und bleibt force-push-frei wie bisher.
+
+Beide Entscheidungen ersetzen nicht die explizite Freigabe-Formel vor dem
+eigentlichen GitHub-Push (G3/Ticket #136) — sie legen nur Weg und Methode
+fest, nicht das Ob oder Wann.
+
 ## 6. Empfehlung
 
 **Option 1**, mit der Bereitschaft zu Option 2, falls Jörg die
