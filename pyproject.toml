@@ -18,6 +18,13 @@ dev = [
     "ruff==0.15.22",
     "mypy==2.3.0",
 ]
+# Getrennt von dev: nur fuer den Nuitka-EXE-Build benoetigt (build/nuitka_build.ps1),
+# setzt zusaetzlich MSVC-Build-Tools auf dem System voraus (siehe .NOTES dort).
+# Nicht Teil der Standard-Entwicklungsumgebung, da nicht jede Aufgabe einen
+# EXE-Build erfordert (Ticket #177).
+build = [
+    "nuitka==4.1.3",
+]
 
 [build-system]
 requires = ["hatchling"]

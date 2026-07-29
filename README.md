@@ -130,6 +130,14 @@ Das FritzBox-Passwort liegt ausschließlich im Windows Credential Manager
 
 ## EXE-Build
 
+Nuitka ist nicht Teil der Standard-Entwicklungsumgebung (`setup_dev.ps1`
+installiert es bewusst nicht mit) und muss vor dem ersten Build einmalig
+zusätzlich installiert werden:
+
+```powershell
+.venv\Scripts\python -m pip install -e .[build]
+```
+
 Reproduzierbarer Nuitka-Build (Einstiegspunkt `gui.py`, nicht
 `__main__.py`):
 
