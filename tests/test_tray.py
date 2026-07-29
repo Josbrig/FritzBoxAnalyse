@@ -946,6 +946,21 @@ def test_zwischenablage_dateipfad_lesen_text_format(tmp_path: Path) -> None:
     reason="System-Zwischenablage in dieser Umgebung nicht verfuegbar",
 )
 def test_zwischenablage_dateipfad_lesen_leer_liefert_leeren_string() -> None:
+    # tkinters clipboard_clear() auf einer neuen Tk-Instanz leert real
+    # nachweislich NICHT zuverlaessig einen von einer vorherigen (bereits
+    # zerstoerten) Tk-Instanz gesetzten Systemzwischenablage-Inhalt --
+    # Owner-Handle bleibt sonst gueltig und lesbar (Ticket #156, real
+    # reproduziert bei Testreihenfolge nach
+    # test_zwischenablage_dateipfad_lesen_text_format). Direktes
+    # EmptyClipboard() ueber die Windows-API ist unabhaengig vom
+    # tkinter-Ownership und real als zuverlaessig verifiziert.
+    import ctypes
+
+    user32 = ctypes.windll.user32
+    user32.OpenClipboard(None)
+    user32.EmptyClipboard()
+    user32.CloseClipboard()
+
     root = tk.Tk()
     root.withdraw()
     try:

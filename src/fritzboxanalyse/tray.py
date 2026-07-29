@@ -922,6 +922,18 @@ def _zwischenablage_dateipfad_lesen() -> str:
     kernel32 = ctypes.windll.kernel32
     shell32 = ctypes.windll.shell32
 
+    # GetClipboardData liefert einen Handle (HANDLE, also zeigergross).
+    # Ohne explizites restype=c_void_p nimmt ctypes den Default c_int
+    # (32 Bit, signed) an und schneidet 64-Bit-Handles verstuemmelt ab --
+    # GlobalLock erhaelt dann einen falschen Wert und liefert NULL, obwohl
+    # die Zwischenablage den gewuenschten Inhalt tatsaechlich enthaelt
+    # (Ticket #156, real reproduziert: HGLOBAL-Handle 0x177325f0078 wurde
+    # auf einen ungueltigen 32-Bit-Wert abgeschnitten).
+    user32.GetClipboardData.restype = ctypes.c_void_p
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+
     if not user32.OpenClipboard(None):
         return ""
     try:
@@ -934,7 +946,6 @@ def _zwischenablage_dateipfad_lesen() -> str:
                 return puffer.value
         handle = user32.GetClipboardData(cf_unicodetext)
         if handle:
-            kernel32.GlobalLock.restype = ctypes.c_void_p
             zeiger = kernel32.GlobalLock(handle)
             if zeiger:
                 try:
