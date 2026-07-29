@@ -84,7 +84,17 @@ Projektbegriffe alphabetisch erklärt)
 ## Entwicklung
 
 ```powershell
-C:\Python314\python -m venv .venv
+.\build\setup_dev.ps1
+```
+
+Richtet `.venv` ein, installiert das Projekt inklusive Entwicklungsabhängigkeiten
+und prüft das Ergebnis (Tests, `ruff`, `mypy`). Für einen echten Frisch-Test
+(z. B. nach Änderungen an `pyproject.toml`): `.\build\setup_dev.ps1 -Neu`.
+
+Die einzelnen Schritte von Hand, falls gewünscht:
+
+```powershell
+python -m venv .venv
 .venv\Scripts\python -m pip install -e .[dev]
 .venv\Scripts\python -m pytest
 .venv\Scripts\python -m ruff check src tests
