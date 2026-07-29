@@ -104,6 +104,10 @@ Write-Host "Baue $AusgabeName.exe ..." -ForegroundColor Cyan
 #   "screenshots" neben dem Modul-Code ein -- genau das Verzeichnis, das
 #   einrichtung.py::standard_screenshots_dir() im kompilierten Binary erwartet
 #   (sys.executable-Musterauswertung, dort dokumentiert, python-Regelwerk 18.5).
+# Ausgabe zusaetzlich in eine temporaere Datei mitschreiben (Tee), damit
+# nach einem Fehlschlag gezielt auf das bekannte Antivirus-Muster geprueft
+# werden kann, ohne die gewohnte Live-Ausgabe fuer den Nutzer zu verlieren.
+$NuitkaLogPfad = Join-Path ([System.IO.Path]::GetTempPath()) "nuitka_build_$([System.Guid]::NewGuid().ToString('N')).log"
 & $VenvPython -m nuitka `
     --standalone `
     --onefile `
@@ -117,11 +121,33 @@ Write-Host "Baue $AusgabeName.exe ..." -ForegroundColor Cyan
     --file-version="$Version.0" `
     --product-version="$Version.0" `
     --assume-yes-for-downloads `
-    "$EinstiegPfad"
+    "$EinstiegPfad" 2>&1 | Tee-Object -FilePath $NuitkaLogPfad
 
 if ($LASTEXITCODE -ne 0) {
-    throw "Nuitka-Build fehlgeschlagen (Exit-Code $LASTEXITCODE)."
+    # Bekanntes, in der Praxis wiederholt aufgetretenes Muster: ein
+    # Virenscanner (z. B. Windows Defender) sperrt kurzzeitig den Zugriff
+    # auf die frisch geschriebene .exe, waehrend Nuitka sie im letzten
+    # Onefile-Packschritt noch nachbearbeitet (PermissionError WinError 5).
+    # Erkennbar am Log, nicht am Exit-Code allein -- Nuitka liefert dafuer
+    # keinen eigenen, unterscheidbaren Exit-Code.
+    $LogInhalt = Get-Content -Raw -Path $NuitkaLogPfad -ErrorAction SilentlyContinue
+    $VirenscannerVerdacht = $LogInhalt -and (
+        $LogInhalt -match "PermissionError" -and $LogInhalt -match "WinError 5"
+    )
+    Remove-Item -Path $NuitkaLogPfad -ErrorAction SilentlyContinue
+
+    if ($VirenscannerVerdacht) {
+        throw @"
+Nuitka-Build fehlgeschlagen (Exit-Code $LASTEXITCODE) -- vermutlich Virenscanner-Sperre, kein Code-Fehler.
+
+Erkanntes Muster: PermissionError/WinError 5 beim Schreiben der frisch erzeugten .exe im letzten Onefile-Packschritt. Das tritt auf, wenn ein Virenscanner (z. B. Windows Defender) die Datei kurzzeitig sperrt, waehrend Nuitka sie noch nachbearbeitet.
+
+Alternative, die in der Praxis zuverlaessig funktioniert: Ausschluss fuer die Ordner 'build\' und 'dist\' dieses Projekts unter Windows-Sicherheit -> Viren- und Bedrohungsschutz -> Einstellungen fuer den Viren- und Bedrohungsschutz verwalten -> Ausschluesse hinzufuegen oder entfernen eintragen, danach diesen Build erneut ausfuehren.
+"@
+    }
+    throw "Nuitka-Build fehlgeschlagen (Exit-Code $LASTEXITCODE). Ausgabe oben pruefen."
 }
+Remove-Item -Path $NuitkaLogPfad -ErrorAction SilentlyContinue
 
 $ExePfad = Join-Path $OutputDir "$AusgabeName.exe"
 if (-not (Test-Path $ExePfad)) {
