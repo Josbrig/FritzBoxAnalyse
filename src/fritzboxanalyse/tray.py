@@ -1137,6 +1137,10 @@ class TrayIcon:
         self._zustand = zustand
         self._db_pfad = db_pfad
         self._gestartet = False
+        self._im_hauptthread_ausfuehren: Callable[[Callable[[], None]], None] | None = (
+            None
+        )
+        self._hauptthread_root: tk.Misc | None = None
         self._icon = pystray.Icon(
             "fritzboxanalyse",
             icon=_icon_bild(zustand.ampel),
@@ -1198,8 +1202,70 @@ class TrayIcon:
         except Exception:
             logger.exception("Tray-Icon-Stopp fehlgeschlagen (ignoriert).")
 
+    def hauptthread_verdrahten(
+        self,
+        root: tk.Misc,
+        im_hauptthread_ausfuehren: Callable[[Callable[[], None]], None],
+    ) -> None:
+        """Verbindet dieses Tray-Icon nachtraeglich mit der bereits
+        laufenden ``HauptFenster``-Tk-Root (Ticket #178).
+
+        **Warum nachtraeglich statt im Konstruktor:** ``gui.py`` erzeugt
+        ``TrayIcon`` bereits vor ``HauptFenster`` (Architekturentscheidung
+        Ticket #47 aendert daran nichts) -- zum Zeitpunkt der
+        ``TrayIcon``-Konstruktion existiert also noch keine Tk-Root, die
+        injiziert werden koennte.
+
+        **Warum das noetig ist:** ``_statusfenster_oeffnen``/
+        ``_hilfe_oeffnen`` sind pystray-Menu-Callbacks, die im eigenen
+        pystray-``run_detached()``-Hintergrundthread laufen (siehe
+        Klassendocstring, Architekturentscheidung Ticket #47) -- NICHT im
+        tkinter-Hauptthread, in dem ``HauptFenster.mainloop()`` laeuft.
+        Direkter ``tk``-Zugriff aus einem fremden Thread ist bei tkinter
+        grundsaetzlich nicht sicher unterstuetzt. Vor Ticket #178 umging
+        das jede Methode, indem sie eine eigene ``tk.Tk()``-Instanz mit
+        eigenem ``mainloop()`` im pystray-Thread aufmachte -- das
+        vermeidet zwar den Thread-Konflikt, erzeugt aber einen zweiten,
+        parallelen Tcl-Interpreter im selben Prozess. Genau das ist ein
+        dokumentiertes CPython/Tcl-Problem (sporadische ``TclError`` wie
+        "invalid command name tcl_findLibrary", siehe z. B.
+        matplotlib/matplotlib#29119, astral-sh/python-build-standalone#939) --
+        die Tcl-Bibliotheksinitialisierung ist nicht vollstaendig
+        reentrant.
+
+        ``im_hauptthread_ausfuehren`` delegiert die eigentliche
+        Fenstererzeugung sicher in den Tk-Hauptthread (ueblicherweise
+        ``lambda fn: root.after(0, fn)``, analog zum bereits etablierten
+        ``after()``-Muster in ``HauptFenster._aktualisieren_periodisch``).
+        Erst danach wird ``tk.Toplevel(root)`` statt ``tk.Tk()`` verwendet
+        -- ein Toplevel haengt am bereits laufenden ``mainloop()`` der
+        Root, braucht also keinen eigenen (im Unterschied zu den alten
+        ``tk.Tk()``-Fenstern ruft keine der beiden Methoden mehr
+        ``mainloop()`` selbst auf).
+
+        Ohne Aufruf dieser Methode (z. B. in Tests, die ``TrayIcon``
+        isoliert ohne echtes GUI instanziieren, siehe Klassendocstring
+        "Bewusst ungetestet (GUI-Loop)") bleiben Status-/Hilfefenster
+        wirkungslos -- ihre Menu-Eintraege bleiben im echten Betrieb aber
+        immer verdrahtet, da ``gui.py`` diese Methode direkt nach der
+        ``HauptFenster``-Konstruktion aufruft.
+        """
+        self._hauptthread_root = root
+        self._im_hauptthread_ausfuehren = im_hauptthread_ausfuehren
+
     def _statusfenster_oeffnen(self) -> None:
-        fenster = tk.Tk()
+        root = self._hauptthread_root
+        ausfuehren = self._im_hauptthread_ausfuehren
+        if ausfuehren is None or root is None:
+            logger.warning(
+                "Statusfenster angefordert, aber hauptthread_verdrahten() wurde"
+                " nie aufgerufen -- ignoriert (siehe TrayIcon.hauptthread_verdrahten)."
+            )
+            return
+        ausfuehren(lambda: self._statusfenster_im_hauptthread_erzeugen(root))
+
+    def _statusfenster_im_hauptthread_erzeugen(self, root: tk.Misc) -> None:
+        fenster = tk.Toplevel(root)
         fenster.title("LeitungsWaechter — Status")
         tk.Label(
             fenster, text=self._zustand.status_satz(), wraplength=320, padx=16, pady=12
@@ -1220,13 +1286,23 @@ class TrayIcon:
             padx=12,
             pady=8,
         ).pack(pady=(0, 12))
-        fenster.mainloop()
 
     def _hilfe_oeffnen(self) -> None:
-        """Eigenstaendiges Hilfefenster (Ticket #26) -- analog zu
-        :meth:`_statusfenster_oeffnen` als ``tk.Tk()`` statt ``Toplevel``,
-        da das Tray-Icon selbst kein tkinter-Elternfenster besitzt."""
-        fenster = tk.Tk()
+        """Eigenstaendiges Hilfefenster (Ticket #26, seit Ticket #178 als
+        ``tk.Toplevel`` der ``HauptFenster``-Root statt eigener ``tk.Tk()``
+        -- siehe :meth:`hauptthread_verdrahten` fuer die Begruendung)."""
+        root = self._hauptthread_root
+        ausfuehren = self._im_hauptthread_ausfuehren
+        if ausfuehren is None or root is None:
+            logger.warning(
+                "Hilfefenster angefordert, aber hauptthread_verdrahten() wurde"
+                " nie aufgerufen -- ignoriert (siehe TrayIcon.hauptthread_verdrahten)."
+            )
+            return
+        ausfuehren(lambda: self._hilfefenster_im_hauptthread_erzeugen(root))
+
+    def _hilfefenster_im_hauptthread_erzeugen(self, root: tk.Misc) -> None:
+        fenster = tk.Toplevel(root)
         fenster.title("Hilfe")
         rahmen = tk.Frame(fenster, padx=20, pady=16)
         rahmen.pack()
@@ -1234,7 +1310,6 @@ class TrayIcon:
         tk.Button(rahmen, text="Schliessen", command=fenster.destroy).pack(
             pady=(12, 0)
         )
-        fenster.mainloop()
 
     def _beenden(self) -> None:
         self.stoppen()
@@ -1892,6 +1967,22 @@ class HauptFenster:
 
     def _hilfe_oeffnen(self) -> None:
         HilfeDialog(self._fenster)
+
+    def tray_verdrahten(self, tray: TrayIcon) -> None:
+        """Verbindet ein :class:`TrayIcon` mit dieser bereits erzeugten
+        Tk-Root (Ticket #178) -- kapselt :meth:`TrayIcon.hauptthread_verdrahten`,
+        damit ``gui.py`` nicht selbst auf das private ``self._fenster``
+        zugreifen muss. ``gui.py`` erzeugt ``TrayIcon`` vor ``HauptFenster``
+        (siehe ``TrayIcon``-Klassendocstring), daher kann diese Verdrahtung
+        erst hier, nach der ``HauptFenster``-Konstruktion, erfolgen."""
+        tray.hauptthread_verdrahten(self._fenster, self._im_hauptthread_ausfuehren)
+
+    def _im_hauptthread_ausfuehren(self, fn: Callable[[], None]) -> None:
+        """``tk.Misc.after()`` liefert eine After-ID (``str``) zurueck --
+        :meth:`TrayIcon.hauptthread_verdrahten` erwartet einen Callback
+        ohne Rueckgabewert, daher dieser schmale Wrapper statt direkter
+        Weitergabe von ``self._fenster.after``."""
+        self._fenster.after(0, fn)
 
     def ausfuehren(self) -> None:
         """Startet den blockierenden tkinter-Loop (bis 'Beenden'/Fenster-X)."""

@@ -4,6 +4,7 @@ des Bericht-Knopfs (Ticket #31), der fehlertoleranten Tray-Icon-Bindung
 
 import time
 import tkinter as tk
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -1222,6 +1223,112 @@ def test_stoppen_faengt_exception_aus_stop_ab(
     with caplog.at_level("ERROR"):
         tray.stoppen()  # darf nicht nach aussen werfen
     assert "Tray-Icon-Stopp fehlgeschlagen" in caplog.text
+
+
+def test_statusfenster_oeffnen_ohne_verdrahtung_loggt_warnung_und_stuerzt_nicht(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Ticket #178: ohne hauptthread_verdrahten() (z. B. wenn dieser Test
+    TrayIcon isoliert ohne HauptFenster instanziiert) darf der Menu-Callback
+    nicht abstuerzen, sondern nur eine Warnung loggen."""
+    tray = _tray_icon_mit_fake(_FakePystrayIconErfolg())
+    with caplog.at_level("WARNING"):
+        tray._statusfenster_oeffnen()
+    assert "hauptthread_verdrahten() wurde" in caplog.text
+
+
+def test_hilfe_oeffnen_ohne_verdrahtung_loggt_warnung_und_stuerzt_nicht(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    tray = _tray_icon_mit_fake(_FakePystrayIconErfolg())
+    with caplog.at_level("WARNING"):
+        tray._hilfe_oeffnen()
+    assert "hauptthread_verdrahten() wurde" in caplog.text
+
+
+def test_hauptthread_verdrahten_delegiert_statusfenster_ueber_ausfuehren_callback() -> (
+    None
+):
+    """Ticket #178: nach hauptthread_verdrahten() muss der Menu-Callback die
+    eigentliche Fenstererzeugung ueber den injizierten
+    im_hauptthread_ausfuehren-Callback delegieren (Thread-Uebergabe), nicht
+    mehr direkt im aufrufenden Thread ausfuehren."""
+    tray = _tray_icon_mit_fake(_FakePystrayIconErfolg())
+    aufgerufene_funktionen: list[Callable[[], None]] = []
+    fake_root = object()
+    tray.hauptthread_verdrahten(
+        fake_root,  # type: ignore[arg-type]  # echtes tk.Misc hier nicht noetig
+        aufgerufene_funktionen.append,
+    )
+    tray._statusfenster_oeffnen()
+    assert len(aufgerufene_funktionen) == 1
+
+
+def test_hauptthread_verdrahten_delegiert_hilfefenster_ueber_ausfuehren_callback() -> (
+    None
+):
+    tray = _tray_icon_mit_fake(_FakePystrayIconErfolg())
+    aufgerufene_funktionen: list[Callable[[], None]] = []
+    fake_root = object()
+    tray.hauptthread_verdrahten(
+        fake_root,  # type: ignore[arg-type]  # echtes tk.Misc hier nicht noetig
+        aufgerufene_funktionen.append,
+    )
+    tray._hilfe_oeffnen()
+    assert len(aufgerufene_funktionen) == 1
+
+
+def test_hauptfenster_tray_verdrahten_verbindet_root_mit_tray(
+    tmp_path: Path,
+) -> None:
+    """Ticket #178: HauptFenster.tray_verdrahten() muss TrayIcon tatsaechlich
+    mit der eigenen Tk-Root verbinden -- Realtest gegen echtes tkinter, da
+    die eigentliche Absicherung (kein zweiter Tcl-Interpreter mehr) nur mit
+    einer echten Tk-Instanz pruefbar ist."""
+    tray = _tray_icon_mit_fake(_FakePystrayIconErfolg())
+    fenster = HauptFenster(TrayZustand(), tmp_path / "daten.sqlite")
+    try:
+        fenster.tray_verdrahten(tray)
+        assert tray._hauptthread_root is fenster._fenster
+        assert tray._im_hauptthread_ausfuehren is not None
+    finally:
+        fenster._fenster.destroy()
+
+
+def test_tray_statusfenster_oeffnet_echtes_toplevel_kein_zweiter_interpreter(
+    tmp_path: Path,
+) -> None:
+    """Ticket #178, Kern-Realtest gegen echtes tkinter (kein Fake): prueft,
+    dass der Tray-Menu-Callback nach ``tray_verdrahten()`` tatsaechlich ein
+    ``tk.Toplevel`` DER BESTEHENDEN Root erzeugt statt eines zweiten,
+    eigenstaendigen ``tk.Tk()``-Interpreters. Bewusst OHNE echten zweiten
+    Thread mit eigenem ``mainloop()`` (ein Versuch dazu erzeugte beim
+    Test-Cleanup selbst das Cross-Thread-Tk-Artefakt "Calling Tcl from
+    different apartment"/"main thread is not in main loop", das dieser Fix
+    eigentlich vermeiden soll -- ein instabiler Testaufbau waere kein
+    verlaesslicher Nachweis). ``root.after(0, ...)`` wird stattdessen
+    synchron per ``update()`` im selben Thread abgearbeitet, das ist fuer
+    die Kernaussage (Toplevel statt zweiter Tk-Interpreter, kein
+    Fokus-Diebstahl gemaess G15) ausreichend -- die reine
+    Thread-Uebergabe-Delegation selbst ist bereits durch
+    ``test_hauptthread_verdrahten_delegiert_statusfenster_ueber_ausfuehren_callback``
+    mit einem Fake-Callback abgedeckt."""
+    tray = _tray_icon_mit_fake(_FakePystrayIconErfolg())
+    fenster = HauptFenster(TrayZustand(), tmp_path / "daten.sqlite")
+    try:
+        fenster.tray_verdrahten(tray)
+        tray._statusfenster_oeffnen()
+        fenster._fenster.update()  # arbeitet den eingereihten after(0, ...) ab
+
+        toplevels = [
+            w for w in fenster._fenster.children.values() if isinstance(w, tk.Toplevel)
+        ]
+        assert len(toplevels) == 1, (
+            f"Erwartet genau ein Toplevel-Statusfenster, gefunden: {toplevels}"
+        )
+        toplevels[0].destroy()
+    finally:
+        fenster._fenster.destroy()
 
 
 # -- LoginZustand (Ticket #48, Einloggen-Knopf) ------------------------------
