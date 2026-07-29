@@ -388,6 +388,44 @@ begrenzbar.
 
 ---
 
+## 8. Rechtliches — was dieses Tool nicht leisten kann
+
+Zur gleichen Ehrlichkeit gehört, die Grenzen auch rechtlich zu benennen:
+
+- **Keine Gewährleistung, keine Haftung.** Das Programm wird „wie besehen"
+  bereitgestellt, ohne Zusicherung von Fehlerfreiheit oder Eignung für einen
+  bestimmten Zweck. Die Nutzung erfolgt auf eigenes Risiko; eine Haftung für
+  Schäden aus Nutzung oder Nichtnutzbarkeit ist im gesetzlich zulässigen
+  Umfang ausgeschlossen. Maßgeblich sind Abschnitt 7 und 8 der Apache
+  License 2.0 (Datei `LICENSE`). Zwingende gesetzliche Haftung (Vorsatz,
+  grobe Fahrlässigkeit, Produkthaftungsgesetz) bleibt unberührt.
+- **Kein zertifiziertes Messmittel.** Die Berichte sind eine nachvollziehbare
+  **Eigendokumentation** mit Bordmitteln (TR-064-Abfragen, Ping-Laufzeiten,
+  Windows-Systemwerte) — keine eichrechtlich, behördlich oder gerichtlich
+  anerkannte Messung. Sie ersetzen weder eine Messung durch den Provider noch
+  ein Sachverständigengutachten. Ob ein Provider, Vermieter oder Gericht eine
+  solche Eigendokumentation berücksichtigt, liegt außerhalb des Einflusses
+  dieses Projekts.
+- **Was die Aussagen der Berichte tatsächlich bedeuten.** Ein Satz wie „die
+  eigene Leitung war in Ordnung" beschreibt das, was die verwendeten
+  Messquellen im jeweiligen Zeitraum hergaben. Systembedingt kann es Lücken
+  geben — etwa wenn das Programm nicht lief, die FritzBox selbst zeitweise
+  nicht erreichbar war oder ein Problem zwischen zwei Messpunkten auftrat und
+  wieder verschwand. Der Bericht weist solche Lücken aus, wo er sie erkennen
+  kann; er kann aber nicht ausschließen, was er nie gesehen hat.
+- **Marken.** FRITZ!Box und AVM sind Marken der AVM Computersysteme Vertriebs
+  GmbH, Berlin. Dieses Projekt steht in keiner Verbindung zu AVM und wird von
+  AVM weder unterstützt noch geprüft oder gebilligt; die Marken werden
+  ausschließlich beschreibend verwendet.
+- **Zugriffsberechtigung.** Das Programm ist für die eigene FritzBox gedacht
+  bzw. für eine, für die eine Zugriffserlaubnis vorliegt. Für die rechtmäßige
+  Verwendung der FritzBox-Zugangsdaten ist die nutzende Person verantwortlich.
+
+*Diese Hinweise wurden nach bestem Wissen erstellt und stellen keine
+Rechtsberatung dar.*
+
+---
+
 *Dieses Dokument beschreibt den Programmstand, wie er im Quellcode-
 Verzeichnis `src/fritzboxanalyse/` vorliegt. Sollte sich das Verhalten des
 Programms in einer künftigen Version ändern (insbesondere neue

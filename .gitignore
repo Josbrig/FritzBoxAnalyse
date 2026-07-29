@@ -21,3 +21,9 @@ build/nuitka-cache/
 daten.sqlite
 *.sqlite
 *.log
+
+# Quelldokumente mit Personenbezug Dritter (Ticket #165): die urspruengliche
+# Problembeschreibung nennt Wohnorte von Mitspielern, die einer
+# Veroeffentlichung nie zugestimmt haben. Bewusst nicht versioniert -- der
+# fachliche Inhalt ist anonymisiert in Docs/KONZEPT.md uebernommen.
+*.odt

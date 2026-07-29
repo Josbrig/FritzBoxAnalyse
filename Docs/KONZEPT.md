@@ -15,6 +15,8 @@ Das Tool überwacht dauerhaft die Internetverbindung eines Anschlusses hinter ei
 
 Ein besonders wichtiger Anwendungsfall: der **beweiskräftige Nachweis, dass die eigene Seite in Ordnung ist**. Wenn die eigene Leitung und das eigene Heimnetz nachweislich sauber sind, das Problem aber besteht, liegt es an der Gegenstelle bzw. deren Infrastruktur – und der Bericht belegt das, sodass man dem Betreiber des anderen Systems sagen kann: „Bei mir ist alles in Ordnung, sieh bei deinem System nach."
 
+> **Einordnung von „beweiskräftig" (Ticket #165):** gemeint ist die *fachliche* Belegkraft gegenüber einem Gesprächspartner (Mitspieler, Provider-Hotline) – nachvollziehbare, zeitlich zugeordnete Eigenmessung statt bloßer Behauptung. Es ist ausdrücklich **kein** eichrechtlich, behördlich oder gerichtlich anerkanntes Messergebnis; der erzeugte Bericht weist das selbst aus (`RECHTLICHER_HINWEIS` in `bericht.py`), ebenso [README.md](../README.md) und [SICHERHEIT_Was_das_Tool_mit_Ihrem_Netz_macht.md](SICHERHEIT_Was_das_Tool_mit_Ihrem_Netz_macht.md).
+
 **Die eine Frage, die das Tool zu jedem beobachteten Verbindungsproblem beantworten muss:**
 
 > Fällt zum Zeitpunkt eines beobachteten Problems die Internetverbindung der FritzBox tatsächlich aus (Neusynchronisation, Reconnect, Fehler-Burst auf der Leitung) – **oder bleibt sie stabil**? Und falls sie ausfällt: **an welchem Abschnitt der Kette**?
