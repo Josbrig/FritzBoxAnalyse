@@ -926,20 +926,23 @@ def _system_clipboard_verfuegbar() -> bool:
     not _system_clipboard_verfuegbar(),
     reason="System-Zwischenablage in dieser Umgebung nicht verfuegbar",
 )
-def test_zwischenablage_dateipfad_lesen_text_format(tmp_path: Path) -> None:
+def test_zwischenablage_dateipfad_lesen_text_format(
+    tmp_path: Path, tk_session_root: tk.Tk
+) -> None:
     # Realtest gegen die tatsaechliche System-Zwischenablage (Text-Pfad,
     # wie er entsteht, wenn ein Nutzer einen Pfad-String manuell kopiert)
     # -- tkinter schreibt/liest denselben Windows-Clipboard wie ctypes.
-    root = tk.Tk()
-    root.withdraw()
+    # tk.Toplevel statt eigener tk.Tk()-Instanz (Ticket #179): clipboard_*
+    # wirkt auf denselben zugrundeliegenden Tcl-Interpreter wie die Root.
+    fenster = tk.Toplevel(tk_session_root)
     try:
         pfad_text = r"C:\Programme\ManuellKopiert.exe"
-        root.clipboard_clear()
-        root.clipboard_append(pfad_text)
-        root.update()
+        fenster.clipboard_clear()
+        fenster.clipboard_append(pfad_text)
+        fenster.update()
         gelesen = _zwischenablage_dateipfad_lesen()
     finally:
-        root.destroy()
+        fenster.destroy()
     assert gelesen == pfad_text
 
 
@@ -947,7 +950,9 @@ def test_zwischenablage_dateipfad_lesen_text_format(tmp_path: Path) -> None:
     not _system_clipboard_verfuegbar(),
     reason="System-Zwischenablage in dieser Umgebung nicht verfuegbar",
 )
-def test_zwischenablage_dateipfad_lesen_leer_liefert_leeren_string() -> None:
+def test_zwischenablage_dateipfad_lesen_leer_liefert_leeren_string(
+    tk_session_root: tk.Tk,
+) -> None:
     # tkinters clipboard_clear() auf einer neuen Tk-Instanz leert real
     # nachweislich NICHT zuverlaessig einen von einer vorherigen (bereits
     # zerstoerten) Tk-Instanz gesetzten Systemzwischenablage-Inhalt --
@@ -963,14 +968,14 @@ def test_zwischenablage_dateipfad_lesen_leer_liefert_leeren_string() -> None:
     user32.EmptyClipboard()
     user32.CloseClipboard()
 
-    root = tk.Tk()
-    root.withdraw()
+    # tk.Toplevel statt eigener tk.Tk()-Instanz (Ticket #179).
+    fenster = tk.Toplevel(tk_session_root)
     try:
-        root.clipboard_clear()
-        root.update()
+        fenster.clipboard_clear()
+        fenster.update()
         gelesen = _zwischenablage_dateipfad_lesen()
     finally:
-        root.destroy()
+        fenster.destroy()
     assert gelesen == ""
 
 
@@ -1279,14 +1284,16 @@ def test_hauptthread_verdrahten_delegiert_hilfefenster_ueber_ausfuehren_callback
 
 
 def test_hauptfenster_tray_verdrahten_verbindet_root_mit_tray(
-    tmp_path: Path,
+    tmp_path: Path, tk_session_root: tk.Tk
 ) -> None:
     """Ticket #178: HauptFenster.tray_verdrahten() muss TrayIcon tatsaechlich
     mit der eigenen Tk-Root verbinden -- Realtest gegen echtes tkinter, da
     die eigentliche Absicherung (kein zweiter Tcl-Interpreter mehr) nur mit
     einer echten Tk-Instanz pruefbar ist."""
     tray = _tray_icon_mit_fake(_FakePystrayIconErfolg())
-    fenster = HauptFenster(TrayZustand(), tmp_path / "daten.sqlite")
+    fenster = HauptFenster(
+        TrayZustand(), tmp_path / "daten.sqlite", tk_root=tk_session_root
+    )
     try:
         fenster.tray_verdrahten(tray)
         assert tray._hauptthread_root is fenster._fenster
@@ -1296,7 +1303,7 @@ def test_hauptfenster_tray_verdrahten_verbindet_root_mit_tray(
 
 
 def test_tray_statusfenster_oeffnet_echtes_toplevel_kein_zweiter_interpreter(
-    tmp_path: Path,
+    tmp_path: Path, tk_session_root: tk.Tk
 ) -> None:
     """Ticket #178, Kern-Realtest gegen echtes tkinter (kein Fake): prueft,
     dass der Tray-Menu-Callback nach ``tray_verdrahten()`` tatsaechlich ein
@@ -1314,7 +1321,9 @@ def test_tray_statusfenster_oeffnet_echtes_toplevel_kein_zweiter_interpreter(
     ``test_hauptthread_verdrahten_delegiert_statusfenster_ueber_ausfuehren_callback``
     mit einem Fake-Callback abgedeckt."""
     tray = _tray_icon_mit_fake(_FakePystrayIconErfolg())
-    fenster = HauptFenster(TrayZustand(), tmp_path / "daten.sqlite")
+    fenster = HauptFenster(
+        TrayZustand(), tmp_path / "daten.sqlite", tk_root=tk_session_root
+    )
     try:
         fenster.tray_verdrahten(tray)
         tray._statusfenster_oeffnen()
@@ -1760,7 +1769,7 @@ def _alle_label_texte(widget: tk.Widget) -> list[str]:
 
 
 def test_ereignisliste_sortierrichtung_ist_im_fenster_beschriftet(
-    tmp_path: Path,
+    tmp_path: Path, tk_session_root: tk.Tk
 ) -> None:
     """EPIC #151 / Ticket #152: die Sortierrichtung der Live-Ereignisliste
     (neueste Eintraege oben, Ticket #50/#57) war bisher nirgends im Fenster
@@ -1772,7 +1781,7 @@ def test_ereignisliste_sortierrichtung_ist_im_fenster_beschriftet(
     db_pfad = tmp_path / "daten.sqlite"
     with Speicher(db_pfad):
         pass
-    fenster = HauptFenster(TrayZustand(jetzt=Uhr()), db_pfad)
+    fenster = HauptFenster(TrayZustand(jetzt=Uhr()), db_pfad, tk_root=tk_session_root)
     try:
         texte = _alle_label_texte(fenster._fenster)
         assert any("neueste" in t.lower() for t in texte), (
@@ -1784,7 +1793,7 @@ def test_ereignisliste_sortierrichtung_ist_im_fenster_beschriftet(
 
 
 def test_mini_zeitstrahl_hat_zeitachse_und_farblegende_im_fenster(
-    tmp_path: Path,
+    tmp_path: Path, tk_session_root: tk.Tk
 ) -> None:
     """EPIC #151 / Ticket #153: der Mini-Zeitstrahl zeigte weder das
     dargestellte Zeitfenster noch die Bedeutung der Punktfarben im Fenster
@@ -1793,7 +1802,7 @@ def test_mini_zeitstrahl_hat_zeitachse_und_farblegende_im_fenster(
     db_pfad = tmp_path / "daten.sqlite"
     with Speicher(db_pfad):
         pass
-    fenster = HauptFenster(TrayZustand(jetzt=Uhr()), db_pfad)
+    fenster = HauptFenster(TrayZustand(jetzt=Uhr()), db_pfad, tk_root=tk_session_root)
     try:
         texte = _alle_label_texte(fenster._fenster)
         assert any("jetzt" in t.lower() for t in texte), (
@@ -1815,7 +1824,7 @@ def test_mini_zeitstrahl_hat_zeitachse_und_farblegende_im_fenster(
 
 
 def test_ereignisliste_zeigt_bei_initialer_mehrfach_befuellung_neuestes_oben(
-    tmp_path: Path,
+    tmp_path: Path, tk_session_root: tk.Tk
 ) -> None:
     """Ticket #157 (G10-Fund, entdeckt per Nutzer-Screenshot): ein
     zusaetzliches ``reversed(zeilen)`` in ``_ereignisliste_befuellen``/
@@ -1848,6 +1857,7 @@ def test_ereignisliste_zeigt_bei_initialer_mehrfach_befuellung_neuestes_oben(
             jetzt=Uhr(), wanduhr=lambda: datetime(2026, 7, 28, 12, 30, tzinfo=UTC)
         ),
         db_pfad,
+        tk_root=tk_session_root,
     )
     try:
         eintraege = list(fenster._ereignisliste.get(0, tk.END))
@@ -1862,7 +1872,7 @@ def test_ereignisliste_zeigt_bei_initialer_mehrfach_befuellung_neuestes_oben(
 
 
 def test_ereignisliste_zeigt_keine_latenzspitze_bei_initialer_befuellung(
-    tmp_path: Path,
+    tmp_path: Path, tk_session_root: tk.Tk
 ) -> None:
     """Ticket #160 (EPIC #159): LATENZSPITZE flutete das Live-Log ohne
     Ursachenaussage und verdraengte wichtigere Ereignisse. Realtest gegen
@@ -1884,6 +1894,7 @@ def test_ereignisliste_zeigt_keine_latenzspitze_bei_initialer_befuellung(
             jetzt=Uhr(), wanduhr=lambda: datetime(2026, 7, 28, 12, 30, tzinfo=UTC)
         ),
         db_pfad,
+        tk_root=tk_session_root,
     )
     try:
         eintraege = list(fenster._ereignisliste.get(0, tk.END))
@@ -1901,7 +1912,7 @@ def test_ereignisliste_zeigt_keine_latenzspitze_bei_initialer_befuellung(
 
 
 def test_ereignisliste_zeigt_keine_latenzspitze_bei_laufender_aktualisierung(
-    tmp_path: Path,
+    tmp_path: Path, tk_session_root: tk.Tk
 ) -> None:
     """Wie oben, aber fuer den periodischen Aktualisierungspfad
     (_ereignisliste_aktualisieren) statt der initialen Befuellung -- beide
@@ -1913,7 +1924,7 @@ def test_ereignisliste_zeigt_keine_latenzspitze_bei_laufender_aktualisierung(
     zustand = TrayZustand(
         jetzt=Uhr(), wanduhr=lambda: datetime(2026, 7, 28, 12, 30, tzinfo=UTC)
     )
-    fenster = HauptFenster(zustand, db_pfad)
+    fenster = HauptFenster(zustand, db_pfad, tk_root=tk_session_root)
     try:
         zustand.ereignis_gemeldet(EreignisTyp.RECONNECT)
         zustand.ereignis_gemeldet(EreignisTyp.LATENZSPITZE)
@@ -1928,7 +1939,7 @@ def test_ereignisliste_zeigt_keine_latenzspitze_bei_laufender_aktualisierung(
 
 
 def test_live_ping_graph_hat_zeitachse_und_beschriftung_im_fenster(
-    tmp_path: Path,
+    tmp_path: Path, tk_session_root: tk.Tk
 ) -> None:
     """Ticket #161 (EPIC #159): der Live-Ping-Graph ersetzt die entfernte
     LATENZSPITZE-Einzelmeldung (Ticket #160) durch eine kontinuierliche
@@ -1944,6 +1955,7 @@ def test_live_ping_graph_hat_zeitachse_und_beschriftung_im_fenster(
             jetzt=Uhr(), wanduhr=lambda: datetime(2026, 7, 28, 12, 30, tzinfo=UTC)
         ),
         db_pfad,
+        tk_root=tk_session_root,
     )
     try:
         texte = _alle_label_texte(fenster._fenster)
@@ -1958,7 +1970,9 @@ def test_live_ping_graph_hat_zeitachse_und_beschriftung_im_fenster(
         fenster._fenster.destroy()
 
 
-def test_live_ping_graph_zeigt_reale_messwerte_im_canvas(tmp_path: Path) -> None:
+def test_live_ping_graph_zeigt_reale_messwerte_im_canvas(
+    tmp_path: Path, tk_session_root: tk.Tk
+) -> None:
     """Wie oben, aber prueft zusaetzlich, dass echte RTT-Messungen aus der
     Datenbank tatsaechlich als Achsenbeschriftung ankommen -- nicht nur,
     dass die statischen Labels existieren.
@@ -1982,6 +1996,7 @@ def test_live_ping_graph_zeigt_reale_messwerte_im_canvas(tmp_path: Path) -> None
             jetzt=Uhr(), wanduhr=lambda: datetime(2026, 7, 28, 12, 20, tzinfo=UTC)
         ),
         db_pfad,
+        tk_root=tk_session_root,
     )
     try:
         label_text = fenster._live_ping_graph_werte_label.cget("text")

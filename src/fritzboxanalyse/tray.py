@@ -1522,7 +1522,7 @@ class LoginDialog:
 
     def __init__(
         self,
-        elternfenster: tk.Tk,
+        elternfenster: tk.Tk | tk.Toplevel,
         zustand: LoginZustand,
         bei_erfolg: Callable[[LoginErgebnis], None],
     ) -> None:
@@ -1599,7 +1599,7 @@ class BerichtZeitraumDialog:
 
     def __init__(
         self,
-        elternfenster: tk.Tk,
+        elternfenster: tk.Tk | tk.Toplevel,
         zustand: BerichtZeitraumZustand,
         bei_bestaetigung: Callable[[tuple[datetime, datetime] | None], None],
     ) -> None:
@@ -1695,7 +1695,7 @@ class HilfeDialog:
     der Nutzer nur ueber das Tray interagiert -- beide Wege bleiben
     deshalb bewusst erhalten statt nur einen zu waehlen)."""
 
-    def __init__(self, elternfenster: tk.Tk) -> None:
+    def __init__(self, elternfenster: tk.Tk | tk.Toplevel) -> None:
         self._fenster = tk.Toplevel(elternfenster)
         self._fenster.title("Hilfe")
         self._fenster.transient(elternfenster)
@@ -1782,6 +1782,7 @@ class HauptFenster:
         bei_periodischem_tick: Callable[[], None] | None = None,
         anwendungs_marker_laeuft: Callable[[], bool] | None = None,
         anwendungs_marker_automatisch_erkannt: Callable[[], str | None] | None = None,
+        tk_root: tk.Misc | None = None,
     ) -> None:
         """``konfiguration``/``bei_erfolgreichem_login`` aktivieren den
         Einloggen-Knopf (Ticket #48) -- ohne sie (Standard ``None``) bleibt
@@ -1834,6 +1835,17 @@ class HauptFenster:
         _sitzung.erkannter_prozessname``, gleiche Architekturbegruendung
         wie ``anwendungs_marker_laeuft``). Ohne diesen Hook zeigt die
         Statusanzeige im Automatik-Modus nur "kein Programm erkannt".
+
+        ``tk_root`` (Ticket #179, ausschliesslich fuer Tests gedacht): ohne
+        Angabe (Standard ``None``, so laeuft der echte Programmbetrieb
+        immer) erzeugt diese Klasse wie bisher eine eigene ``tk.Tk()``-
+        Instanz. Wird eine Root uebergeben, entsteht stattdessen ein
+        ``tk.Toplevel(tk_root)`` -- damit koennen Tests eine einzige,
+        session-weite Tk-Root wiederverwenden statt pro Test einen neuen
+        Tcl-Interpreter zu erzeugen (mehrere ``tk.Tk()``-Instanzen im
+        selben Prozess sind ein dokumentiertes CPython/Tcl-Korruptions-
+        risiko, siehe ``TrayIcon.hauptthread_verdrahten``-Docstring
+        Ticket #178 sowie Ticket #179).
         """
         self._zustand = zustand
         self._db_pfad = db_pfad
@@ -1847,7 +1859,9 @@ class HauptFenster:
         self._anwendungs_marker_automatisch_erkannt = (
             anwendungs_marker_automatisch_erkannt
         )
-        self._fenster = tk.Tk()
+        self._fenster: tk.Tk | tk.Toplevel = (
+            tk.Toplevel(tk_root) if tk_root is not None else tk.Tk()
+        )
         self._fenster.title("LeitungsWaechter")
         self._fenster.protocol("WM_DELETE_WINDOW", self._beenden)
         rahmen = tk.Frame(self._fenster, padx=20, pady=16)
