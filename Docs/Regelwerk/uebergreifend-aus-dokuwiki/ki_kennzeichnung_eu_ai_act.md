@@ -1,7 +1,7 @@
 # KI-Inhalte kennzeichnen (EU AI Act, Art. 50)
 
 > **Herkunft:** DokuWiki-Seite `claude:regeln:ki_kennzeichnung_eu_ai_act`
-> auf `wiki.example.invalid/dokuwiki`, real per XML-RPC abgerufen am 2026-07-27.
+> auf `simbrig.eu/dokuwiki`, real per XML-RPC abgerufen am 2026-07-27.
 > Erstellt 2026-06-22, recherchiert und verifiziert (Web). Momentaufnahme
 > — bei Widerspruch ist das Wiki maßgeblich.
 >

@@ -28,7 +28,7 @@ Skripttext oder in Aufrufparametern):
 
 Optional die Basis-URLs der eigenen Instanzen (Code-Default ist ein
 generischer Platzhalter, da die Original-Arbeitsumgebung dieses Projekts
--- gitserver -- privat/nicht oeffentlich erreichbar ist):
+-- raspiforge -- privat/nicht oeffentlich erreichbar ist):
 
 - `REDMINE_BASE_URL` -- z. B. `https://meine-redmine-instanz:3443`
 - `GITLAB_BASE_URL` -- z. B. `https://meine-gitlab-instanz/api/v4`
@@ -71,11 +71,12 @@ Die GitLab-Projekt-ID wird dynamisch per Projektpfad aufgeloest
 
 ## `scripts/wiki/`
 
-Generatorskripte fuer die redmine-freie Wiki-Abbildung dieses Projekts
-(EPIC #127, siehe `Docs/KONZEPT_Wiki-Autonomie-Demonstration.md`) --
-uebertragen den Redmine-/GitLab-Bestand in vier generierte GitLab-Wiki-
+Generatorskripte fuer die Wiki-Abbildung dieses Projekts (EPIC #127) --
+uebertragen den historischen Redmine-/GitLab-Bestand in generierte Wiki-
 Seiten. Wiederholt ausfuehrbar (idempotent), keine manuelle
 Nachbearbeitung der generierten Seiten vorgesehen.
+
+### GitLab-Fassung (historisch, Phase 1 -- raspiforge-intern)
 
 | Skript | Erzeugt |
 |---|---|
@@ -84,3 +85,29 @@ Nachbearbeitung der generierten Seiten vorgesehen.
 | `generiere_mr_uebersicht.ps1` | `Merge-Requests` |
 | `generiere_branch_uebersicht.ps1` | `Branches` |
 | `aktualisiere_home.ps1` | Startseite `FritzBoxAnalyse_Home` aus `FritzBoxAnalyse_Home_Inhalt.md` (NICHT automatisch generiert, redaktionell gepflegt) |
+
+### GitHub-Fassung (Ticket #171, seit der Veroeffentlichung aktiv)
+
+Analoge Skripte fuer das GitHub-Wiki (`<owner>/<repo>.wiki.git`), erzeugt
+NACH der Code-Veroeffentlichung (kein Umweg ueber einen aktualisierten
+GitLab-Wiki-Stand, siehe `Docs/UEBERGABE_Interne-zu-GitHub.md`).
+Unterschiede zur GitLab-Fassung: Wiki-Schreibzugriff per Git-Push auf das
+`.wiki.git`-Repo statt REST-API (GitHub-Wikis haben keine Schreib-API),
+`[[Seite|Text]]`-Wikilinks durch normale Markdown-Links ersetzt,
+GitHub-Branches-/Pulls-API statt GitLab-API. Ticket-Titel/Beschreibungen/
+Journal-Notizen (Datenquelle bleibt Redmine, siehe unten) werden vor dem
+Schreiben zusaetzlich anonymisiert, da Redmine selbst nie durch den
+Mirror-Filterlauf bereinigt wurde.
+
+| Skript | Erzeugt | Ziel |
+|---|---|---|
+| `generiere_wiki-GitHub.ps1` | `Tickets-Uebersicht` + eine Seite je Ticket | reine historische Nachbildung, KEIN aktiver Ticket-Import (Entscheidung Ticket #142) |
+| `generiere_abhaengigkeitsdiagramm-GitHub.ps1` | `Abhaengigkeiten` | |
+| `generiere_mr_uebersicht-GitHub.ps1` | `Merge-Requests` | zeigt nur GitHub-native Pull Requests ab der Veroeffentlichung, nicht die historischen GitLab-MRs |
+| `generiere_branch_uebersicht-GitHub.ps1` | `Branches` | |
+| `aktualisiere_home-GitHub.ps1` | Startseite `Home` aus `FritzBoxAnalyse_Home_Inhalt.md` | redaktionell gepflegt, fuer GitHub-Kontext ueberarbeitet |
+
+**Neue Aenderungswuensche** ab jetzt laufen ueber GitHub Issues + Pull
+Requests (siehe `CONTRIBUTING.md` im Repo-Root), nicht mehr ueber diese
+Generatorskripte -- sie dienen nur noch der Pflege der oben genannten
+historischen/uebersichtsartigen Seiten.
