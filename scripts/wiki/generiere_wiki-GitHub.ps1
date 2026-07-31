@@ -29,6 +29,15 @@
       Escaping bleibt dennoch bestehen, um konsistent mit den anderen
       generierten Seiten zu sein und robust zu bleiben, falls GitHub
       Issues fuer dieses Repo doch aktiviert werden.
+    - AUSSCHLUSSLISTE (Joerg-Vorgabe 2026-07-31): reine Meta-Tickets, die
+      ausschliesslich die Veroeffentlichungsvorbereitung/Anonymisierung
+      SELBST beschreiben (Rueckfragen, Optionen, Entscheidungen zum
+      Transfer), werden NICHT als Wiki-Seite generiert -- der Grundsatz
+      ist "der Transfer wird erwaehnt, nicht in Einzelheiten dokumentiert
+      und dann diese Dokumentation selbst wieder dokumentiert". Tickets,
+      die tatsaechliche Werkzeugentwicklung enthalten (z.B. die
+      Wiki-Generatorskripte selbst), bleiben sichtbar. Siehe
+      $script:ausgeschlosseneMetaTickets unten fuer die konkrete Liste.
 
 .PARAMETER projectId
     Redmine-Projekt-ID. Default: 2 (fritzboxanalyse).
@@ -99,6 +108,24 @@ function ConvertTo-TicketWikiSeitenname {
     return "Ticket-$id"
 }
 
+# Reine Meta-Tickets ueber die Veroeffentlichungsvorbereitung/Anonymisierung
+# selbst -- siehe .DESCRIPTION. Vor den Funktionen definiert, die sie
+# nutzen (Get-TicketVerweis).
+$script:ausgeschlosseneMetaTickets = @(134, 135, 136, 137, 138, 142, 165, 168, 169, 170, 172, 219, 220, 221, 222, 223)
+
+function Get-TicketVerweis {
+    <# Liefert einen klickbaren Markdown-Link auf die Ticket-Wiki-Seite,
+       oder nur Klartext ohne Link, falls das Ticket zu den ausgeschlossenen
+       Meta-Tickets gehoert (deren Seite nicht generiert wird -- ein Link
+       darauf waere sonst ein toter Verweis, real gefunden in Ticket #133
+       [precedes #134] und #173 [blocks von #136]). #>
+    param([int]$id)
+    if ($id -in $script:ausgeschlosseneMetaTickets) {
+        return "#$id (interne Veroeffentlichungsvorbereitung)"
+    }
+    return "[#$id]($(ConvertTo-TicketWikiSeitenname -id $id))"
+}
+
 function ConvertTo-SicherenWikiText {
     <# Escaped "#<nr>" im rohen Redmine-Freitext -- siehe .DESCRIPTION. #>
     param([string]$text)
@@ -124,6 +151,36 @@ function ConvertTo-Anonymisiert {
     #>
     param([string]$text)
     if (-not $text) { return $text }
+
+    # VOR der generischen Wortersetzung: Branch-URLs auf ECHTE,
+    # funktionierende GitHub-Links umschreiben (Joerg-Fund: ein toter
+    # Platzhalter-Link auf gitserver.example.invalid wirkt fuer den Leser
+    # wie ein kaputter Verweis -- der Branch existiert aber tatsaechlich
+    # auf GitHub, real verifiziert). Merge-Request-URLs haben KEIN
+    # Aequivalent (historische MRs wurden nicht als echte PRs importiert,
+    # Ticket #142) und werden stattdessen als Code-Text dargestellt, damit
+    # sie nicht als klickbarer toter Link erscheinen. Muss vor der
+    # raspiforge->gitserver-Wortersetzung laufen, sonst greift das Muster
+    # nicht mehr (Hostname waere schon ersetzt).
+    $text = [regex]::Replace($text, 'https://raspiforge/tools/fritzboxanalyse/-/tree/([a-zA-Z0-9/_.-]+?)([.,;\s]|$)', "https://github.com/Josbrig/FritzBoxAnalyse/tree/`$1`$2")
+    $text = [regex]::Replace($text, 'https://raspiforge/tools/fritzboxanalyse/-/merge_requests/(\d+)', ([char]96 + 'interner MR !$1 (kein GitHub-Aequivalent)' + [char]96))
+    $text = [regex]::Replace($text, '(https://raspiforge[a-zA-Z0-9/_.:-]*)', ([char]96 + '$1' + [char]96))
+
+    # Ortsbezug 'Eckernfoerde' (schwacher Personenbezug, siehe Ticket
+    # #134/#165 -- im Code bereits entfernt, kommt aber in den
+    # Ticket-Texten selbst noch vor, real gefunden in 9 Entwicklungs-
+    # tickets/12 Saetzen). Kontextsensitive Regelkette statt einzelnem
+    # 1:1-Ersatzwort, da eine einzelne Form nicht in jedem Satzkontext
+    # (Praeposition, Klammer, Kompositum) grammatikalisch passt --
+    # real an allen 12 bekannten Saetzen getestet.
+    $text = $text.Replace('Testdurchfuehrung in Eckernfoerde/vor Ort', 'Testdurchfuehrung vor Ort')
+    $text = $text.Replace('in Eckernfoerde', 'vor Ort')
+    $text = $text.Replace('(Eckernfoerde)', '(der Testort)')
+    $text = $text.Replace('(Eckernfoerde,', '(der Testort,')
+    $text = $text.Replace('Eckernfoerde-Anschluss', 'Testanschluss')
+    $text = $text.Replace('Ortsbezug Eckernfoerde', 'Ortsbezug des Testorts')
+    $text = $text.Replace('Eckernfoerde', 'der Testort')
+
     # Array-Paare statt Hashtable: PowerShell-Hashtables sind
     # case-insensitive, wuerden "RaspiForge" und "Raspiforge" faelschlich
     # als denselben Schluessel behandeln (real reproduziert: "Duplicate
@@ -156,8 +213,9 @@ function ConvertTo-Anonymisiert {
 }
 
 Write-Output "Lese alle Redmine-Tickets..."
-$issuesKurz = Get-AlleRedmineIssues
-Write-Output "Gefunden: $($issuesKurz.Count) Tickets. Lese Details (Journals/Relations)..."
+$issuesKurzAlle = Get-AlleRedmineIssues
+$issuesKurz = $issuesKurzAlle | Where-Object { $_.id -notin $script:ausgeschlosseneMetaTickets }
+Write-Output "Gefunden: $($issuesKurzAlle.Count) Tickets, davon $($script:ausgeschlosseneMetaTickets.Count) reine Veroeffentlichungs-Meta-Tickets ausgeschlossen. Verbleibend: $($issuesKurz.Count). Lese Details (Journals/Relations)..."
 
 $issuesDetail = @{}
 $i = 0
@@ -200,13 +258,13 @@ foreach ($kurz in $issuesKurz) {
     $beziehungenZeilen = @()
     foreach ($rel in $detail.relations) {
         if ($rel.issue_id -eq $kurz.id) {
-            $beziehungenZeilen += "- $($rel.relation_type) [#$($rel.issue_to_id)](Ticket-$($rel.issue_to_id))"
+            $beziehungenZeilen += "- $($rel.relation_type) $(Get-TicketVerweis -id $rel.issue_to_id)"
         } else {
-            $beziehungenZeilen += "- (rueckwaertig) $($rel.relation_type) von [#$($rel.issue_id)](Ticket-$($rel.issue_id))"
+            $beziehungenZeilen += "- (rueckwaertig) $($rel.relation_type) von $(Get-TicketVerweis -id $rel.issue_id)"
         }
     }
     if ($detail.parent) {
-        $beziehungenZeilen += "- Uebergeordnetes Ticket: [#$($detail.parent.id)](Ticket-$($detail.parent.id))"
+        $beziehungenZeilen += "- Uebergeordnetes Ticket: $(Get-TicketVerweis -id $detail.parent.id)"
     }
 
     $journalZeilen = @()
@@ -259,6 +317,18 @@ try {
     Set-Content -Path "Tickets-Uebersicht.md" -Value $uebersichtInhalt -NoNewline
     foreach ($seitenname in $ticketSeiten.Keys) {
         Set-Content -Path "$seitenname.md" -Value $ticketSeiten[$seitenname] -NoNewline
+    }
+
+    # Seiten fuer ausgeschlossene Meta-Tickets aus einem fruaheren Lauf
+    # entfernen, falls vorhanden -- sonst blieben sie als verwaiste,
+    # nicht mehr aktualisierte Dateien im Wiki-Repo stehen und waeren
+    # weiterhin ueber direkten Link/Wiki-Suche erreichbar.
+    foreach ($ausgeschlosseneId in $script:ausgeschlosseneMetaTickets) {
+        $ausgeschlosseneDatei = "$(ConvertTo-TicketWikiSeitenname -id $ausgeschlosseneId).md"
+        if (Test-Path $ausgeschlosseneDatei) {
+            git rm --quiet $ausgeschlosseneDatei | Out-Null
+            Write-Output "Entfernt (Meta-Ticket-Ausschluss): $ausgeschlosseneDatei"
+        }
     }
 
     git add "Tickets-Uebersicht.md" (($ticketSeiten.Keys | ForEach-Object { "$_.md" }))

@@ -88,9 +88,13 @@ function Get-AlleGitLabMergeRequests {
 function ConvertTo-Anonymisiert {
     <# Siehe generiere_wiki-GitHub.ps1 fuer den vollen Befund/Kontext:
        Redmine/GitLab selbst wurden nie durch den Mirror-Filterlauf
-       bereinigt, Freitexte enthalten interne Namen im Klartext. #>
+       bereinigt, Freitexte enthalten interne Namen im Klartext. Inkl.
+       Branch-URL-Umschreibung auf echte GitHub-Links. #>
     param([string]$text)
     if (-not $text) { return $text }
+    $text = [regex]::Replace($text, 'https://raspiforge/tools/fritzboxanalyse/-/tree/([a-zA-Z0-9/_.-]+?)([.,;\s]|$)', "https://github.com/Josbrig/FritzBoxAnalyse/tree/`$1`$2")
+    $text = [regex]::Replace($text, 'https://raspiforge/tools/fritzboxanalyse/-/merge_requests/(\d+)', ([char]96 + 'interner MR !$1 (kein GitHub-Aequivalent)' + [char]96))
+    $text = [regex]::Replace($text, '(https://raspiforge[a-zA-Z0-9/_.:-]*)', ([char]96 + '$1' + [char]96))
     $muster = @(
         'SimbrigEuApiKey', 'simbrig-dokuwiki', 'claude:skills:simbrig:',
         'simbrig\.eu', 'simbrig.eu', 'JOS_ADMIN_TOKEN',
@@ -141,6 +145,11 @@ Write-Output "Lese alle GitHub Pull Requests..."
 $mrs = Get-AlleGitHubPulls
 Write-Output "Gefunden: $($mrs.Count) Pull Requests."
 
+# Reine Meta-Tickets ueber die Veroeffentlichungsvorbereitung selbst --
+# siehe generiere_wiki-GitHub.ps1 fuer Begruendung/vollen Befund. Deren
+# Ticket-Seiten werden nicht generiert, ein Link darauf waere tot.
+$script:ausgeschlosseneMetaTickets = @(134, 135, 136, 137, 138, 142, 165, 168, 169, 170, 172, 219, 220, 221, 222, 223)
+
 $gruppen = $mrs | Group-Object { if ($_.merged_at) { "gemergt" } elseif ($_.state -eq "closed") { "geschlossen (ohne Merge)" } else { "offen" } }
 $reihenfolge = @("offen", "gemergt", "geschlossen (ohne Merge)")
 $gruppenSortiert = $reihenfolge | ForEach-Object { $name = $_; $gruppen | Where-Object { $_.Name -eq $name } } | Where-Object { $_ }
@@ -151,7 +160,11 @@ foreach ($gruppe in $gruppenSortiert) {
     $sortiert = $gruppe.Group | Sort-Object number
     foreach ($mr in $sortiert) {
         $ticketNr = Get-TicketAusMrTitel -titel $mr.title
-        $ticketLink = if ($ticketNr) { "[#$ticketNr](Ticket-$ticketNr)" } else { "-" }
+        if ($ticketNr -and $ticketNr -in $script:ausgeschlosseneMetaTickets) {
+            $ticketLink = "#$ticketNr (interne Veroeffentlichungsvorbereitung)"
+        } else {
+            $ticketLink = if ($ticketNr) { "[#$ticketNr](Ticket-$ticketNr)" } else { "-" }
+        }
         $titelEscaped = ($mr.title -replace '\|', '\|') -replace '#(\d+)', '\#$1'
         $sha = if ($mr.merge_commit_sha) { $mr.merge_commit_sha.Substring(0, 8) } else { "-" }
         $zeilen += "| [#$($mr.number)]($($mr.html_url)) | $titelEscaped | $ticketLink | ``$($mr.head.ref)`` | $sha |"
@@ -173,7 +186,11 @@ foreach ($gruppe in $gitlabGruppenSortiert) {
     foreach ($mr in $sortiert) {
         $titelAnonymisiert = ConvertTo-Anonymisiert -text $mr.title
         $ticketNr = Get-TicketAusMrTitel -titel $titelAnonymisiert
-        $ticketLink = if ($ticketNr) { "[#$ticketNr](Ticket-$ticketNr)" } else { "-" }
+        if ($ticketNr -and $ticketNr -in $script:ausgeschlosseneMetaTickets) {
+            $ticketLink = "#$ticketNr (interne Veroeffentlichungsvorbereitung)"
+        } else {
+            $ticketLink = if ($ticketNr) { "[#$ticketNr](Ticket-$ticketNr)" } else { "-" }
+        }
         $titelEscaped = ($titelAnonymisiert -replace '\|', '\|') -replace '#(\d+)', '\#$1'
         $quellbranchAnonymisiert = ConvertTo-Anonymisiert -text $mr.source_branch
         $sha = if ($mr.merge_commit_sha) { $mr.merge_commit_sha.Substring(0, 8) } else { "-" }

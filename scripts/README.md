@@ -49,6 +49,9 @@ generischer Platzhalter, da die Original-Arbeitsumgebung dieses Projekts
 | `list_versions.ps1` | Meilensteine mit Ticket-Belegung (gesamt/offen) auflisten |
 | `create_version.ps1 -name <n> [-description <d>]` | Neuen Meilenstein anlegen |
 | `set_version.ps1 -ids "<N,N,...>" -versionId <V>` | Tickets einem Meilenstein zuordnen (mit GET-Nachpruefung) |
+| `list_kinder.ps1 -parentId <N>` | Alle Kind-Tickets eines Elterntickets (EPIC) auflisten |
+| `get_wiki_index.ps1` | Alle Seiten des Redmine-Wiki-Moduls (separat von Tickets) auflisten |
+| `get_wiki_page.ps1 -titel <T>` | Inhalt einer einzelnen Redmine-Wiki-Seite lesen |
 
 **Verifikationspflicht:** Redmine verwirft unzulaessige Feldaenderungen
 still mit HTTP 204 ohne Fehlermeldung. `set_version.ps1` prueft deshalb
@@ -101,10 +104,11 @@ Mirror-Filterlauf bereinigt wurde.
 
 | Skript | Erzeugt | Ziel |
 |---|---|---|
-| `generiere_wiki-GitHub.ps1` | `Tickets-Uebersicht` + eine Seite je Ticket | reine historische Nachbildung, KEIN aktiver Ticket-Import (Entscheidung Ticket #142) |
+| `generiere_wiki-GitHub.ps1` | `Tickets-Uebersicht` + eine Seite je Ticket | reine historische Nachbildung, KEIN aktiver Ticket-Import (Entscheidung Ticket #142); schliesst reine Veroeffentlichungs-Meta-Tickets aus (Ticket #224) |
 | `generiere_abhaengigkeitsdiagramm-GitHub.ps1` | `Abhaengigkeiten` | |
-| `generiere_mr_uebersicht-GitHub.ps1` | `Merge-Requests` | zeigt nur GitHub-native Pull Requests ab der Veroeffentlichung, nicht die historischen GitLab-MRs |
+| `generiere_mr_uebersicht-GitHub.ps1` | `Merge-Requests` | zeigt sowohl GitHub-native Pull Requests als auch (in eigenem Abschnitt) die historischen GitLab-MRs (Ticket #223) |
 | `generiere_branch_uebersicht-GitHub.ps1` | `Branches` | |
+| `generiere_redmine_wiki-GitHub.ps1` | `Redmine-Wiki` | bildet die 3 Seiten des separaten Redmine-Wiki-Moduls nach (Rechetest, Wiki, Restplanung) -- eigene, bisher unbeachtete vierte Datenquelle (Ticket #224) |
 | `aktualisiere_home-GitHub.ps1` | Startseite `Home` aus `FritzBoxAnalyse_Home_Inhalt.md` | redaktionell gepflegt, fuer GitHub-Kontext ueberarbeitet |
 
 **Neue Aenderungswuensche** ab jetzt laufen ueber GitHub Issues + Pull
