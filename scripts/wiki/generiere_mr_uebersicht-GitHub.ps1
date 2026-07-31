@@ -11,7 +11,18 @@
     bewusst erhalten (historischer Bezug zu den urspruenglichen GitLab-MRs),
     auch wenn GitHub den Begriff "Pull Request" verwendet.
 
-    Unterschiede zur GitLab-Fassung:
+    Zwei Datenquellen, klar getrennt in eigenen Seitenabschnitten:
+    1. GitHub Pull Requests (ab der Veroeffentlichung entstanden).
+    2. Historische GitLab-Merge-Requests (urspruengliche private
+       Entwicklung) -- werden von der weiterhin erreichbaren internen
+       raspiforge-GitLab-API gelesen (analog zu Redmine als Datenquelle
+       fuer die Ticket-Seiten) und mit derselben Anonymisierungsfunktion
+       wie generiere_wiki-GitHub.ps1 behandelt, bevor sie geschrieben
+       werden. Ohne diesen zweiten Abschnitt fehlten die ca. 138
+       historischen MRs vollstaendig im GitHub-Wiki (real bemerkt und
+       nachgetragen).
+
+    Unterschiede zur GitLab-Fassung (Abschnitt 1):
     - API: GitHub Pulls-API statt GitLab Merge-Requests-API. Feldnamen
       unterscheiden sich (siehe Docs/Bericht_2026-07-28_GitHub-
       Bestandsaufnahme.md Abschnitt 1.1): iid->number,
@@ -28,12 +39,17 @@
 .PARAMETER githubRepo
     GitHub-Repository-Name. Default: "FritzBoxAnalyse".
 
+.PARAMETER gitlabProjectPath
+    GitLab-Projektpfad des internen, historischen Repos.
+    Default: "tools/fritzboxanalyse".
+
 .EXAMPLE
     .\generiere_mr_uebersicht-GitHub.ps1
 #>
 param(
     [string]$githubOwner = "Josbrig",
-    [string]$githubRepo = "FritzBoxAnalyse"
+    [string]$githubRepo = "FritzBoxAnalyse",
+    [string]$gitlabProjectPath = "tools/fritzboxanalyse"
 )
 
 $ErrorActionPreference = "Stop"
@@ -45,6 +61,62 @@ if (-not $githubToken) {
 }
 $githubHeaders = @{ "Authorization" = "Bearer $githubToken"; "Accept" = "application/vnd.github+json" }
 $githubApiBase = "https://api.github.com/repos/$githubOwner/$githubRepo"
+
+$gitlabToken = [System.Environment]::GetEnvironmentVariable("GITLAB_TOKEN", "User")
+if (-not $gitlabToken) {
+    Write-Error "GITLAB_TOKEN (User-Umgebungsvariable) ist nicht gesetzt."
+    exit 1
+}
+$gitlabBaseUrl = [System.Environment]::GetEnvironmentVariable("GITLAB_BASE_URL", "User")
+if (-not $gitlabBaseUrl) { $gitlabBaseUrl = "https://your-gitlab-instance/api/v4" }
+$gitlabHeaders = @{ "PRIVATE-TOKEN" = $gitlabToken; "Content-Type" = "application/json" }
+$encodedGitlabPath = [uri]::EscapeDataString($gitlabProjectPath)
+$gitlabProjectId = (Invoke-RestMethod -Uri "$gitlabBaseUrl/projects/$encodedGitlabPath" -Headers $gitlabHeaders).id
+
+function Get-AlleGitLabMergeRequests {
+    $alle = @()
+    $seite = 1
+    do {
+        $resp = Invoke-WebRequest -Uri "$gitlabBaseUrl/projects/$gitlabProjectId/merge_requests?state=all&per_page=100&page=$seite" -Headers $gitlabHeaders
+        $alle += ($resp.Content | ConvertFrom-Json)
+        $naechste = $resp.Headers["X-Next-Page"] | Select-Object -First 1
+        $seite = if ($naechste -and $naechste -ne "") { [int]$naechste } else { 0 }
+    } while ($seite -gt 0)
+    return $alle
+}
+
+function ConvertTo-Anonymisiert {
+    <# Siehe generiere_wiki-GitHub.ps1 fuer den vollen Befund/Kontext:
+       Redmine/GitLab selbst wurden nie durch den Mirror-Filterlauf
+       bereinigt, Freitexte enthalten interne Namen im Klartext. #>
+    param([string]$text)
+    if (-not $text) { return $text }
+    $muster = @(
+        'SimbrigEuApiKey', 'simbrig-dokuwiki', 'claude:skills:simbrig:',
+        'simbrig\.eu', 'simbrig.eu', 'JOS_ADMIN_TOKEN',
+        'mirrors/fritzboxanalyse_github', 'fritzboxanalyse_github',
+        'kai@raspiforge', 'kai@', 'agent@raspiforge', 'jos-agent',
+        'jos (Agent)', 'jos', '.config/simbrig/', 'simbr',
+        '192.168.178.120', 'MEGAGAMER', 'DAN-O-MAT', 'RASPIFORGE_TOKEN',
+        'https://raspiforge:3443', 'https://raspiforge', 'raspiforge:3443',
+        'RASPIFORGE', 'RaspiForge', 'Raspiforge', 'raspiforge'
+    )
+    $ersatz = @(
+        'WikiApiKey', 'agent-dokuwiki', 'claude:skills:agent:',
+        'wiki.example.invalid', 'wiki.example.invalid', 'NUTZER_ADMIN_TOKEN',
+        'mirrors/interner-mirror', 'interner-mirror',
+        'agent@gitserver.example.invalid', 'agent@',
+        'agent@gitserver.example.invalid', 'nutzer-agent',
+        'Nutzer (Agent)', 'nutzer', '.config/wiki-example-invalid/', 'nutzer',
+        '10.0.0.1', 'ENTWICKLUNGSRECHNER', 'ZUSATZSYSTEM', 'GITLAB_ADMIN_TOKEN',
+        'https://gitserver.example.invalid:3443', 'https://gitserver.example.invalid',
+        'gitserver.example.invalid:3443', 'GITSERVER', 'GitServer', 'Gitserver', 'gitserver'
+    )
+    for ($i = 0; $i -lt $muster.Count; $i++) {
+        $text = $text.Replace($muster[$i], $ersatz[$i])
+    }
+    return $text
+}
 
 function Get-AlleGitHubPulls {
     $alle = @()
@@ -65,7 +137,7 @@ function Get-TicketAusMrTitel {
     return $null
 }
 
-Write-Output "Lese alle Pull Requests..."
+Write-Output "Lese alle GitHub Pull Requests..."
 $mrs = Get-AlleGitHubPulls
 Write-Output "Gefunden: $($mrs.Count) Pull Requests."
 
@@ -87,28 +159,65 @@ foreach ($gruppe in $gruppenSortiert) {
     $abschnitte += "## $($gruppe.Name) ($($gruppe.Count))`n`n$($zeilen -join "`n")"
 }
 
+Write-Output "Lese alle historischen GitLab-Merge-Requests..."
+$gitlabMrs = Get-AlleGitLabMergeRequests
+Write-Output "Gefunden: $($gitlabMrs.Count) historische Merge Requests."
+
+$gitlabGruppen = $gitlabMrs | Group-Object { if ($_.state -eq "merged") { "gemergt" } elseif ($_.state -eq "closed") { "geschlossen (ohne Merge)" } else { "offen" } }
+$gitlabGruppenSortiert = $reihenfolge | ForEach-Object { $name = $_; $gitlabGruppen | Where-Object { $_.Name -eq $name } } | Where-Object { $_ }
+
+$gitlabAbschnitte = @()
+foreach ($gruppe in $gitlabGruppenSortiert) {
+    $zeilen = @("| MR | Titel | Ticket | Quellbranch | Merge-Commit |", "|---|---|---|---|---|")
+    $sortiert = $gruppe.Group | Sort-Object iid
+    foreach ($mr in $sortiert) {
+        $titelAnonymisiert = ConvertTo-Anonymisiert -text $mr.title
+        $ticketNr = Get-TicketAusMrTitel -titel $titelAnonymisiert
+        $ticketLink = if ($ticketNr) { "[#$ticketNr](Ticket-$ticketNr)" } else { "-" }
+        $titelEscaped = ($titelAnonymisiert -replace '\|', '\|') -replace '#(\d+)', '\#$1'
+        $quellbranchAnonymisiert = ConvertTo-Anonymisiert -text $mr.source_branch
+        $sha = if ($mr.merge_commit_sha) { $mr.merge_commit_sha.Substring(0, 8) } else { "-" }
+        # Keine Web-URL zum internen GitLab verlinken -- waere ein toter
+        # bzw. unerreichbarer Link fuer aussenstehende Leser, siehe
+        # Docs/Bericht_2026-07-28_GitHub-Bestandsaufnahme.md Abschnitt 4.
+        $zeilen += "| !$($mr.iid) | $titelEscaped | $ticketLink | ``$quellbranchAnonymisiert`` | $sha |"
+    }
+    $gitlabAbschnitte += "## $($gruppe.Name) ($($gruppe.Count))`n`n$($zeilen -join "`n")"
+}
+
 $einleitungZeilen = @(
     "# Merge-Requests",
     "",
-    "Automatisch generiert aus den GitHub-Pull-Requests dieses Projekts",
+    "Automatisch generiert aus zwei Quellen",
     "(``scripts/wiki/generiere_mr_uebersicht-GitHub.ps1``, Ticket #171). Diese",
     "Seite ist eine reine Ableitung -- Aenderungen hier gehen beim naechsten",
     "Lauf verloren, siehe [Startseite](Home) fuer den Hintergrund.",
     "",
-    "**Hinweis:** Diese Seite zeigt nur Pull Requests, die direkt auf",
-    "GitHub entstanden sind (ab der Veroeffentlichung). Die zahlreichen",
-    "historischen Merge Requests aus der urspruenglichen, privaten",
-    "Entwicklung sind nicht als GitHub-PRs uebertragen (siehe",
-    "[Tickets-Uebersicht](Tickets-Uebersicht) fuer die zugehoerigen Branch-",
-    "Namen je historischem Ticket).",
+    "Ticket-Zuordnung wird per Regex aus dem Titel abgeleitet (Muster",
+    "``#<nr>``) -- Eintraege ohne Ticketnummer im Titel bleiben ohne",
+    "Zuordnung.",
     "",
-    "Ticket-Zuordnung wird per Regex aus dem PR-Titel abgeleitet (Muster",
-    "``#<nr>``) -- PRs ohne Ticketnummer im Titel bleiben ohne Zuordnung.",
+    "## GitHub Pull Requests",
+    "",
+    "Direkt auf GitHub entstanden, ab der Veroeffentlichung.",
     "",
     "Gesamt: $($mrs.Count) Pull Requests in $($gruppenSortiert.Count) Gruppen.",
-    ""
+    "",
+    ($abschnitte -join "`n`n"),
+    "",
+    "## Historische Merge Requests (urspruengliche private Entwicklung)",
+    "",
+    "Aus dem privaten Ticket-System der urspruenglichen Entwicklung",
+    "(siehe [Startseite](Home) fuer den Hintergrund) -- keine echten",
+    "GitHub-PR-Objekte, reine Text-Nachbildung ohne funktionierenden Link",
+    "zum internen System.",
+    "",
+    "Gesamt: $($gitlabMrs.Count) historische Merge Requests in",
+    "$($gitlabGruppenSortiert.Count) Gruppen.",
+    "",
+    ($gitlabAbschnitte -join "`n`n")
 )
-$inhalt = ($einleitungZeilen -join "`n") + "`n" + ($abschnitte -join "`n`n")
+$inhalt = $einleitungZeilen -join "`n"
 
 $githubWikiCloneUrl = "https://x-access-token:$githubToken@github.com/$githubOwner/$githubRepo.wiki.git"
 $tempVerzeichnis = Join-Path ([System.IO.Path]::GetTempPath()) "github-wiki-sync-$([System.Guid]::NewGuid().ToString('N'))"
