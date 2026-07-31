@@ -81,6 +81,26 @@ Projektbegriffe alphabetisch erklärt)
 **Gebündeltes Governance-Regelwerk:** [Docs/Regelwerk/README.md](Docs/Regelwerk/README.md)
 **Autor:innen:** [AUTHORS.md](AUTHORS.md)
 
+## Hinweis zur Anonymisierung dieses Repositories
+
+Dieses Repository ist eine **rückwirkend anonymisierte Fassung** der
+ursprünglichen, internen Entwicklungshistorie. Vor der Veröffentlichung
+wurden interne Hostnamen, private IP-Adressen, Benutzernamen und
+Zugangsdaten-Fundorte über **alle** Commits und Branches hinweg durch
+generische Platzhalter ersetzt (z. B. `gitserver.example.invalid` statt des
+tatsächlichen internen Servernamens, `nutzer-agent` statt eines echten
+Benutzernamens). Details und die vollständige Liste der Ersetzungen stehen
+in [Docs/HINWEIS_Anonymisierung.md](Docs/HINWEIS_Anonymisierung.md).
+
+Das erklärt gelegentlich seltsam wirkende Stellen — etwa Domainnamen, die
+auf `.invalid` enden (das ist [nach RFC 2606](https://www.rfc-editor.org/rfc/rfc2606)
+eine Endung, die nie an eine echte Domain vergeben werden kann, also
+absichtlich und erkennbar unecht ist), oder Bezeichner, die leicht anders
+klingen als man es von einem gewachsenen Projekt erwarten würde. Das ist
+keine Unsauberkeit im Code, sondern Absicht: Diese Fassung ist bewusst so
+bereinigt, dass sie ohne Rückschlüsse auf die private Infrastruktur des
+Autors gelesen werden kann.
+
 ## Entwicklung
 
 ```powershell
