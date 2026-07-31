@@ -94,6 +94,11 @@ foreach ($pr in $prsResp) {
     if ($pr.merged_at) { $gemergteBranches[$pr.head.ref] = $true }
 }
 
+# Reine Meta-Tickets ueber die Veroeffentlichungsvorbereitung selbst --
+# siehe generiere_wiki-GitHub.ps1 fuer Begruendung/vollen Befund. Deren
+# Ticket-Seiten werden nicht generiert, ein Link darauf waere tot.
+$script:ausgeschlosseneMetaTickets = @(134, 135, 136, 137, 138, 142, 165, 168, 169, 170, 172, 219, 220, 221, 222, 223)
+
 $gruppen = $branches | Group-Object { Get-BranchPraefix -name $_.name } | Sort-Object Name
 
 $abschnitte = @()
@@ -102,7 +107,11 @@ foreach ($gruppe in $gruppen) {
     $sortiert = $gruppe.Group | Sort-Object name
     foreach ($b in $sortiert) {
         $ticketNr = Get-TicketAusBranchname -name $b.name
-        $ticketLink = if ($ticketNr) { "[#$ticketNr](Ticket-$ticketNr)" } else { "-" }
+        if ($ticketNr -and $ticketNr -in $script:ausgeschlosseneMetaTickets) {
+            $ticketLink = "#$ticketNr (interne Veroeffentlichungsvorbereitung)"
+        } else {
+            $ticketLink = if ($ticketNr) { "[#$ticketNr](Ticket-$ticketNr)" } else { "-" }
+        }
         $status = if ($gemergteBranches.ContainsKey($b.name)) { "gemergt" } else { "offen" }
         $branchUrl = "https://github.com/$githubOwner/$githubRepo/tree/$($b.name)"
         # "#<nr>" im Commit-Titel escapen, damit es auf der Wiki-Seite

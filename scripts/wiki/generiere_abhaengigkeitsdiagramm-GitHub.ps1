@@ -82,9 +82,13 @@ function ConvertTo-MermaidKnotenId {
 }
 
 function ConvertTo-Anonymisiert {
-    <# Siehe generiere_wiki-GitHub.ps1 fuer den vollen Befund/Kontext. #>
+    <# Siehe generiere_wiki-GitHub.ps1 fuer den vollen Befund/Kontext,
+       inkl. der Branch-URL-Umschreibung auf echte GitHub-Links. #>
     param([string]$text)
     if (-not $text) { return $text }
+    $text = [regex]::Replace($text, 'https://raspiforge/tools/fritzboxanalyse/-/tree/([a-zA-Z0-9/_.-]+?)([.,;\s]|$)', "https://github.com/Josbrig/FritzBoxAnalyse/tree/`$1`$2")
+    $text = [regex]::Replace($text, 'https://raspiforge/tools/fritzboxanalyse/-/merge_requests/(\d+)', ([char]96 + 'interner MR !$1 (kein GitHub-Aequivalent)' + [char]96))
+    $text = [regex]::Replace($text, '(https://raspiforge[a-zA-Z0-9/_.:-]*)', ([char]96 + '$1' + [char]96))
     $muster = @(
         'SimbrigEuApiKey', 'simbrig-dokuwiki', 'claude:skills:simbrig:',
         'simbrig\.eu', 'simbrig.eu', 'JOS_ADMIN_TOKEN',
@@ -120,9 +124,17 @@ function Get-MermaidLabel {
     return $kurz
 }
 
+# Reine Meta-Tickets ueber die Veroeffentlichungsvorbereitung/Anonymisierung
+# selbst -- siehe generiere_wiki-GitHub.ps1 fuer den vollen Befund/die
+# Begruendung. Werden hier ebenfalls ausgeschlossen: Mermaid-Knoten sind
+# zwar nicht anklickbar, zeigen aber Ticket-Nummer+Titel als Text an --
+# das widerspraeche sonst dem Ausschluss trotz fehlendem Link.
+$script:ausgeschlosseneMetaTickets = @(134, 135, 136, 137, 138, 142, 165, 168, 169, 170, 172, 219, 220, 221, 222, 223)
+
 Write-Output "Lese alle Redmine-Tickets..."
-$issues = Get-AlleRedmineIssues
-Write-Output "Gefunden: $($issues.Count) Tickets."
+$issuesAlle = Get-AlleRedmineIssues
+$issues = $issuesAlle | Where-Object { $_.id -notin $script:ausgeschlosseneMetaTickets }
+Write-Output "Gefunden: $($issuesAlle.Count) Tickets, davon $($script:ausgeschlosseneMetaTickets.Count) Meta-Tickets ausgeschlossen. Verbleibend: $($issues.Count)."
 
 $issuesById = @{}
 foreach ($i in $issues) { $issuesById[$i.id] = $i }
