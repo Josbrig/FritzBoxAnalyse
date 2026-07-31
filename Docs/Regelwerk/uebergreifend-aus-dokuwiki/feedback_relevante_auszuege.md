@@ -37,7 +37,7 @@ Im Zweifel: prüfen statt vermuten, fragen statt raten, weglassen statt
 **Regel:** Niemals Dateien löschen, verschieben, umbenennen oder
 kopieren ohne direkte explizite Anweisung.
 
-**Why:** `C:\Users\nutzer\` enthält das gesamte persönliche Leben.
+**Why:** `C:\Users\simbr\` enthält das gesamte persönliche Leben.
 
 **How to apply:** Skripte zeigen ist OK. Ausführen nur bei expliziter
 Aufforderung.
@@ -86,7 +86,7 @@ Zeit; für einen KI-Agenten ist er keiner.
 
 ## Skills wirken nicht automatisch — für echte Erzwingung Hooks statt Skill-Dokumente
 
-*Hinzugefügt 2026-07-25 — Standpunkt: ENTWICKLUNGSRECHNER, Kontext: Projekt
+*Hinzugefügt 2026-07-25 — Standpunkt: MEGAGAMER, Kontext: Projekt
 FritzBoxAnalyse, Ticket #95.*
 
 **Regel:** Ein Skill (`.md`-Datei unter `~/.claude/commands/`) wird von
@@ -100,8 +100,8 @@ passenden Werkzeugaufruf greifen soll — nicht nur wenn sich der Agent
 
 **Why:** Eine Instanz hat im Projekt FritzBoxAnalyse (Ticket #95,
 2026-07-25) trotz bereits vorhandenem, dokumentiertem Skill
-`gitserver-gitlab` und trotz bereits vorhandener, getesteter
-Workflow-Skripte (`scripts/gitlab/mr_and_merge.ps1`) die gitserver-API
+`raspiforge-gitlab` und trotz bereits vorhandener, getesteter
+Workflow-Skripte (`scripts/gitlab/mr_and_merge.ps1`) die raspiforge-API
 zweimal in Folge improvisiert angesprochen — einmal mit dem falschen
 Port (Redmine `3443` statt GitLab-Standardport, 404), einmal mit einem
 fehlerhaft formatierten Body (500). Jörg stoppte das rechtzeitig.

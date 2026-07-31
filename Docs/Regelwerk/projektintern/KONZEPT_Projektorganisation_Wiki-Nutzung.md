@@ -7,7 +7,7 @@ erweitert 2026-07-23, erweitert 2026-07-27 (Abschnitt 7a: projektspezifische
 Ausnahme — vollständige Redmine-Organisation wird als Autonomie-
 Demonstration mitveröffentlicht, ersetzt Abschnitt 7 für dieses Projekt).
 Erprobungsumgebung wie im Hauptkonzept: Redmine-Projekt `fritzboxanalyse`
-(ID 2), GitLab-Projekt `tools/fritzboxanalyse` (ID 123) auf gitserver.
+(ID 2), GitLab-Projekt `tools/fritzboxanalyse` (ID 123) auf raspiforge.
 
 **Anlass v1:** Redmine und GitLab bieten in diesem Projekt **beide** ein
 eigenes Wiki-Modul. Ohne klare Aufteilung entsteht entweder doppelte
@@ -32,7 +32,7 @@ bzw. einen dritten möglichen Wiki-Ort einbeziehen:
    eine GitHub-Wiki gehört.
 
 Beide Punkte werden unten in eigenen Abschnitten (6 und 7) behandelt, ohne
-Abschnitt 1–5 (Redmine-Wiki vs. GitLab-Wiki auf gitserver) zu verändern —
+Abschnitt 1–5 (Redmine-Wiki vs. GitLab-Wiki auf raspiforge) zu verändern —
 die dortige Aufteilung bleibt gültig und unabhängig von den neuen Punkten.
 
 ---
@@ -49,7 +49,7 @@ Beide Systeme wurden live per API abgefragt, keine Annahme übernommen.
 
   | Seite | Angelegt | Zuletzt geändert | Inhalt |
   |---|---|---|---|
-  | `Rechtetest` | 2026-07-18 | 2026-07-18 | Einmaliger Test, ob `nutzer-agent` Wiki-Seiten anlegen darf |
+  | `Rechtetest` | 2026-07-18 | 2026-07-18 | Einmaliger Test, ob `jos-agent` Wiki-Seiten anlegen darf |
   | `Wiki` | 2026-07-18 | 2026-07-18 (v2) | Statuslog „Session 2: Vollautonomie aktiv" — Meilenstein-/Entscheidungslog gemäß G8 |
   | `Restplanung` | 2026-07-19 | 2026-07-19 | Vollständige Ticket-/Zeitschätzungsplanung bis Projektabschluss, Stand nach M1+M2 |
 
@@ -113,8 +113,8 @@ Daraus folgt die Aufteilung nach **Zweck**, nicht nach Belieben:
   ohnehin nur im Zusammenhang mit Tickets/Versionen einen Sinn ergeben.
 - Das GitLab-Wiki ist der richtige Ort für alles, was **unabhängig vom
   Ticketstand** gilt: wie man in diesem Repo technisch arbeitet — Branch-
-  Namenskonvention, Testbefehle, bekannte Eigenheiten (`--ssl-no-revoke`,
-  Zertifikatsimport, Envvar-Neueinlesung), kurz: das „Agenten-Handbuch für
+  Namenskonvention, Testbefehle, bekannte technische Eigenheiten des
+  Servers, Envvar-Neueinlesung), kurz: das „Agenten-Handbuch für
   dieses Repo", das schon in Abschnitt 2 des Hauptkonzepts vorgesehen war,
   aber nie entstanden ist.
 
@@ -158,8 +158,7 @@ aktuelle Fassung ersetzt.
 - Testbefehle (`pytest`, `ruff`, `mypy` — die konkreten Aufrufe, nicht die
   Testphilosophie, die bleibt im Hauptkonzept Abschnitt 4.4).
 - Bekannte technische Eigenheiten dieses konkreten Systems/Repos
-  (TLS-/Zertifikatsbesonderheiten von gitserver, `--ssl-no-revoke`,
-  Windows-spezifische PowerShell-Fallstricke).
+  (Windows-spezifische PowerShell-Fallstricke).
 - Kurzverweis auf die Workflow-Skripte (`scripts/redmine/`,
   `scripts/gitlab/`, `scripts/README.md`) — **nicht** deren Inhalt
   duplizieren, sondern auf die versionierten Skripte im Repo verweisen
@@ -202,7 +201,7 @@ werden:
   bereits versioniert, verlinkbar per Commit und Teil der Code-Traceability
   (G12/G13). Eine Kopie oder Zusammenfassung im Wiki wäre reine Redundanz.
 - **Projektübergreifendes Wissen** (Credentials-Fundorte, Systeminfos,
-  Git/GitHub-Regelwerk) bleibt im DokuWiki `wiki.example.invalid` — siehe Hauptkonzept
+  Git/GitHub-Regelwerk) bleibt im DokuWiki `simbrig.eu` — siehe Hauptkonzept
   Abschnitt 2, unverändert.
 
 ---
@@ -359,8 +358,8 @@ einen.
 Weil GitHub nur einen Behälter bietet, muss dieser eine Behälter nach
 **Zielgruppe der Veröffentlichung** befüllt werden, nicht nach der bisherigen
 Redmine/GitLab-Logik. Bei einer Veröffentlichung ist die Zielgruppe des
-GitHub-Wikis **nicht** Jörg selbst (der hat Redmine/gitserver) und **nicht**
-ein Agent mit Zugriff auf dieses gitserver-Repo (der hat das Hauptkonzept
+GitHub-Wikis **nicht** Jörg selbst (der hat Redmine/raspiforge) und **nicht**
+ein Agent mit Zugriff auf dieses raspiforge-Repo (der hat das Hauptkonzept
 und `scripts/`) — sondern ein außenstehender Mensch (Entwickler oder
 interessierter Nutzer), der das Projekt ausschließlich über GitHub kennt.
 
@@ -379,7 +378,7 @@ Daraus folgt:
   unverändert dem DokuWiki-Regelwerk, nicht diesem Teilkonzept.
 - **Nicht ins GitHub-Wiki gehört:** alles, was diesem Teilkonzept zufolge
   ins Redmine-Wiki gehört (interner Entscheidungsverlauf, Ticketbezüge —
-  Redmine selbst bleibt gitserver-intern, wird nicht mitveröffentlicht)
+  Redmine selbst bleibt raspiforge-intern, wird nicht mitveröffentlicht)
   oder was als reines Agenten-Arbeitswissen gilt (die G1–G18-Regeln, der
   gesamte Autonomie-/Selbstorganisations-Apparat dieses Teilkonzepts und
   des Hauptkonzepts). Dieser gesamte Governance-Rahmen ist **Bauplan der
@@ -400,13 +399,13 @@ Daraus folgt:
 
 | Wiki | Zielgruppe | Inhalt-Kern |
 |---|---|---|
-| Redmine-Wiki (gitserver, intern) | Jörg + Agent-Sessions mit Redmine-Kontext | Entscheidungs-/Meilensteinlog dieses Projekts |
-| GitLab-Wiki (gitserver, intern) | Jeder Agent mit `git clone`-Zugriff aufs interne Repo | Technisches Agenten-Handbuch für dieses Repo |
+| Redmine-Wiki (raspiforge, intern) | Jörg + Agent-Sessions mit Redmine-Kontext | Entscheidungs-/Meilensteinlog dieses Projekts |
+| GitLab-Wiki (raspiforge, intern) | Jeder Agent mit `git clone`-Zugriff aufs interne Repo | Technisches Agenten-Handbuch für dieses Repo |
 | GitHub-Wiki (**falls** veröffentlicht, öffentlich) | Externe Entwickler/Nutzer ohne jeden internen Zugang | Öffentliche Projektbeschreibung + Beitrags-/Bau-Anleitung, bereinigt nach DokuWiki-Publikationsregeln |
 
-Diese drei sind bewusst getrennt nach **Zugriffsebene** (gitserver-intern
+Diese drei sind bewusst getrennt nach **Zugriffsebene** (raspiforge-intern
 vs. öffentlich) — nicht nach Redmine/GitLab/GitHub als Selbstzweck. Sollte
-irgendwann auch gitserver-GitLab ein Redmine-Äquivalent verlieren oder
+irgendwann auch raspiforge-GitLab ein Redmine-Äquivalent verlieren oder
 gewinnen, bliebe die Logik (Entscheidungslog / technisches Handbuch /
 öffentliche Kurzfassung) unverändert — nur die Zuordnung zu konkreten
 Systemen würde sich anpassen.
@@ -481,7 +480,7 @@ könnte ein Betrachter die Menge an internen Prozessdetails missverstehen.
 
 ### 7a.4 Umsetzung in zwei Phasen
 
-1. **Phase 1 — GitLab (gitserver-intern zunächst, dann ggf. auf einem
+1. **Phase 1 — GitLab (raspiforge-intern zunächst, dann ggf. auf einem
    für Jörg erreichbaren GitLab veröffentlicht):** Konzept erarbeiten,
    Redmine-Struktur ins GitLab-Wiki übertragen, Links (Ticket→Branch,
    Branch→MR, MR→Ticket) funktionsfähig machen.

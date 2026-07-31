@@ -1,5 +1,14 @@
 # LeitungsWächter — der Internetstörung auf die Spur kommen
 
+> ⚠️ **Dieses interne Repository ist abgeschlossen.** Seit der
+> Veröffentlichung auf GitHub (2026-07-31) findet hier keine neue fachliche
+> Weiterentwicklung mehr statt. Aktueller Ort für Code, Issues und Pull
+> Requests: **https://github.com/Josbrig/FritzBoxAnalyse**. Dieses Repo
+> bleibt unverändert als vollständiges Archiv der Redmine/GitLab-
+> Projektorganisation bestehen (222 Tickets, alle Branches, alle Merge
+> Requests) — Details siehe
+> [Docs/UEBERGABE_Interne-zu-GitHub.md](Docs/UEBERGABE_Interne-zu-GitHub.md).
+
 **Aussetzer beim Online-Spielen, Videocall oder Streaming — und niemand weiß,
 woran es lag?** Dieses Programm beobachtet Ihre Internetverbindung
 durchgehend im Hintergrund, hält fest, **wann** etwas auffällig war, und
