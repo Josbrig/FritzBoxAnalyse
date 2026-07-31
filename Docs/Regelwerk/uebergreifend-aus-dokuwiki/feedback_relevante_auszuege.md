@@ -1,16 +1,12 @@
 # Verhaltensregeln & Korrekturen — für FritzBoxAnalyse relevante Auszüge
 
-> **Herkunft:** DokuWiki-Seite `claude:memory:feedback` auf
-> `wiki.example.invalid/dokuwiki` (19.760 Bytes Gesamtumfang, gilt
-> systemübergreifend für alle Claude-Code-Sessions), real per XML-RPC
-> abgerufen am 2026-07-27. Diese Datei enthält eine **bewusste Auswahl**
-> der für dieses Projekt tatsächlich relevanten bzw. bereits
-> aufgetretenen Einträge — nicht die vollständige Seite. Die
-> vollständige Seite enthält zusätzlich Einträge zu anderen Projekten
-> (GitServer-Backup, joerg.wiki.example.invalid-Bewerbungsseite, Baikal-Kalender
-> auf wiki.example.invalid), die für FritzBoxAnalyse ohne unmittelbaren Bezug
-> sind und hier deshalb ausgelassen wurden. Bei Bedarf die vollständige
-> Seite im Wiki einsehen.
+> **Herkunft:** eine interne, systemübergreifende Wissensdatenbank für
+> Claude-Code-Sessions (19.760 Bytes Gesamtumfang), real abgerufen am
+> 2026-07-27. Diese Datei enthält eine **bewusste Auswahl** der für
+> dieses Projekt tatsächlich relevanten bzw. bereits aufgetretenen
+> Einträge — nicht die vollständige Quelle. Die vollständige Quelle
+> enthält zusätzlich Einträge zu anderen, mit FritzBoxAnalyse nicht
+> verwandten Projekten, die hier deshalb ausgelassen wurden.
 
 ## ⭐ Oberste Gebote (über allem, für alle, dauerhaft)
 

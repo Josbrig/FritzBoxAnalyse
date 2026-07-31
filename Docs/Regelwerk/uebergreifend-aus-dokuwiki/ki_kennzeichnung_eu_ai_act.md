@@ -39,7 +39,7 @@ Sinne von **Artikel 50 der KI-Verordnung (EU) 2024/1689**, anwendbar
   Seiten fallen oft nicht zwingend darunter; **freiwillig kennzeichnen
   schadet nie**.
 
-## Umsetzungsmuster (wie auf joerg.wiki.example.invalid)
+## Umsetzungsmuster (real erprobt, nicht nur theoretisch)
 
 **HTML — sichtbar, ganz oben (nicht Footer):**
 
